@@ -4,6 +4,7 @@ import type {
   DataSourceMode,
   LanguageCode,
   MarketCode,
+  MarketDataProviderId,
   StockChartResponse,
   StockIdentifier,
   StockNewsItem,
@@ -14,10 +15,20 @@ import {
   fetchCustomBatchQuotes,
   fetchCustomChart,
   fetchCustomQuote,
+  HistoryUnsupportedError,
   searchCustomStocks,
   shouldFallbackOnCustomError,
 } from './customApiService';
 import { readCachedChart, writeCachedChart } from './historyCache';
+import {
+  buildAutoChartPlan,
+  buildAutoQuotePlan,
+  isCustomApiConfigured,
+  isEntitlementRestrictionError,
+  isProviderInCooldown,
+  recordProviderFailure,
+  recordProviderSuccess,
+} from './sourceRouter';
 import { readCustomApiSummary } from './storage';
 
 const USER_AGENT =
@@ -278,16 +289,21 @@ async function searchYahoo(query: string): Promise<StockIdentifier[]> {
   throw lastErr;
 }
 
-export async function searchStocks(
+async function searchStocks(
   query: string,
   source: DataSourceMode = 'auto'
 ): Promise<StockIdentifier[]> {
   const trimmed = query.trim();
   if (!trimmed) return POPULAR_STOCKS;
 
+  const customSummary = readCustomApiSummary();
+  const customReady = isCustomApiConfigured(customSummary) && !isProviderInCooldown(customSummary.provider);
+
   if (source === 'custom') {
     try {
-      const customResults = await searchCustomStocks(trimmed);
+      const customResults = await timedProviderCall(customSummary.provider, () =>
+        searchCustomStocks(trimmed)
+      );
       if (customResults.length > 0) return customResults;
       if (!shouldFallbackOnCustomError()) return [];
     } catch (err) {
@@ -298,24 +314,61 @@ export async function searchStocks(
   const hasCJK = /[\u4e00-\u9fff]/.test(trimmed);
 
   if (source === 'eastmoney') {
-    return searchEastmoney(trimmed);
+    return timedProviderCall('eastmoney', () => searchEastmoney(trimmed));
   }
   if (source === 'yahoo') {
-    return searchYahoo(trimmed);
+    return timedProviderCall('yahoo', () => searchYahoo(trimmed));
   }
 
-  // Auto mode: query both in parallel & intelligently merge so users find CN/HK/US/Global seamlessly!
-  const [emRes, yhRes] = await Promise.allSettled([searchEastmoney(trimmed), searchYahoo(trimmed)]);
-  const emList = emRes.status === 'fulfilled' ? emRes.value : [];
-  const yhList = yhRes.status === 'fulfilled' ? yhRes.value : [];
+  // Smart Auto Search: query healthy sources in parallel without stalling on cooldown providers
+  const yahooCooled = isProviderInCooldown('yahoo');
+  const emCooled = isProviderInCooldown('eastmoney');
+  const includeCustomSearch =
+    customReady &&
+    !hasCJK &&
+    !/^\d{5,6}$/.test(trimmed) &&
+    (customSummary.provider === 'finnhub' ||
+      customSummary.provider === 'twelvedata' ||
+      customSummary.provider === 'custom-http');
+
+  const [emRes, yhRes, customRes] = await Promise.allSettled([
+    emCooled ? Promise.resolve([]) : timedProviderCall('eastmoney', () => searchEastmoney(trimmed)),
+    yahooCooled ? Promise.resolve([]) : timedProviderCall('yahoo', () => searchYahoo(trimmed)),
+    includeCustomSearch
+      ? timedProviderCall(customSummary.provider, () => searchCustomStocks(trimmed))
+      : Promise.resolve([]),
+  ]);
+
+  let emList = emRes.status === 'fulfilled' ? emRes.value : [];
+  let yhList = yhRes.status === 'fulfilled' ? yhRes.value : [];
+  const customList = customRes.status === 'fulfilled' ? customRes.value : [];
+
+  // Last-resort probe if cooled source left zero hits
+  if (emList.length === 0 && yhList.length === 0 && customList.length === 0) {
+    if (yahooCooled) {
+      try {
+        yhList = await timedProviderCall('yahoo', () => searchYahoo(trimmed));
+      } catch {
+        // ignore
+      }
+    }
+    if (emCooled && yhList.length === 0) {
+      try {
+        emList = await timedProviderCall('eastmoney', () => searchEastmoney(trimmed));
+      } catch {
+        // ignore
+      }
+    }
+  }
 
   const merged: StockIdentifier[] = [];
   const mapById = new Map<string, StockIdentifier>();
 
   // Prioritize Eastmoney first if Chinese characters or 6-digit A-share / 5-digit HK code
-  const primary = hasCJK || /^\d{5,6}$/.test(trimmed) ? [emList, yhList] : [yhList, emList];
+  const orderedLists =
+    hasCJK || /^\d{5,6}$/.test(trimmed) ? [emList, yhList, customList] : [yhList, emList, customList];
 
-  for (const list of primary) {
+  for (const list of orderedLists) {
     for (const item of list) {
       const existing = mapById.get(item.id);
       if (!existing) {
@@ -332,6 +385,8 @@ export async function searchStocks(
 
   return merged.slice(0, 18);
 }
+
+export { searchStocks };
 
 /** Parse Eastmoney date/time string like "2026-12-04" or "2026-12-04 09:30" into unix seconds */
 function parseEastmoneyTimestamp(raw: string): number {
@@ -698,20 +753,95 @@ async function getEastmoneyChart(
   };
 }
 
-async function fetchBuiltinChartData(
+async function timedProviderCall<T>(
+  provider: MarketDataProviderId,
+  fn: () => Promise<T>
+): Promise<T> {
+  const startedAt = Date.now();
+  try {
+    const result = await fn();
+    recordProviderSuccess(provider, Date.now() - startedAt);
+    return result;
+  } catch (err) {
+    recordProviderFailure(provider, err);
+    throw err;
+  }
+}
+
+function mergeLiveQuoteIntoChart(
+  base: StockChartResponse,
+  liveQuote: StockQuote
+): StockChartResponse {
+  if (!liveQuote || !Number.isFinite(liveQuote.price) || liveQuote.price <= 0) {
+    return base;
+  }
+
+  const mergedQuote: StockQuote = {
+    ...base.quote,
+    ...liveQuote,
+    name: liveQuote.name || base.quote.name,
+    currency: liveQuote.currency || base.quote.currency,
+    exchange: liveQuote.exchange || base.quote.exchange,
+    volume: liveQuote.volume && liveQuote.volume > 0 ? liveQuote.volume : base.quote.volume,
+    amount: liveQuote.amount ?? base.quote.amount,
+    marketCap: liveQuote.marketCap ?? base.quote.marketCap,
+    peRatio: liveQuote.peRatio ?? base.quote.peRatio,
+    pbRatio: liveQuote.pbRatio ?? base.quote.pbRatio,
+    turnoverRate: liveQuote.turnoverRate ?? base.quote.turnoverRate,
+    fiftyTwoWeekHigh: liveQuote.fiftyTwoWeekHigh ?? base.quote.fiftyTwoWeekHigh,
+    fiftyTwoWeekLow: liveQuote.fiftyTwoWeekLow ?? base.quote.fiftyTwoWeekLow,
+    sparkline: liveQuote.sparkline ?? base.quote.sparkline,
+    provider: liveQuote.provider,
+    fromCache: false,
+  };
+
+  const nextCandles = base.candles.map((c) => ({ ...c }));
+  if (nextCandles.length > 0) {
+    const last = nextCandles[nextCandles.length - 1];
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (
+      Math.abs(nowSec - last.time) <= 7 * 86400 &&
+      last.close > 0 &&
+      Math.abs(liveQuote.price - last.close) / last.close < 0.35
+    ) {
+      last.close = Number(liveQuote.price.toFixed(4));
+      last.high = Number(Math.max(last.high, last.close).toFixed(4));
+      last.low = Number(Math.min(last.low, last.close).toFixed(4));
+    }
+  }
+
+  return {
+    ...base,
+    quote: mergedQuote,
+    candles: nextCandles,
+    provider: liveQuote.provider,
+    historyProvider: base.historyProvider ?? base.provider,
+    hybridMerged: true,
+  };
+}
+
+async function trySingleBuiltinChart(
+  provider: 'eastmoney' | 'yahoo',
   stock: StockIdentifier,
   timeframe: Timeframe,
-  source: Exclude<DataSourceMode, 'custom'> = 'auto'
+  enrichWithEastmoney: boolean
 ): Promise<StockChartResponse> {
-  const tryEastmoney = async () => getEastmoneyChart(stock, timeframe);
-  const tryYahoo = async () => {
+  if (provider === 'eastmoney') {
+    return timedProviderCall('eastmoney', () => getEastmoneyChart(stock, timeframe));
+  }
+
+  return timedProviderCall('yahoo', async () => {
     const { range, interval, isIntraday } = getYahooRangeAndInterval(timeframe);
     const result = await fetchYahooChartRaw(stock.yahooSymbol, range, interval);
     const parsed = parseYahooResult(stock, result, timeframe, isIntraday);
-    // Enrich with Eastmoney fundamentals (PE/PB/MarketCap/TurnoverRate) in background if available
-    if (stock.eastmoneySecid && source === 'auto') {
+
+    if (
+      stock.eastmoneySecid &&
+      enrichWithEastmoney &&
+      !isProviderInCooldown('eastmoney')
+    ) {
       try {
-        const emQuote = await getEastmoneyQuote(stock);
+        const emQuote = await timedProviderCall('eastmoney', () => getEastmoneyQuote(stock));
         if (emQuote.prevClose > 0) {
           parsed.quote.prevClose = emQuote.prevClose;
           parsed.quote.change = emQuote.change;
@@ -727,46 +857,40 @@ async function fetchBuiltinChartData(
       }
     }
     return parsed;
-  };
+  });
+}
 
+async function fetchBuiltinChartData(
+  stock: StockIdentifier,
+  timeframe: Timeframe,
+  source: Exclude<DataSourceMode, 'custom'> = 'auto',
+  preferredOrder?: Array<'eastmoney' | 'yahoo'>
+): Promise<StockChartResponse> {
+  let order: Array<'eastmoney' | 'yahoo'>;
   if (source === 'eastmoney') {
-    try {
-      return await tryEastmoney();
-    } catch {
-      return await tryYahoo();
-    }
-  }
-  if (source === 'yahoo') {
-    try {
-      return await tryYahoo();
-    } catch {
-      return await tryEastmoney();
-    }
-  }
-
-  // Smart Auto Routing:
-  // For CN A-shares & HK stocks with Eastmoney secid, try Eastmoney first (faster + richer fundamentals + 1m intraday), fallback to Yahoo.
-  // For US & Global stocks, try Yahoo first (includes 52W range, exact US session), fallback to Eastmoney!
-  const preferEastmoney =
-    Boolean(stock.eastmoneySecid) &&
-    (stock.market === 'SH' || stock.market === 'SZ' || stock.market === 'BJ' || stock.market === 'HK');
-
-  if (preferEastmoney) {
-    try {
-      return await tryEastmoney();
-    } catch {
-      return await tryYahoo();
-    }
+    order = stock.eastmoneySecid ? ['eastmoney', 'yahoo'] : ['yahoo'];
+  } else if (source === 'yahoo') {
+    order = stock.eastmoneySecid ? ['yahoo', 'eastmoney'] : ['yahoo'];
+  } else if (preferredOrder && preferredOrder.length > 0) {
+    order = preferredOrder;
   } else {
+    order = buildAutoChartPlan(stock, null).chartCandidates.filter(
+      (p): p is 'eastmoney' | 'yahoo' => p === 'eastmoney' || p === 'yahoo'
+    );
+  }
+
+  let lastErr: unknown;
+  for (const provider of order) {
+    if (provider === 'eastmoney' && !stock.eastmoneySecid) continue;
     try {
-      return await tryYahoo();
-    } catch {
-      if (stock.eastmoneySecid) {
-        return await tryEastmoney();
-      }
-      throw new Error(`Failed to fetch chart data for ${stock.symbol}`);
+      return await trySingleBuiltinChart(provider, stock, timeframe, source === 'auto');
+    } catch (err) {
+      lastErr = err;
     }
   }
+  throw lastErr instanceof Error
+    ? lastErr
+    : new Error(`Failed to fetch chart data for ${stock.symbol}`);
 }
 
 export async function getChartData(
@@ -780,23 +904,71 @@ export async function getChartData(
   >
 ): Promise<StockChartResponse> {
   const cacheActive = cacheSettings?.historyCacheEnabled === true;
-  let sourceBucket = 'builtin';
+  const customSummary = readCustomApiSummary();
+  const customConfigured = isCustomApiConfigured(customSummary);
+  const isKnownQuoteOnly = customConfigured && customSummary.historyCapability === 'quote-only';
+  const autoPlan = source === 'auto' ? buildAutoChartPlan(stock, customSummary) : null;
+
+  let readBucket = 'builtin';
   if (source === 'custom') {
-    try {
-      sourceBucket = `custom-${readCustomApiSummary().provider}`;
-    } catch {
-      sourceBucket = 'custom';
-    }
+    readBucket = isKnownQuoteOnly
+      ? 'builtin'
+      : customConfigured
+      ? `custom-${customSummary.provider}`
+      : 'custom';
+  } else if (source === 'auto' && autoPlan?.customProvider && !autoPlan.enrichQuoteWithCustom) {
+    readBucket = `custom-${autoPlan.customProvider}`;
   }
 
-  if (cacheActive && !forceRefresh) {
-    const cached = readCachedChart({
+  const readCacheWithFallback = (allowStale = false) => {
+    const primary = readCachedChart({
       stockId: stock.id,
       timeframe,
-      sourceBucket,
+      sourceBucket: readBucket,
       settings: cacheSettings,
+      allowStale,
     });
+    if (primary) return primary;
+    if (allowStale && readBucket !== 'builtin') {
+      return readCachedChart({
+        stockId: stock.id,
+        timeframe,
+        sourceBucket: 'builtin',
+        settings: cacheSettings,
+        allowStale,
+      });
+    }
+    return null;
+  };
+
+  if (cacheActive && !forceRefresh) {
+    const cached = readCacheWithFallback(false);
     if (cached) {
+      const overlayCustomProvider =
+        (source === 'custom' && isKnownQuoteOnly && !isProviderInCooldown(customSummary.provider)) ||
+        (source === 'auto' &&
+          autoPlan?.enrichQuoteWithCustom &&
+          autoPlan.customProvider &&
+          !isProviderInCooldown(autoPlan.customProvider))
+          ? customSummary.provider
+          : undefined;
+
+      if (overlayCustomProvider) {
+        try {
+          const liveQ = await timedProviderCall(overlayCustomProvider, () =>
+            fetchCustomQuote(stock)
+          );
+          return {
+            ...mergeLiveQuoteIntoChart(cached.response, liveQ),
+            fromCache: true,
+            cachedAt: cached.cachedAt,
+            cacheStale: false,
+          };
+        } catch {
+          // Serve cached response as-is when live quote overlay fails
+        }
+      }
+
       return {
         ...cached.response,
         fromCache: true,
@@ -810,29 +982,128 @@ export async function getChartData(
     }
   }
 
+  const saveBaseChartToCache = (chart: StockChartResponse) => {
+    if (!cacheActive || chart.candles.length === 0) return;
+    const writeBucket =
+      chart.provider === 'eastmoney' || chart.provider === 'yahoo'
+        ? 'builtin'
+        : `custom-${chart.provider}`;
+    writeCachedChart({
+      stockId: stock.id,
+      timeframe,
+      sourceBucket: writeBucket,
+      response: chart,
+      settings: cacheSettings,
+    });
+  };
+
   const fetchLive = async (): Promise<StockChartResponse> => {
     if (source === 'custom') {
       try {
-        return await fetchCustomChart(stock, timeframe);
+        const res = await timedProviderCall(customSummary.provider, () =>
+          fetchCustomChart(stock, timeframe)
+        );
+        saveBaseChartToCache(res);
+        return res;
       } catch (err) {
+        if (err instanceof HistoryUnsupportedError || isEntitlementRestrictionError(err)) {
+          const liveQuote =
+            err instanceof HistoryUnsupportedError ? err.liveQuote : undefined;
+          if (liveQuote) {
+            recordProviderSuccess(customSummary.provider, 120);
+          }
+          const builtinOrder = buildAutoChartPlan(stock, null).chartCandidates.filter(
+            (p): p is 'eastmoney' | 'yahoo' => p === 'eastmoney' || p === 'yahoo'
+          );
+          const builtinChart = await fetchBuiltinChartData(
+            stock,
+            timeframe,
+            'auto',
+            builtinOrder
+          );
+          saveBaseChartToCache(builtinChart);
+          return liveQuote
+            ? mergeLiveQuoteIntoChart(builtinChart, liveQuote)
+            : builtinChart;
+        }
         if (!shouldFallbackOnCustomError()) throw err;
-        return await fetchBuiltinChartData(stock, timeframe, 'auto');
+        const fallbackChart = await fetchBuiltinChartData(stock, timeframe, 'auto');
+        saveBaseChartToCache(fallbackChart);
+        return fallbackChart;
       }
     }
-    return await fetchBuiltinChartData(stock, timeframe, source);
+
+    if (source === 'auto') {
+      const plan = autoPlan ?? buildAutoChartPlan(stock, customSummary);
+      let baseChart: StockChartResponse | null = null;
+      let capturedLiveQuote: StockQuote | undefined;
+      let lastErr: unknown;
+
+      for (const candidate of plan.chartCandidates) {
+        if (candidate === 'eastmoney' || candidate === 'yahoo') {
+          if (candidate === 'eastmoney' && !stock.eastmoneySecid) continue;
+          try {
+            baseChart = await trySingleBuiltinChart(candidate, stock, timeframe, true);
+            break;
+          } catch (err) {
+            lastErr = err;
+          }
+        } else {
+          try {
+            baseChart = await timedProviderCall(candidate, () =>
+              fetchCustomChart(stock, timeframe)
+            );
+            break;
+          } catch (err) {
+            if (err instanceof HistoryUnsupportedError || isEntitlementRestrictionError(err)) {
+              if (err instanceof HistoryUnsupportedError && err.liveQuote) {
+                capturedLiveQuote = err.liveQuote;
+                recordProviderSuccess(candidate, 120);
+              }
+              continue;
+            }
+            lastErr = err;
+          }
+        }
+      }
+
+      if (!baseChart) {
+        throw lastErr instanceof Error
+          ? lastErr
+          : new Error(`Failed to fetch chart data for ${stock.symbol}`);
+      }
+
+      saveBaseChartToCache(baseChart);
+
+      if (capturedLiveQuote) {
+        return mergeLiveQuoteIntoChart(baseChart, capturedLiveQuote);
+      }
+
+      if (
+        plan.enrichQuoteWithCustom &&
+        plan.customProvider &&
+        !isProviderInCooldown(plan.customProvider)
+      ) {
+        try {
+          const liveQ = await timedProviderCall(plan.customProvider, () =>
+            fetchCustomQuote(stock)
+          );
+          return mergeLiveQuoteIntoChart(baseChart, liveQ);
+        } catch {
+          // Cleanly return built-in chart if custom live quote fails
+        }
+      }
+
+      return baseChart;
+    }
+
+    const explicitChart = await fetchBuiltinChartData(stock, timeframe, source);
+    saveBaseChartToCache(explicitChart);
+    return explicitChart;
   };
 
   try {
     const fresh = await fetchLive();
-    if (cacheActive && fresh.candles.length > 0) {
-      writeCachedChart({
-        stockId: stock.id,
-        timeframe,
-        sourceBucket,
-        response: fresh,
-        settings: cacheSettings,
-      });
-    }
     return {
       ...fresh,
       fromCache: false,
@@ -840,13 +1111,7 @@ export async function getChartData(
     };
   } catch (err) {
     if (cacheActive) {
-      const stale = readCachedChart({
-        stockId: stock.id,
-        timeframe,
-        sourceBucket,
-        settings: cacheSettings,
-        allowStale: true,
-      });
+      const stale = readCacheWithFallback(true);
       if (stale) {
         return {
           ...stale.response,
@@ -868,29 +1133,91 @@ export async function getQuote(
   stock: StockIdentifier,
   source: DataSourceMode = 'auto'
 ): Promise<StockQuote> {
+  const customSummary = readCustomApiSummary();
+  const customConfigured = isCustomApiConfigured(customSummary);
+
+  const tryBuiltinProvider = async (p: 'eastmoney' | 'yahoo'): Promise<StockQuote> => {
+    if (p === 'eastmoney') {
+      return timedProviderCall('eastmoney', () => getEastmoneyQuote(stock));
+    }
+    return timedProviderCall('yahoo', async () => {
+      const result = await fetchYahooChartRaw(stock.yahooSymbol, '5d', '1d');
+      return parseYahooResult(stock, result, '5D', false).quote;
+    });
+  };
+
   if (source === 'custom') {
     try {
-      return await fetchCustomQuote(stock);
+      return await timedProviderCall(customSummary.provider, () => fetchCustomQuote(stock));
     } catch (err) {
       if (!shouldFallbackOnCustomError()) throw err;
     }
+    const fallbackPlan = buildAutoQuotePlan(stock, null);
+    let lastErr: unknown;
+    for (const p of fallbackPlan) {
+      if (p === 'eastmoney' && !stock.eastmoneySecid) continue;
+      if (p === 'eastmoney' || p === 'yahoo') {
+        try {
+          return await tryBuiltinProvider(p);
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+    }
+    throw lastErr instanceof Error ? lastErr : new Error(`Failed to fetch quote for ${stock.symbol}`);
   }
-  if (source === 'eastmoney' && stock.eastmoneySecid) {
+
+  if (source === 'eastmoney') {
+    if (stock.eastmoneySecid) {
+      try {
+        return await tryBuiltinProvider('eastmoney');
+      } catch {
+        // fallback below
+      }
+    }
+    return tryBuiltinProvider('yahoo');
+  }
+
+  if (source === 'yahoo') {
     try {
-      return await getEastmoneyQuote(stock);
-    } catch {
-      // fallback below
+      return await tryBuiltinProvider('yahoo');
+    } catch (err) {
+      if (stock.eastmoneySecid) {
+        return tryBuiltinProvider('eastmoney');
+      }
+      throw err;
     }
   }
-  if (source !== 'yahoo' && stock.eastmoneySecid) {
-    try {
-      return await getEastmoneyQuote(stock);
-    } catch {
-      // fallback below
+
+  // Smart Auto Quote Routing
+  const plan = buildAutoQuotePlan(stock, customConfigured ? customSummary : null);
+  let lastErr: unknown;
+  for (const p of plan) {
+    if (p === 'eastmoney') {
+      if (!stock.eastmoneySecid) continue;
+      try {
+        return await tryBuiltinProvider('eastmoney');
+      } catch (err) {
+        lastErr = err;
+      }
+    } else if (p === 'yahoo') {
+      try {
+        return await tryBuiltinProvider('yahoo');
+      } catch (err) {
+        lastErr = err;
+      }
+    } else {
+      try {
+        return await timedProviderCall(p, () => fetchCustomQuote(stock));
+      } catch (err) {
+        lastErr = err;
+      }
     }
   }
-  const result = await fetchYahooChartRaw(stock.yahooSymbol, '5d', '1d');
-  return parseYahooResult(stock, result, '5D', false).quote;
+
+  throw lastErr instanceof Error
+    ? lastErr
+    : new Error(`Failed to fetch quote for ${stock.symbol}`);
 }
 
 export async function getBatchQuotes(
@@ -901,9 +1228,16 @@ export async function getBatchQuotes(
   const quotes: Record<string, StockQuote> = {};
   if (stocks.length === 0) return quotes;
 
+  const customSummary = readCustomApiSummary();
+  const customReady = isCustomApiConfigured(customSummary) && !isProviderInCooldown(customSummary.provider);
+
   let pendingStocks = stocks;
   if (source === 'custom') {
+    const startedAt = Date.now();
     const customQuotes = await fetchCustomBatchQuotes(stocks);
+    if (Object.keys(customQuotes).length > 0) {
+      recordProviderSuccess(customSummary.provider, Date.now() - startedAt);
+    }
     Object.assign(quotes, customQuotes);
     if (!shouldFallbackOnCustomError()) {
       return quotes;
@@ -919,6 +1253,7 @@ export async function getBatchQuotes(
 
   // 1. Ultra-fast single-request batch quote via Eastmoney ulist.np
   if (withEm.length > 0) {
+    const startedAt = Date.now();
     try {
       const secids = withEm.map((s) => s.eastmoneySecid!).join(',');
       const url = `https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&invt=2&fields=f2,f3,f4,f5,f6,f12,f13,f14,f15,f16,f17,f18&secids=${encodeURIComponent(
@@ -926,6 +1261,7 @@ export async function getBatchQuotes(
       )}`;
       const res = await fetchJson<any>(url, 6000);
       const diff: any[] = res?.data?.diff || [];
+      recordProviderSuccess('eastmoney', Date.now() - startedAt);
       const bySecid = new Map<string, any>();
       for (const item of diff) {
         const key = `${item.f13}.${item.f12}`;
@@ -958,7 +1294,8 @@ export async function getBatchQuotes(
           remaining.push(s);
         }
       }
-    } catch {
+    } catch (err) {
+      recordProviderFailure('eastmoney', err);
       remaining.push(...withEm);
     }
   }
@@ -969,13 +1306,42 @@ export async function getBatchQuotes(
     }
   }
 
-  // 2. Fallback / Yahoo stocks fetched concurrently (also gives sparklines!)
-  if (remaining.length > 0) {
+  // In auto mode, optionally enrich remaining US stocks from generous quota-safe custom providers
+  // (Finnhub 60/min or Custom REST) when configured and healthy
+  if (
+    source === 'auto' &&
+    remaining.length > 0 &&
+    customReady &&
+    (customSummary.provider === 'finnhub' || customSummary.provider === 'custom-http')
+  ) {
+    const customTargets = remaining.filter((s) => s.market === 'US' || customSummary.provider === 'custom-http').slice(0, 6);
+    if (customTargets.length > 0) {
+      await Promise.allSettled(
+        customTargets.map(async (st) => {
+          try {
+            quotes[st.id] = await timedProviderCall(customSummary.provider, () =>
+              fetchCustomQuote(st)
+            );
+          } catch {
+            // keep in remaining
+          }
+        })
+      );
+    }
+  }
+
+  const stillRemaining = remaining.filter((s) => !quotes[s.id]);
+  const yahooCooled = isProviderInCooldown('yahoo');
+
+  // 2. Fallback / Yahoo stocks fetched concurrently (skipped if Yahoo is in auto cooldown)
+  if (stillRemaining.length > 0 && (source === 'yahoo' || !yahooCooled)) {
     await Promise.allSettled(
-      remaining.map(async (s) => {
+      stillRemaining.map(async (s) => {
         try {
-          const result = await fetchYahooChartRaw(s.yahooSymbol, '5d', '1h');
-          quotes[s.id] = parseYahooResult(s, result, '5D', true).quote;
+          quotes[s.id] = await timedProviderCall('yahoo', async () => {
+            const result = await fetchYahooChartRaw(s.yahooSymbol, '5d', '1h');
+            return parseYahooResult(s, result, '5D', true).quote;
+          });
         } catch {
           // ignore individual failure
         }
@@ -983,19 +1349,21 @@ export async function getBatchQuotes(
     );
   }
 
-  // 3. Lightweight sparkline hydration for stocks missing sparkline (best effort, bounded concurrency)
-  if (includeSparkline) {
+  // 3. Lightweight sparkline hydration for stocks missing sparkline (skipped when Yahoo is cooled down)
+  if (includeSparkline && (source === 'yahoo' || !isProviderInCooldown('yahoo'))) {
     const needSpark = pendingStocks
       .filter((s) => quotes[s.id] && !quotes[s.id].sparkline?.length)
       .slice(0, 12);
     await Promise.allSettled(
       needSpark.map(async (s) => {
         try {
-          const result = await fetchYahooChartRaw(s.yahooSymbol, '5d', '60m');
-          const closes: Array<number | null> = result.indicators?.quote?.[0]?.close || [];
-          const valid = closes.filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
-          if (valid.length >= 2) {
-            quotes[s.id].sparkline = valid.slice(-24);
+          const closes = await timedProviderCall('yahoo', async () => {
+            const result = await fetchYahooChartRaw(s.yahooSymbol, '5d', '60m');
+            const rawCloses: Array<number | null> = result.indicators?.quote?.[0]?.close || [];
+            return rawCloses.filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+          });
+          if (closes.length >= 2) {
+            quotes[s.id].sparkline = closes.slice(-24);
           }
         } catch {
           // Optional sparkline

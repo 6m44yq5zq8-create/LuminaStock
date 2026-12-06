@@ -22,6 +22,8 @@ export type CustomStockApiProvider =
 
 export type CustomApiAuthMode = 'query' | 'bearer' | 'header' | 'none';
 
+export type CustomApiHistoryCapability = 'unknown' | 'full' | 'quote-only';
+
 export type MarketDataProviderId =
   | 'eastmoney'
   | 'yahoo'
@@ -144,6 +146,8 @@ export interface StockChartResponse {
   timeframe: Timeframe;
   candles: CandlePoint[];
   provider: MarketDataProviderId;
+  historyProvider?: MarketDataProviderId;
+  hybridMerged?: boolean;
   isIntraday: boolean;
   fromCache?: boolean;
   cachedAt?: number;
@@ -312,6 +316,7 @@ export interface CustomStockApiConfigSummary {
   fallbackToBuiltin: boolean;
   hasApiKey: boolean;
   maskedApiKey: string;
+  historyCapability?: CustomApiHistoryCapability;
   lastTestedAt?: number;
   lastTestOk?: boolean;
   lastTestMessage?: string;
@@ -338,7 +343,19 @@ export interface CustomStockApiTestResult {
   price?: number;
   candleCount?: number;
   latencyMs: number;
+  historyCapability?: CustomApiHistoryCapability;
   message: string;
+}
+
+export interface DataSourceHealthEntry {
+  provider: MarketDataProviderId;
+  healthy: boolean;
+  inCooldown: boolean;
+  cooldownRemainingSec: number;
+  emaLatencyMs?: number;
+  consecutiveFailures: number;
+  capability?: CustomApiHistoryCapability;
+  lastError?: string;
 }
 
 export interface HistoryCacheStats {
@@ -459,6 +476,7 @@ export interface ElectronStockAPI {
   ) => Promise<CustomStockApiTestResult>;
   getHistoryCacheStats: () => Promise<HistoryCacheStats>;
   clearHistoryCache: () => Promise<HistoryCacheStats>;
+  getDataSourceHealth: () => Promise<DataSourceHealthEntry[]>;
 
   getSettings: () => Promise<AppSettings>;
   saveSettings: (settings: AppSettings) => Promise<void>;

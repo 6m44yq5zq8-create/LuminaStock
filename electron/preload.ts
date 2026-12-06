@@ -74,6 +74,7 @@ const stockAPI: ElectronStockAPI = {
     ipcRenderer.invoke('customApi:testConfig', input, symbol),
   getHistoryCacheStats: () => ipcRenderer.invoke('cache:getStats'),
   clearHistoryCache: () => ipcRenderer.invoke('cache:clear'),
+  getDataSourceHealth: () => ipcRenderer.invoke('dataSource:getHealth'),
 
   getSettings: () => ipcRenderer.invoke('store:getSettings'),
   saveSettings: (settings: AppSettings) => ipcRenderer.invoke('store:saveSettings', settings),

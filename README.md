@@ -34,7 +34,7 @@ Most open-source stock tools force a trade-off: terminal-only CLIs without real 
 
 | Capability | Typical Open-Source Stock Viewers | **LuminaStock v1.2** |
 | :--- | :---: | :---: |
-| **Market Data Feeds** | Single paid API key only OR brittle scraper | **Free Dual-Engine (Yahoo + Eastmoney) + Optional Custom API (`Twelve Data / Finnhub / Alpha Vantage / Polygon / Custom REST`)** |
+| **Market Data Feeds** | Single paid API key only OR brittle scraper | **Smart Auto Market & Health Routing (Yahoo + Eastmoney) + Zero-Config Custom API (`Twelve Data / Finnhub Free / Alpha Vantage / Polygon / Custom REST`)** |
 | **Quota & Offline Resilience** | Re-fetches identical history on every click | **Optional Local Historical K-Line Cache (`Daily / Intraday TTL`, Offline Stale Fallback, `Ctrl+R` Live Force)** |
 | **Global Market Coverage** | US-only or CN-only | **US, UK, EU, JP, KR, TW, HK, CN (`SSE/SZSE/BSE`) + Global Indices** |
 | **Chart Types & Indicators** | Basic Line or Candlestick | **11 Chart Types + 4 Overlays + 4 Multi-Pane Sub-Indicators + Gliding Spring Controls** |
@@ -48,9 +48,9 @@ Most open-source stock tools force a trade-off: terminal-only CLIs without real 
 | **Themes & Localization** | Static dark/light in 1–2 languages | **10 Minimal & Soft-Tint Glass Themes (`System / Light / Dark`) × 10 Languages** |
 
 > **What's New in v1.2.0** · See [CHANGELOG.md](CHANGELOG.md) and [docs/RELEASE_NOTES_v1.2.0.md](docs/RELEASE_NOTES_v1.2.0.md) for upgrade details:
-> - **Custom Stock API Support**: Connect Twelve Data, Finnhub, Alpha Vantage, Polygon.io, or your own REST endpoint (`{symbol}`, `{interval}`, `{apiKey}`, Query/Bearer/Header auth), encrypted locally with OS `safeStorage`, with live connection test & auto-fallback.
+> - **Custom Stock API & Automatic Finnhub Free / Quote-Only Hybrid Fusion**: Connect Twelve Data, Finnhub, Alpha Vantage, Polygon.io, or your own REST endpoint (`safeStorage`-encrypted). Free tiers whose historical candles are paywalled (e.g., Finnhub Free `403 /stock/candle`) are **automatically detected with zero manual toggles** — live real-time quotes stay on your custom API while historical K-lines seamlessly fuse from local cache / built-in engines (`FINNHUB + YAHOO`), never wasting `403` calls.
+> - **Smart Auto Market & Health-Aware Routing**: Upgrades `Smart Auto` (`智能自动`) with a per-provider latency/cooldown circuit breaker across charts, quotes, batch polling, and search, plus automatic inclusion of your configured custom API for supported markets.
 > - **Local Historical K-Line Cache**: Caches historical series under `<dataDir>/market-cache/` with separate Daily/Intraday TTLs, saved-API-call counters, offline fallback, `CACHE` header badge, and `Ctrl+R` live bypass.
-> - **v1.1 Refinements Included**: Floating Mini-Widget syncs 1:1 with main app themes & live favorites, smooth segmented sliding indicators across timeframes & ThemeStudio, and auto-updater install-receipt anti-loop fix.
 
 ---
 
@@ -71,8 +71,9 @@ Most open-source stock tools force a trade-off: terminal-only CLIs without real 
 - **Universal Statement Importer (`CSV / TSV / XLS / Clipboard`)**: Auto-decodes `UTF-8` and `GB18030 / GBK` broker exports (including legacy Chinese HTML `<table>` `.xls` files), supports drag-and-drop and 1-click clipboard paste, recognizes multilingual column aliases, and normalizes US / HK / CN / JP / EU / UK symbols.
 - **Read-Only Broker Connectors**: Connect `IBKR Flex Query` (XML), `Alpaca` (`/v2/positions`), or a strict `127.0.0.1` loopback gateway (`MiniQMT / Futu OpenD`).
 
-### 3. Bring-Your-Own Stock API & Local Historical Cache (`v1.2.0`)
-- **Custom Market Data Adapters**: Switch between free built-in feeds or your own API key / custom REST gateway in **Settings → Custom Stock API** (`Twelve Data`, `Finnhub`, `Alpha Vantage`, `Polygon.io`, and `Custom REST` supporting OHLCV arrays, Yahoo v8 JSON, and Tushare `fields/items`), with OS-level encryption, 1-click **Test Connection**, and optional auto-fallback.
+### 3. Bring-Your-Own Stock API, Hybrid Fusion & Local Historical Cache (`v1.2.0`)
+- **Custom Market Data Adapters & Zero-Config Quote-Only Detection**: Enter your own API key or custom REST gateway in **Settings → Custom Stock API** (`Twelve Data`, `Finnhub`, `Alpha Vantage`, `Polygon.io`, and `Custom REST` supporting OHLCV arrays, Yahoo v8 JSON, and Tushare `fields/items`). Quote-only tiers such as **Finnhub Free** or intraday-restricted keys are auto-detected on the fly — live quotes pull from your API and seamlessly fuse with cached or built-in K-lines (`Hybrid Fusion`) with zero wasted `403` calls or manual toggles.
+- **Smart Auto Market & Cooldown Routing**: **Smart Auto (`智能自动`)** automatically combines configured custom APIs with market-best built-in feeds (`Eastmoney` for CN/HK, `Yahoo` / custom for US/Global), tracks rolling EMA latency and error cooldowns (`429` rate limit / network timeout backoff), and displays live node health directly in Settings.
 - **Local Historical Data Cache (Quota Saver)**: Toggleable disk cache under `<dataDir>/market-cache/` with independent TTL controls for Daily/Weekly/Monthly (`6h / 24h / 3d / 7d / 30d`) vs Intraday (`Always Live / 2m / 5m / 15m`), saved-API-request counter, stale offline recovery, and instant `Ctrl + R` live bypass.
 
 ### 4. Desktop Companion, Guided Tour & Customization

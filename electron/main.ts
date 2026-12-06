@@ -82,6 +82,7 @@ import {
 } from './storage';
 import { saveCustomApiSettings, testCustomApiConnection } from './customApiService';
 import { clearHistoryCache, getHistoryCacheStats } from './historyCache';
+import { getDataSourceHealthSnapshot } from './sourceRouter';
 
 let mainWindow: BrowserWindow | null = null;
 let widgetWindow: BrowserWindow | null = null;
@@ -861,6 +862,9 @@ function registerIpcHandlers(): void {
   );
   ipcMain.handle('cache:clear', async () =>
     clearHistoryCache(readSettings().historyCacheEnabled !== false)
+  );
+  ipcMain.handle('dataSource:getHealth', async () =>
+    getDataSourceHealthSnapshot(readCustomApiSummary())
   );
 
   ipcMain.handle('window:minimize', () => {

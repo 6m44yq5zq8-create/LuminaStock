@@ -14,6 +14,7 @@ import type {
   GlassTheme,
   JournalEntry,
   LanguageCode,
+  MarketDataProviderId,
   PortfolioCurrency,
   PriceAlert,
   ResolvedAppearance,
@@ -175,7 +176,12 @@ export const App: React.FC = () => {
     stage: 'idle',
     currentVersion: '1.2.0',
   });
-  const [chartCacheMeta, setChartCacheMeta] = useState<{ fromCache: boolean; cacheStale: boolean }>({
+  const [chartCacheMeta, setChartCacheMeta] = useState<{
+    fromCache: boolean;
+    cacheStale: boolean;
+    historyProvider?: MarketDataProviderId;
+    hybridMerged?: boolean;
+  }>({
     fromCache: false,
     cacheStale: false,
   });
@@ -452,6 +458,8 @@ export const App: React.FC = () => {
         setChartCacheMeta({
           fromCache: Boolean(res.fromCache),
           cacheStale: Boolean(res.cacheStale),
+          historyProvider: res.historyProvider,
+          hybridMerged: Boolean(res.hybridMerged),
         });
         setChartError(null);
         setWatchlistQuotes((prev) => ({
@@ -1321,6 +1329,8 @@ export const App: React.FC = () => {
                 quote={displayedQuote}
                 fromCache={chartCacheMeta.fromCache}
                 cacheStale={chartCacheMeta.cacheStale}
+                historyProvider={chartCacheMeta.historyProvider}
+                hybridMerged={chartCacheMeta.hybridMerged}
                 position={positions[selectedStock.id]}
                 stockAlertsCount={activeAlertsForStock.length}
                 isFavorite={favoriteIds.has(selectedStock.id)}

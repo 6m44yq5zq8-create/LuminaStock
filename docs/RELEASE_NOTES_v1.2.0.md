@@ -2,10 +2,11 @@
 
 ## Highlights / 本次升级重点
 
-### 1. Bring-Your-Own Stock API (`自定义股票行情 API`)
+### 1. Bring-Your-Own Stock API & Zero-Config Finnhub Free Hybrid Fusion (`自定义股票 API 与免费层级自动融合`)
 - **Built-in Adapters**: Directly enter your API key in **Settings → Custom Stock API** for **Twelve Data**, **Finnhub**, **Alpha Vantage**, **Polygon.io**, or configure any **Custom REST / Self-Hosted JSON** endpoint.
-- **Flexible REST & Symbol Templates**: Supports `{symbol}`, `{yahooSymbol}`, `{eastmoneySecid}`, `{market}`, `{timeframe}`, `{interval}`, `{apiKey}` placeholders, **Query / Bearer / Custom Header / None** authentication, and automatic parsing for OHLCV arrays, wrapped bars (`candles/data/values/results`), Yahoo v8 JSON, and Tushare `fields/items`.
-- **Encrypted & Resilient**: API keys are encrypted locally on disk via **Windows DPAPI / macOS Keychain** (`safeStorage`), verified with a 1-click **Test Connection** button, and optionally fall back to the free built-in Yahoo / Eastmoney engines on rate limit or unsupported markets.
+- **Automatic Quote-Only Detection (Finnhub Free / Restricted Plans)**: Free tiers whose historical candles endpoint is paywalled (such as **Finnhub Free**, where `/stock/candle` returns `HTTP 403` while `/quote` and `/search` stay live) are **automatically detected with zero manual toggles**. Connection testing succeeds cleanly, subsequent chart loads skip `/stock/candle` completely (`0` wasted `403` calls), and **Hybrid Fusion** pairs live quotes from your API with cached/built-in K-lines (`FINNHUB + YAHOO`).
+- **Smart Auto Market & Health Routing (`智能自动路由`)**: **Smart Auto** selects optimal feeds by market (`Eastmoney` for CN/HK, `Yahoo` / custom API for US/Global), tracks rolling EMA latency and exponential error cooldowns (`429` / timeout circuit breaker), and shows live node health telemetry in Settings.
+- **Encrypted & Flexible REST**: API keys are encrypted locally via **Windows DPAPI / macOS Keychain** (`safeStorage`), supporting `{symbol}`, `{yahooSymbol}`, `{eastmoneySecid}`, `{market}`, `{timeframe}`, `{interval}`, `{apiKey}` placeholders and **Query / Bearer / Custom Header / None** authentication.
 
 ### 2. Optional Local Historical Data Cache (`本地历史数据缓存省额度`)
 - **Save API Quota**: Caches fetched historical K-line sequences under `<dataDir>/market-cache/` so switching tickers, timeframes, comparison overlays, or Multi-Chart Split panes avoids duplicate API calls.

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Activity,
   AlertCircle,
   ArrowUpCircle,
   Check,
@@ -31,6 +32,7 @@ import type {
   CustomStockApiConfigSummary,
   CustomStockApiProvider,
   CustomStockApiTestResult,
+  DataSourceHealthEntry,
   DataSourceMode,
   HistoryCacheStats,
   LanguageCode,
@@ -155,6 +157,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const [cacheStats, setCacheStats] = useState<HistoryCacheStats | null>(null);
   const [clearingCache, setClearingCache] = useState(false);
+  const [sourceHealth, setSourceHealth] = useState<DataSourceHealthEntry[]>([]);
+
+  const refreshTelemetry = () => {
+    api
+      .getCustomApiConfig?.()
+      .then((sum) => {
+        if (sum) applySummaryToForm(sum);
+      })
+      .catch(() => {});
+    api
+      .getDataSourceHealth?.()
+      .then((entries) => {
+        if (Array.isArray(entries)) setSourceHealth(entries);
+      })
+      .catch(() => {});
+  };
 
   const applySummaryToForm = (sum: CustomStockApiConfigSummary) => {
     setApiSummary(sum);
@@ -173,12 +191,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (!open) return;
     setTestResult(null);
     setApiKeyInput('');
-    api
-      .getCustomApiConfig?.()
-      .then((sum) => {
-        if (sum) applySummaryToForm(sum);
-      })
-      .catch(() => {});
+    refreshTelemetry();
     api
       .getHistoryCacheStats?.()
       .then((stats) => {
@@ -201,16 +214,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     fallbackToBuiltin,
   });
 
-  const handleSaveCustomApi = async (activateAsSource = false) => {
+  const handleSaveCustomApi = async () => {
     if (!api.saveCustomApiConfig) return;
     setSavingApi(true);
     try {
       const saved = await api.saveCustomApiConfig(buildApiInput(false));
       applySummaryToForm(saved);
       setApiKeyInput('');
-      if (activateAsSource && settings.dataSource !== 'custom') {
-        onUpdate({ dataSource: 'custom' });
+      if (settings.dataSource === 'yahoo' || settings.dataSource === 'eastmoney') {
+        onUpdate({ dataSource: 'auto' });
       }
+      refreshTelemetry();
       onCustomApiSaved?.();
       onToast?.(t.customApiSavedToast);
     } finally {
@@ -226,6 +240,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       applySummaryToForm(saved);
       setApiKeyInput('');
       setTestResult(null);
+      refreshTelemetry();
     } finally {
       setSavingApi(false);
     }
@@ -238,6 +253,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     try {
       const res = await api.testCustomApiConfig(buildApiInput(false), 'AAPL');
       setTestResult(res);
+      refreshTelemetry();
     } catch (err: any) {
       setTestResult({
         ok: false,
@@ -246,6 +262,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         latencyMs: 0,
         message: err?.message || 'Test failed',
       });
+      refreshTelemetry();
     } finally {
       setTestingApi(false);
     }
@@ -412,6 +429,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </GlassPill>
               ))}
             </div>
+
+            {settings.dataSource === 'auto' && sourceHealth.length > 0 && (
+              <div className="rounded-xl px-2.5 py-2 glass-tile flex flex-col gap-1.5 animate-fade-scale">
+                <div className="flex items-center gap-1.5 text-[10px] font-medium text-[var(--text-muted)]">
+                  <Activity className="w-3 h-3 text-[var(--accent)]" />
+                  <span>{t.autoRouteHealthTitle}</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {sourceHealth.map((entry) => (
+                    <span
+                      key={entry.provider}
+                      title={entry.lastError || (entry.healthy ? t.sourceHealthy : t.sourceCooldown)}
+                      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] glass-tile text-[var(--text-secondary)]"
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                          entry.healthy ? 'bg-emerald-500' : 'bg-amber-500'
+                        }`}
+                      />
+                      <span className="uppercase font-medium">{entry.provider}</span>
+                      {entry.inCooldown ? (
+                        <span className="font-num text-amber-500">{entry.cooldownRemainingSec}s</span>
+                      ) : entry.emaLatencyMs !== undefined ? (
+                        <span className="font-num text-[var(--text-muted)]">{entry.emaLatencyMs}ms</span>
+                      ) : null}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-col gap-2">
@@ -474,7 +521,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       {/* Custom Stock Market Data API (BYO Key / Custom REST Endpoint) */}
       <section data-section="custom-api" className="rounded-[18px] p-4 glass-tile flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
             <KeyRound className="w-3.5 h-3.5 text-[var(--accent)]" />
             <span>{t.customApiTitle}</span>
             {settings.dataSource === 'custom' && (
@@ -482,9 +529,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {t.customApiUseNow}
               </span>
             )}
+            {settings.dataSource === 'auto' &&
+              (apiSummary?.hasApiKey ||
+                (provider === 'custom-http' &&
+                  Boolean(chartUrlTemplate.trim() || quoteUrlTemplate.trim()))) && (
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent-border)] animate-fade-scale">
+                  {t.customApiAutoJoined}
+                </span>
+              )}
+            {apiSummary?.provider === provider &&
+              apiSummary?.historyCapability &&
+              apiSummary.historyCapability !== 'unknown' && (
+                <span
+                  title={
+                    apiSummary.historyCapability === 'quote-only'
+                      ? t.hybridHistoryHint
+                      : undefined
+                  }
+                  className={`text-[10px] font-medium px-2 py-0.5 rounded-full animate-fade-scale ${
+                    apiSummary.historyCapability === 'quote-only'
+                      ? 'bg-sky-500/12 text-sky-500'
+                      : 'bg-emerald-500/12 text-emerald-500'
+                  }`}
+                >
+                  {apiSummary.historyCapability === 'quote-only'
+                    ? t.customApiCapQuoteOnly
+                    : t.customApiCapFull}
+                </span>
+              )}
           </div>
           {settings.dataSource !== 'custom' &&
-            (apiSummary?.hasApiKey || (provider === 'custom-http' && Boolean(chartUrlTemplate.trim()))) && (
+            (apiSummary?.hasApiKey ||
+              (provider === 'custom-http' &&
+                Boolean(chartUrlTemplate.trim() || quoteUrlTemplate.trim()))) && (
               <GlassPill
                 size="xs"
                 onClick={() => onUpdate({ dataSource: 'custom' })}
@@ -703,7 +780,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <button
               type="button"
               disabled={savingApi}
-              onClick={() => handleSaveCustomApi(settings.dataSource !== 'custom')}
+              onClick={handleSaveCustomApi}
               className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer transition-all hover:brightness-110 active:scale-95 disabled:opacity-50"
               style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
             >
@@ -726,7 +803,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             ) : (
               <AlertCircle className="w-3.5 h-3.5 shrink-0" />
             )}
-            <span className="font-num truncate">{testResult.message}</span>
+            <span className="font-num break-words leading-snug">{testResult.message}</span>
           </div>
         )}
       </section>

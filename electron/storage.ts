@@ -447,6 +447,7 @@ export function getDefaultCustomApiSummary(): CustomStockApiConfigSummary {
     fallbackToBuiltin: true,
     hasApiKey: false,
     maskedApiKey: '',
+    historyCapability: 'unknown',
   };
 }
 

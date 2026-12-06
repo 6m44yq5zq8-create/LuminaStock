@@ -3,6 +3,7 @@ import { ArrowDownRight, ArrowUpRight, Bell, Briefcase, Check, Clock, Star } fro
 import type {
   ColorScheme,
   LanguageCode,
+  MarketDataProviderId,
   ResolvedAppearance,
   StockIdentifier,
   StockPosition,
@@ -25,6 +26,8 @@ interface StockHeroHeaderProps {
   quote: StockQuote | null;
   fromCache?: boolean;
   cacheStale?: boolean;
+  historyProvider?: MarketDataProviderId;
+  hybridMerged?: boolean;
   position?: StockPosition;
   stockAlertsCount: number;
   isFavorite: boolean;
@@ -43,6 +46,8 @@ export const StockHeroHeader: React.FC<StockHeroHeaderProps> = ({
   quote,
   fromCache = false,
   cacheStale = false,
+  historyProvider,
+  hybridMerged = false,
   position,
   stockAlertsCount,
   isFavorite,
@@ -221,8 +226,14 @@ export const StockHeroHeader: React.FC<StockHeroHeaderProps> = ({
         {/* Right: Feed Timestamp + Cache Status + Alert + Position + Watchlist */}
         <div className="flex items-center gap-1.5 shrink-0">
           {quote && (
-            <div className="hidden xl:flex items-center gap-1.5 text-[10.5px] text-[var(--text-muted)] px-2.5 py-1 rounded-full glass-tile mr-0.5">
+            <div
+              title={hybridMerged ? t.hybridHistoryHint : undefined}
+              className="hidden xl:flex items-center gap-1.5 text-[10.5px] text-[var(--text-muted)] px-2.5 py-1 rounded-full glass-tile mr-0.5"
+            >
               <span className="uppercase font-medium">{quote.provider}</span>
+              {hybridMerged && historyProvider && historyProvider !== quote.provider && (
+                <span className="uppercase font-medium opacity-70">+ {historyProvider}</span>
+              )}
               {(fromCache || quote.fromCache) && (
                 <span
                   className={`text-[9.5px] font-semibold px-1.5 py-[1px] rounded-full animate-fade-scale ${
