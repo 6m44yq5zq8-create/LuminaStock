@@ -18,6 +18,7 @@ import type {
   PortfolioCurrency,
   PriceAlert,
   ResolvedAppearance,
+  SplitPaneConfig,
   StockIdentifier,
   StockNewsItem,
   StockPosition,
@@ -28,9 +29,16 @@ import type {
   WatchlistGroup,
   WorkspaceViewMode,
 } from '../shared/types';
+import { normalizeBrokerSymbol } from '../shared/symbolNormalizer';
 import { getTranslations } from './i18n/extra';
-import { formatPrice } from './utils/format';
+import { formatPrice, mergeQuotesPreservingSparkline } from './utils/format';
 import { computeQuantReport } from './utils/quant';
+import {
+  aggregateStockPosition,
+  applyImportedPositions,
+  makePositionKey,
+  normalizeAccountName,
+} from './utils/portfolioAnalytics';
 import { evaluateFormulaSeries, type CustomFormulaOverlay } from './utils/customScript';
 import {
   INLINE_SIDEBAR_BREAKPOINT,
@@ -44,7 +52,7 @@ import { MarketTickerBar } from './components/MarketTickerBar';
 import { WatchlistSidebar } from './components/WatchlistSidebar';
 import { WatchlistGrid } from './components/WatchlistGrid';
 import { MarketHeatmap } from './components/MarketHeatmap';
-import { MultiChartWorkspace, type SplitPaneConfig } from './components/MultiChartWorkspace';
+import { MultiChartWorkspace } from './components/MultiChartWorkspace';
 import { StockHeroHeader } from './components/StockHeroHeader';
 import { StockChart } from './components/StockChart';
 import { NewsPanel } from './components/NewsPanel';
@@ -270,6 +278,11 @@ export const App: React.FC = () => {
     settings.language,
   ]);
 
+  const alertsRef = useRef<PriceAlert[]>(alerts);
+  alertsRef.current = alerts;
+  const viewModeRef = useRef<WorkspaceViewMode>(viewMode);
+  viewModeRef.current = viewMode;
+
   useEffect(() => {
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const onMqChange = (e: MediaQueryListEvent) => setSystemMode(e.matches ? 'dark' : 'light');
@@ -277,7 +290,7 @@ export const App: React.FC = () => {
 
     const unsubNative = api.onSystemAppearanceChange((mode) => setSystemMode(mode));
     const unsubQuotes = api.onBackgroundQuotes((q) => {
-      setWatchlistQuotes((prev) => ({ ...prev, ...q }));
+      setWatchlistQuotes((prev) => mergeQuotesPreservingSparkline(prev, q));
     });
     const unsubAlerts = api.onAlertsUpdated((updated) => setAlerts(updated));
     const unsubSettings = api.onSettingsUpdated((updated) => setSettings(updated));
@@ -365,12 +378,33 @@ export const App: React.FC = () => {
         const seedPool = loadedFavs.length >= 4 ? loadedFavs : [...loadedFavs, ...loadedPopular];
         if (seedPool.length > 0) {
           setSelectedStock(seedPool[0]);
-          setSplitPanes([
-            { stock: seedPool[0], timeframe: '3M', style: 'candlestick' },
-            { stock: seedPool[1] || seedPool[0], timeframe: '3M', style: 'candlestick' },
-            { stock: seedPool[2] || seedPool[0], timeframe: '3M', style: 'area' },
-            { stock: seedPool[3] || seedPool[0], timeframe: '3M', style: 'heikin-ashi' },
-          ]);
+        }
+        const fallbackPanes: SplitPaneConfig[] =
+          seedPool.length > 0
+            ? [
+                { stock: seedPool[0], timeframe: '3M', style: 'candlestick' },
+                { stock: seedPool[1] || seedPool[0], timeframe: '3M', style: 'candlestick' },
+                { stock: seedPool[2] || seedPool[0], timeframe: '3M', style: 'area' },
+                { stock: seedPool[3] || seedPool[0], timeframe: '3M', style: 'heikin-ashi' },
+              ]
+            : [
+                { stock: FALLBACK_STOCK, timeframe: '3M', style: 'candlestick' },
+                { stock: FALLBACK_STOCK, timeframe: '1M', style: 'area' },
+                { stock: FALLBACK_STOCK, timeframe: '3M', style: 'candlestick' },
+                { stock: FALLBACK_STOCK, timeframe: '1Y', style: 'heikin-ashi' },
+              ];
+        const savedPanes = loadedSettings.splitPanes;
+        if (
+          Array.isArray(savedPanes) &&
+          savedPanes.length >= 2 &&
+          savedPanes.every((p) => p && p.stock && p.stock.id && p.timeframe && p.style)
+        ) {
+          const hydrated: SplitPaneConfig[] = [0, 1, 2, 3].map(
+            (idx) => savedPanes[idx] ?? fallbackPanes[idx]
+          );
+          setSplitPanes(hydrated);
+        } else {
+          setSplitPanes(fallbackPanes);
         }
         setSettingsReady(true);
       } catch {
@@ -392,6 +426,17 @@ export const App: React.FC = () => {
       return next;
     });
   }, []);
+
+  const updateSplitPanes = useCallback(
+    (updater: (prev: SplitPaneConfig[]) => SplitPaneConfig[]) => {
+      setSplitPanes((prev) => {
+        const next = updater(prev);
+        updateSettings({ splitPanes: next });
+        return next;
+      });
+    },
+    [updateSettings]
+  );
 
   const reloadUserDataFromStore = useCallback(async () => {
     try {
@@ -588,10 +633,9 @@ export const App: React.FC = () => {
           hybridMerged: Boolean(res.hybridMerged),
         });
         setChartError(null);
-        setWatchlistQuotes((prev) => ({
-          ...prev,
-          [selectedStock.id]: res.quote,
-        }));
+        setWatchlistQuotes((prev) =>
+          mergeQuotesPreservingSparkline(prev, { [selectedStock.id]: res.quote })
+        );
         evaluateAlerts({ [selectedStock.id]: res.quote });
       } catch (err: any) {
         if (reqId !== chartReqIdRef.current) return;
@@ -665,6 +709,14 @@ export const App: React.FC = () => {
     async (extraStocks?: StockIdentifier[]) => {
       setIsRefreshing(true);
       try {
+        const lookupMap = new Map<string, StockIdentifier>();
+        for (const p of popularStocks) lookupMap.set(p.id, p);
+        for (const r of recentStocks) lookupMap.set(r.id, r);
+        for (const f of favorites) lookupMap.set(f.id, f);
+        for (const pos of Object.values(positions)) {
+          if (pos?.stockSnapshot) lookupMap.set(pos.stockId, pos.stockSnapshot);
+        }
+
         const stockMap = new Map<string, StockIdentifier>();
         for (const f of favorites) stockMap.set(f.id, f);
         for (const pos of Object.values(positions)) {
@@ -675,9 +727,45 @@ export const App: React.FC = () => {
         if (extraStocks) {
           for (const st of extraStocks) stockMap.set(st.id, st);
         }
-        for (const p of popularStocks) {
-          if (viewMode === 'heatmap' || alerts.some((a) => a.enabled && !a.triggered && a.stockId === p.id)) {
+        if (viewMode === 'heatmap') {
+          for (const p of popularStocks) {
             stockMap.set(p.id, p);
+          }
+        }
+        for (const al of alertsRef.current) {
+          if (!al.enabled || al.triggered) continue;
+          if (stockMap.has(al.stockId)) continue;
+          const known = lookupMap.get(al.stockId);
+          if (known) {
+            stockMap.set(al.stockId, known);
+            continue;
+          }
+          if (al.stockSnapshot) {
+            stockMap.set(al.stockId, al.stockSnapshot);
+            continue;
+          }
+          const colonIdx = al.stockId.indexOf(':');
+          const hintMarket = colonIdx > 0 ? al.stockId.slice(0, colonIdx) : undefined;
+          const rawSym = colonIdx > 0 ? al.stockId.slice(colonIdx + 1) : al.symbol;
+          if (hintMarket === 'GLOBAL') {
+            stockMap.set(al.stockId, {
+              id: al.stockId,
+              symbol: al.symbol,
+              yahooSymbol: al.symbol,
+              name: al.name,
+              market: 'GLOBAL',
+              exchange: 'INDEX',
+              currency: al.currency || 'USD',
+            });
+          } else {
+            const normalized = normalizeBrokerSymbol(
+              rawSym || al.symbol,
+              hintMarket,
+              undefined,
+              al.currency,
+              al.name
+            );
+            stockMap.set(al.stockId, { ...normalized, id: al.stockId });
           }
         }
         const batchTargets = [...stockMap.values()];
@@ -688,7 +776,7 @@ export const App: React.FC = () => {
             : Promise.resolve({} as Record<string, StockQuote>),
           api.getMarketIndices(settings.dataSource),
         ]);
-        setWatchlistQuotes((prev) => ({ ...prev, ...batch }));
+        setWatchlistQuotes((prev) => mergeQuotesPreservingSparkline(prev, batch));
         setIndices(idxList);
         evaluateAlerts(batch);
       } catch {
@@ -697,7 +785,7 @@ export const App: React.FC = () => {
         setIsRefreshing(false);
       }
     },
-    [favorites, positions, popularStocks, alerts, viewMode, settings.dataSource, evaluateAlerts]
+    [favorites, positions, popularStocks, recentStocks, viewMode, settings.dataSource, evaluateAlerts]
   );
 
   useEffect(() => {
@@ -708,8 +796,11 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (!settingsReady || settings.refreshIntervalSec <= 0) return;
     const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       refreshWatchlistAndIndices();
-      fetchSelectedChart(true);
+      if (viewModeRef.current === 'chart') {
+        fetchSelectedChart(true);
+      }
     }, settings.refreshIntervalSec * 1000);
     return () => clearInterval(timer);
   }, [settingsReady, settings.refreshIntervalSec, refreshWatchlistAndIndices, fetchSelectedChart]);
@@ -798,7 +889,7 @@ export const App: React.FC = () => {
       });
 
       if (viewMode === 'split-2' || viewMode === 'split-4') {
-        setSplitPanes((prev) =>
+        updateSplitPanes((prev) =>
           prev.map((p, idx) => (idx === activeSplitIdx ? { ...p, stock } : p))
         );
         return;
@@ -808,7 +899,7 @@ export const App: React.FC = () => {
       setCompareStocks((prev) => prev.filter((c) => c.id !== stock.id));
       setViewMode('chart');
     },
-    [viewMode, activeSplitIdx, layout.isCompactScreen]
+    [viewMode, activeSplitIdx, layout.isCompactScreen, updateSplitPanes]
   );
 
   // Custom chart line drawings CRUD
@@ -891,19 +982,22 @@ export const App: React.FC = () => {
   }, []);
 
   const handleSavePosition = useCallback(
-    (shares: number, avgCost: number, accountName?: string) => {
+    (shares: number, avgCost: number, accountName?: string, editingKey?: string) => {
+      const acct = normalizeAccountName(accountName);
+      const nextKey = makePositionKey(selectedStock.id, acct);
       setPositions((prev) => {
-        const next: Record<string, StockPosition> = {
-          ...prev,
-          [selectedStock.id]: {
-            stockId: selectedStock.id,
-            shares,
-            avgCost,
-            updatedAt: Date.now(),
-            accountName: accountName || prev[selectedStock.id]?.accountName || 'Manual',
-            source: 'manual',
-            stockSnapshot: selectedStock,
-          },
+        const next: Record<string, StockPosition> = { ...prev };
+        if (editingKey && editingKey !== nextKey) {
+          delete next[editingKey];
+        }
+        next[nextKey] = {
+          stockId: selectedStock.id,
+          shares,
+          avgCost,
+          updatedAt: Date.now(),
+          accountName: acct,
+          source: 'manual',
+          stockSnapshot: selectedStock,
         };
         api.savePositions(next).catch(() => {});
         return next;
@@ -919,34 +1013,18 @@ export const App: React.FC = () => {
       mode: 'merge' | 'replace',
       replaceAccountName?: string
     ) => {
+      if (mode === 'replace' && importedPositions.length === 0) {
+        showToast(t.syncEmptyPreserved);
+        return;
+      }
+
       setPositions((prev) => {
-        const next: Record<string, StockPosition> = {};
-        for (const [k, v] of Object.entries(prev)) {
-          if (
-            mode === 'replace' &&
-            replaceAccountName &&
-            (v.accountName || 'Manual') === replaceAccountName
-          ) {
-            continue;
-          }
-          next[k] = v;
-        }
-        for (const pos of importedPositions) {
-          const cur = next[pos.stockId];
-          if (cur && mode === 'merge') {
-            const totalShares = cur.shares + pos.shares;
-            next[pos.stockId] = {
-              ...pos,
-              shares: totalShares,
-              avgCost: Number(
-                ((cur.shares * cur.avgCost + pos.shares * pos.avgCost) / totalShares).toFixed(4)
-              ),
-              updatedAt: Date.now(),
-            };
-          } else {
-            next[pos.stockId] = pos;
-          }
-        }
+        const next = applyImportedPositions(
+          prev,
+          importedPositions,
+          mode,
+          replaceAccountName
+        );
         api.savePositions(next).catch(() => {});
         return next;
       });
@@ -954,7 +1032,7 @@ export const App: React.FC = () => {
       refreshWatchlistAndIndices(importedStocks);
       showToast(`${t.syncSuccess}: ${importedPositions.length}`);
     },
-    [refreshWatchlistAndIndices, showToast, t.syncSuccess]
+    [refreshWatchlistAndIndices, showToast, t.syncSuccess, t.syncEmptyPreserved]
   );
 
   const handleAddJournalEntry = useCallback(
@@ -981,14 +1059,25 @@ export const App: React.FC = () => {
     });
   }, []);
 
-  const handleClearPosition = useCallback(() => {
-    setPositions((prev) => {
-      const next = { ...prev };
-      delete next[selectedStock.id];
-      api.savePositions(next).catch(() => {});
-      return next;
-    });
-  }, [selectedStock.id]);
+  const handleClearPosition = useCallback(
+    (positionKey?: string) => {
+      setPositions((prev) => {
+        const next = { ...prev };
+        if (positionKey) {
+          delete next[positionKey];
+        } else {
+          for (const [k, p] of Object.entries(next)) {
+            if (k === selectedStock.id || p?.stockId === selectedStock.id) {
+              delete next[k];
+            }
+          }
+        }
+        api.savePositions(next).catch(() => {});
+        return next;
+      });
+    },
+    [selectedStock.id]
+  );
 
   const handleAddCompare = useCallback(
     (st: StockIdentifier) => {
@@ -1232,6 +1321,19 @@ export const App: React.FC = () => {
       ? activeQuote
       : watchlistQuotes[selectedStock.id] ?? activeQuote;
 
+  const selectedStockPosition = useMemo(
+    () => aggregateStockPosition(positions, selectedStock.id),
+    [positions, selectedStock.id]
+  );
+
+  const selectedStockPositionsList = useMemo(
+    () =>
+      Object.entries(positions)
+        .filter(([, p]) => p && p.stockId === selectedStock.id && p.shares > 0 && p.avgCost > 0)
+        .map(([key, position]) => ({ key, position })),
+    [positions, selectedStock.id]
+  );
+
   const activeAlertsForStock = useMemo(
     () => alerts.filter((a) => a.stockId === selectedStock.id && a.enabled && !a.triggered),
     [alerts, selectedStock.id]
@@ -1407,6 +1509,8 @@ export const App: React.FC = () => {
             panes={splitPanes}
             activePaneIdx={activeSplitIdx}
             dataSource={settings.dataSource}
+            refreshIntervalSec={settings.refreshIntervalSec}
+            liveQuotes={watchlistQuotes}
             colorScheme={settings.colorScheme}
             theme={settings.theme}
             accentPreset={settings.accentPreset || 'auto'}
@@ -1416,7 +1520,7 @@ export const App: React.FC = () => {
             t={t}
             onFocusPane={setActiveSplitIdx}
             onUpdatePane={(idx, patch) =>
-              setSplitPanes((prev) => prev.map((p, i) => (i === idx ? { ...p, ...patch } : p)))
+              updateSplitPanes((prev) => prev.map((p, i) => (i === idx ? { ...p, ...patch } : p)))
             }
             onExpandPaneToSingle={(st, tf) => {
               setSelectedStock(st);
@@ -1454,6 +1558,7 @@ export const App: React.FC = () => {
             quotes={watchlistQuotes}
             fxRates={fxRates}
             baseCurrency={settings.baseCurrency}
+            dataSource={settings.dataSource}
             privacyMode={settings.privacyMode}
             colorScheme={settings.colorScheme}
             theme={settings.theme}
@@ -1498,7 +1603,7 @@ export const App: React.FC = () => {
                 cacheStale={chartCacheMeta.cacheStale}
                 historyProvider={chartCacheMeta.historyProvider}
                 hybridMerged={chartCacheMeta.hybridMerged}
-                position={positions[selectedStock.id]}
+                position={selectedStockPosition}
                 stockAlertsCount={activeAlertsForStock.length}
                 isFavorite={favoriteIds.has(selectedStock.id)}
                 privacyMode={settings.privacyMode}
@@ -1554,7 +1659,7 @@ export const App: React.FC = () => {
                 onAddCompare={handleAddCompare}
                 onRemoveCompare={handleRemoveCompare}
                 onClearCompare={() => setCompareStocks([])}
-                position={positions[selectedStock.id]}
+                position={selectedStockPosition}
                 activeAlerts={activeAlertsForStock}
                 customOverlay={customOverlay}
                 containerWidth={layout.effectiveChartWidthPx}
@@ -1591,6 +1696,7 @@ export const App: React.FC = () => {
                     ) : (
                       <QuantPanel
                         stock={selectedStock}
+                        timeframe={timeframe}
                         report={quantReport}
                         quote={displayedQuote}
                         candles={candles}
@@ -1633,7 +1739,8 @@ export const App: React.FC = () => {
         open={positionOpen}
         stock={selectedStock}
         quote={displayedQuote}
-        position={positions[selectedStock.id]}
+        position={selectedStockPosition}
+        positionsForStock={selectedStockPositionsList}
         colorScheme={settings.colorScheme}
         resolvedMode={resolvedMode}
         t={t}

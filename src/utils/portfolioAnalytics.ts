@@ -9,6 +9,7 @@ import type {
 import { normalizeBrokerSymbol } from '../../shared/symbolNormalizer';
 
 export interface HoldingAnalyticsRow {
+  rowKey: string;
   stock: StockIdentifier;
   position: StockPosition;
   accountName: string;
@@ -120,6 +121,119 @@ function resolveStockMeta(
   return normalizeBrokerSymbol(rawSym, hintMarket);
 }
 
+export function normalizeAccountName(accountName?: string): string {
+  return accountName?.trim() || 'Manual';
+}
+
+export function makePositionKey(stockId: string, accountName?: string): string {
+  const norm = normalizeAccountName(accountName);
+  if (norm.toLowerCase() === 'manual') return stockId;
+  return `${norm}::${stockId}`;
+}
+
+export function aggregateStockPosition(
+  positions: Record<string, StockPosition>,
+  stockId: string
+): StockPosition | undefined {
+  const matches = Object.values(positions).filter(
+    (p) =>
+      p &&
+      p.stockId === stockId &&
+      Number.isFinite(p.shares) &&
+      p.shares > 0 &&
+      Number.isFinite(p.avgCost) &&
+      p.avgCost > 0
+  );
+  if (matches.length === 0) return undefined;
+  if (matches.length === 1) return matches[0];
+
+  let totalShares = 0;
+  let totalCost = 0;
+  let maxUpdatedAt = 0;
+  const accounts: string[] = [];
+  let snapshot: StockIdentifier | undefined;
+
+  for (const p of matches) {
+    totalShares += p.shares;
+    totalCost += p.shares * p.avgCost;
+    if (p.updatedAt > maxUpdatedAt) maxUpdatedAt = p.updatedAt;
+    const acct = normalizeAccountName(p.accountName);
+    if (!accounts.includes(acct)) accounts.push(acct);
+    if (!snapshot && p.stockSnapshot) snapshot = p.stockSnapshot;
+  }
+
+  return {
+    stockId,
+    shares: Number(totalShares.toFixed(4)),
+    avgCost: Number((totalCost / totalShares).toFixed(4)),
+    updatedAt: maxUpdatedAt,
+    accountName: accounts.join(', '),
+    source: matches[0].source,
+    stockSnapshot: snapshot,
+  };
+}
+
+export function applyImportedPositions(
+  prev: Record<string, StockPosition>,
+  importedPositions: StockPosition[],
+  mode: 'merge' | 'replace',
+  replaceAccountName?: string
+): Record<string, StockPosition> {
+  if (mode === 'replace' && importedPositions.length === 0) {
+    return prev;
+  }
+
+  const next: Record<string, StockPosition> = {};
+  const targetReplaceNorm = replaceAccountName
+    ? normalizeAccountName(replaceAccountName).toLowerCase()
+    : null;
+
+  for (const [k, v] of Object.entries(prev)) {
+    if (
+      mode === 'replace' &&
+      targetReplaceNorm &&
+      normalizeAccountName(v.accountName).toLowerCase() === targetReplaceNorm
+    ) {
+      continue;
+    }
+    next[k] = v;
+  }
+
+  for (const pos of importedPositions) {
+    const acct = normalizeAccountName(pos.accountName);
+    const key = makePositionKey(pos.stockId, acct);
+
+    // Migrate legacy single-key entry matching the same stock & account if present
+    let cur = next[key];
+    if (!cur && key !== pos.stockId && next[pos.stockId]) {
+      if (normalizeAccountName(next[pos.stockId].accountName).toLowerCase() === acct.toLowerCase()) {
+        cur = next[pos.stockId];
+        delete next[pos.stockId];
+      }
+    }
+
+    if (cur && mode === 'merge') {
+      const totalShares = cur.shares + pos.shares;
+      next[key] = {
+        ...pos,
+        accountName: acct,
+        shares: totalShares,
+        avgCost: Number(
+          ((cur.shares * cur.avgCost + pos.shares * pos.avgCost) / totalShares).toFixed(4)
+        ),
+        updatedAt: Date.now(),
+      };
+    } else {
+      next[key] = {
+        ...pos,
+        accountName: acct,
+      };
+    }
+  }
+
+  return next;
+}
+
 /**
  * Computes institutional portfolio KPIs, HHI concentration, and allocations in baseCurrency.
  */
@@ -131,26 +245,27 @@ export function computePortfolioSummary(
   baseCurrency: PortfolioCurrency,
   accountFilter = 'all'
 ): PortfolioSummary {
-  const allValid = Object.values(positions).filter(
-    (p) => p && Number.isFinite(p.shares) && p.shares > 0 && Number.isFinite(p.avgCost) && p.avgCost > 0
+  const allValidEntries = Object.entries(positions).filter(
+    ([, p]) =>
+      p && Number.isFinite(p.shares) && p.shares > 0 && Number.isFinite(p.avgCost) && p.avgCost > 0
   );
 
   const accountsSet = new Set<string>();
-  for (const p of allValid) {
-    accountsSet.add(p.accountName?.trim() || 'Manual');
+  for (const [, p] of allValidEntries) {
+    accountsSet.add(normalizeAccountName(p.accountName));
   }
 
   const filtered =
     accountFilter === 'all'
-      ? allValid
-      : allValid.filter((p) => (p.accountName?.trim() || 'Manual') === accountFilter);
+      ? allValidEntries
+      : allValidEntries.filter(([, p]) => normalizeAccountName(p.accountName) === accountFilter);
 
   const preliminary: Omit<HoldingAnalyticsRow, 'weightPct'>[] = [];
   let totalValueBase = 0;
   let totalCostBase = 0;
   let todayPnlBase = 0;
 
-  for (const pos of filtered) {
+  for (const [rowKey, pos] of filtered) {
     const q = quotes[pos.stockId];
     const stock = resolveStockMeta(pos.stockId, pos, stocksMap, q);
     const currency = q?.currency || stock.currency || 'USD';
@@ -169,9 +284,10 @@ export function computePortfolioSummary(
     todayPnlBase += todayDeltaBase;
 
     preliminary.push({
+      rowKey,
       stock,
       position: pos,
-      accountName: pos.accountName?.trim() || 'Manual',
+      accountName: normalizeAccountName(pos.accountName),
       price,
       prevClose,
       currency,
@@ -191,28 +307,47 @@ export function computePortfolioSummary(
     weightPct: totalValueBase > 0 ? (item.marketValueBase / totalValueBase) * 100 : 0,
   }));
 
-  // Herfindahl-Hirschman Index (0..10000) & Top-3 Concentration
+  const stockAggMap = new Map<
+    string,
+    { stock: StockIdentifier; valueBase: number; weightPct: number }
+  >();
+  for (const r of rows) {
+    const existing = stockAggMap.get(r.stock.id);
+    if (existing) {
+      existing.valueBase += r.marketValueBase;
+      existing.weightPct += r.weightPct;
+    } else {
+      stockAggMap.set(r.stock.id, {
+        stock: r.stock,
+        valueBase: r.marketValueBase,
+        weightPct: r.weightPct,
+      });
+    }
+  }
+  const aggregatedStocks = [...stockAggMap.values()].sort((a, b) => b.valueBase - a.valueBase);
+
+  // Herfindahl-Hirschman Index (0..10000) & Top-3 Concentration (aggregated per ticker)
   let hhiIndex = 0;
   let top3WeightPct = 0;
-  rows.forEach((r, idx) => {
-    hhiIndex += r.weightPct * r.weightPct;
-    if (idx < 3) top3WeightPct += r.weightPct;
+  aggregatedStocks.forEach((item, idx) => {
+    hhiIndex += item.weightPct * item.weightPct;
+    if (idx < 3) top3WeightPct += item.weightPct;
   });
   hhiIndex = Math.round(hhiIndex);
   const concentrationRating =
     hhiIndex >= 3200 ? 'high' : hhiIndex >= 1800 ? 'moderate' : 'low';
 
-  const byHolding: AllocationSlice[] = rows.slice(0, 9).map((r, i) => ({
-    key: r.stock.id,
-    label: r.stock.symbol,
-    valueBase: r.marketValueBase,
-    weightPct: r.weightPct,
+  const byHolding: AllocationSlice[] = aggregatedStocks.slice(0, 9).map((item, i) => ({
+    key: item.stock.id,
+    label: item.stock.symbol,
+    valueBase: item.valueBase,
+    weightPct: item.weightPct,
     color: SLICE_PALETTE[i % SLICE_PALETTE.length],
-    stock: r.stock,
+    stock: item.stock,
   }));
-  if (rows.length > 9) {
-    const restVal = rows.slice(9).reduce((acc, r) => acc + r.marketValueBase, 0);
-    const restPct = rows.slice(9).reduce((acc, r) => acc + r.weightPct, 0);
+  if (aggregatedStocks.length > 9) {
+    const restVal = aggregatedStocks.slice(9).reduce((acc, item) => acc + item.valueBase, 0);
+    const restPct = aggregatedStocks.slice(9).reduce((acc, item) => acc + item.weightPct, 0);
     byHolding.push({
       key: 'others',
       label: 'Others',
@@ -457,9 +592,15 @@ export function computeCorrelationMatrix(
   candlesByStockId: Record<string, CandlePoint[]>,
   maxAssets = 8
 ): CorrelationMatrixResult {
-  const topRows = rows
-    .filter((r) => (candlesByStockId[r.stock.id]?.length || 0) >= 12)
-    .slice(0, maxAssets);
+  const seenStockIds = new Set<string>();
+  const topRows: HoldingAnalyticsRow[] = [];
+  for (const r of rows) {
+    if (seenStockIds.has(r.stock.id)) continue;
+    if ((candlesByStockId[r.stock.id]?.length || 0) < 12) continue;
+    seenStockIds.add(r.stock.id);
+    topRows.push(r);
+    if (topRows.length >= maxAssets) break;
+  }
 
   const returnMaps = topRows.map((r) => {
     const src = candlesByStockId[r.stock.id] || [];
@@ -540,7 +681,10 @@ export function computeRebalancePlan(
   if (totalValue <= 0) return [];
 
   return rows.map((row) => {
-    const targetPct = Math.max(0, targetWeightsPct[row.stock.id] ?? row.weightPct);
+    const targetPct = Math.max(
+      0,
+      targetWeightsPct[row.rowKey] ?? targetWeightsPct[row.stock.id] ?? row.weightPct
+    );
     const targetValueBase = (totalValue * targetPct) / 100;
     const deltaValueBase = targetValueBase - row.marketValueBase;
     const sharePriceBase = row.price * row.fxFactor;

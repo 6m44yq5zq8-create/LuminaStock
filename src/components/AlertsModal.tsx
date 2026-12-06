@@ -54,6 +54,7 @@ export const AlertsModal: React.FC<AlertsModalProps> = ({
       symbol: currentStock.symbol,
       name: currentQuote?.name || currentStock.name,
       currency: currentQuote?.currency || currentStock.currency,
+      stockSnapshot: currentStock,
       condition,
       targetPrice: num,
       enabled: true,

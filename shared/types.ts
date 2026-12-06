@@ -182,6 +182,7 @@ export interface PriceAlert {
   symbol: string;
   name: string;
   currency?: string;
+  stockSnapshot?: StockIdentifier;
   condition: 'above' | 'below';
   targetPrice: number;
   enabled: boolean;
@@ -269,6 +270,12 @@ export interface WindowBoundsState {
 
 export type WorkspaceViewMode = 'chart' | 'split-2' | 'split-4' | 'grid' | 'heatmap' | 'portfolio';
 
+export interface SplitPaneConfig {
+  stock: StockIdentifier;
+  timeframe: Timeframe;
+  style: ChartStyle;
+}
+
 export interface CompareSeriesData {
   stock: StockIdentifier;
   color: string;
@@ -304,6 +311,7 @@ export interface AppSettings {
   historyCacheMaxMb?: number;
   // v1.2.3 Resizable left-sidebar / chart ratio (0..1 of workspace width)
   sidebarRatio?: number;
+  splitPanes?: SplitPaneConfig[];
 }
 
 export interface CustomStockApiConfigSummary {

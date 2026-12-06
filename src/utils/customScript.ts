@@ -521,8 +521,40 @@ function evalNode(node: AstNode, candles: CandlePoint[]): number[] {
     return out;
   }
 
+  if (name === 'ATR') {
+    if (args.length !== 1) throw new Error('ATR(period) takes 1 argument.');
+    const n = toPeriodArg(args[0], 'ATR');
+    const out = new Array<number>(len).fill(Number.NaN);
+    if (len < n) return out;
+
+    const tr = new Array<number>(len);
+    for (let i = 0; i < len; i++) {
+      const c = candles[i];
+      if (i === 0) {
+        tr[i] = Math.max(0, c.high - c.low);
+      } else {
+        const prevClose = candles[i - 1].close;
+        tr[i] = Math.max(
+          c.high - c.low,
+          Math.abs(c.high - prevClose),
+          Math.abs(c.low - prevClose)
+        );
+      }
+    }
+
+    let seedSum = 0;
+    for (let i = 0; i < n; i++) seedSum += tr[i];
+    let atr = seedSum / n;
+    out[n - 1] = atr;
+    for (let i = n; i < len; i++) {
+      atr = (atr * (n - 1) + tr[i]) / n;
+      out[i] = atr;
+    }
+    return out;
+  }
+
   throw new Error(
-    `Unknown function "${name}". Supported: SMA, EMA, RSI, STD, MAX, MIN, REF, ABS, CROSS.`
+    `Unknown function "${name}". Supported: SMA, EMA, RSI, ATR, STD, MAX, MIN, REF, ABS, CROSS.`
   );
 }
 

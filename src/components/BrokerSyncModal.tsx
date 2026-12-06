@@ -195,11 +195,18 @@ export const BrokerSyncModal: React.FC<BrokerSyncModalProps> = ({
       const res = await api.syncBrokerConnection(saved.id);
       setConnections((prev) => prev.map((c) => (c.id === res.connection.id ? res.connection : c)));
       if (res.ok) {
-        onApplyPositions(res.positions, res.stocks, 'replace', saved.accountName);
-        setStatusMsg({
-          ok: true,
-          text: `${t.syncSuccess}: ${res.importedCount}`,
-        });
+        if (res.positions.length > 0) {
+          onApplyPositions(res.positions, res.stocks, 'replace', saved.accountName);
+          setStatusMsg({
+            ok: true,
+            text: `${t.syncSuccess}: ${res.importedCount}`,
+          });
+        } else {
+          setStatusMsg({
+            ok: true,
+            text: `${saved.accountName} · ${t.syncEmptyPreserved}`,
+          });
+        }
       } else {
         setStatusMsg({ ok: false, text: res.error || 'Sync failed' });
       }
@@ -217,11 +224,18 @@ export const BrokerSyncModal: React.FC<BrokerSyncModalProps> = ({
       const res = await api.syncBrokerConnection(id);
       setConnections((prev) => prev.map((c) => (c.id === res.connection.id ? res.connection : c)));
       if (res.ok) {
-        onApplyPositions(res.positions, res.stocks, 'replace', res.connection.accountName);
-        setStatusMsg({
-          ok: true,
-          text: `${res.connection.accountName} · ${t.syncSuccess}: ${res.importedCount}`,
-        });
+        if (res.positions.length > 0) {
+          onApplyPositions(res.positions, res.stocks, 'replace', res.connection.accountName);
+          setStatusMsg({
+            ok: true,
+            text: `${res.connection.accountName} · ${t.syncSuccess}: ${res.importedCount}`,
+          });
+        } else {
+          setStatusMsg({
+            ok: true,
+            text: `${res.connection.accountName} · ${t.syncEmptyPreserved}`,
+          });
+        }
       } else {
         setStatusMsg({ ok: false, text: res.error || 'Sync failed' });
       }

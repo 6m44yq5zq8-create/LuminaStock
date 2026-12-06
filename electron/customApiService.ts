@@ -67,8 +67,10 @@ function getProbeFingerprint(cfg: {
 
 function persistCustomApiHistoryCapability(
   provider: CustomStockApiProvider,
-  capability: CustomApiHistoryCapability
+  capability: CustomApiHistoryCapability,
+  skipPersist = false
 ): void {
+  if (skipPersist) return;
   try {
     const rec = readCustomApiRecord();
     if (rec.provider === provider && rec.historyCapability !== capability) {
@@ -91,6 +93,7 @@ interface ResolvedCustomApiRuntime {
   authHeaderName: string;
   authQueryParam: string;
   fallbackToBuiltin: boolean;
+  skipPersistCapability?: boolean;
 }
 
 async function platformFetch(url: string, init: RequestInit): Promise<Response> {
@@ -786,6 +789,7 @@ function resolveRuntimeConfig(override?: CustomStockApiConfigInput): ResolvedCus
       authHeaderName: override.authHeaderName?.trim() || 'X-API-Key',
       authQueryParam: override.authQueryParam?.trim() || 'apikey',
       fallbackToBuiltin: override.fallbackToBuiltin ?? true,
+      skipPersistCapability: true,
     };
   }
 
@@ -853,7 +857,7 @@ async function fetchTwelveDataChart(
   const { candles } = parseGenericCustomChartJson({ values: sData?.values });
   if (candles.length === 0) throw new Error(`No Twelve Data candles for ${sym}`);
 
-  persistCustomApiHistoryCapability('twelvedata', 'full');
+  persistCustomApiHistoryCapability('twelvedata', 'full', cfg.skipPersistCapability);
 
   let quotePatch: Partial<StockQuote> | undefined;
   if (quoteRes.status === 'fulfilled' && quoteRes.value?.status !== 'error') {
@@ -929,7 +933,7 @@ async function fetchFinnhubChart(
     if (isEntitlementRestrictionError(cRes.reason)) {
       if (quoteAuthErr) throw quoteAuthErr;
       if (liveQuote) {
-        persistCustomApiHistoryCapability('finnhub', 'quote-only');
+        persistCustomApiHistoryCapability('finnhub', 'quote-only', cfg.skipPersistCapability);
       }
       throw new HistoryUnsupportedError(
         'finnhub',
@@ -945,7 +949,7 @@ async function fetchFinnhubChart(
     if (isEntitlementRestrictionError(raw.error)) {
       if (quoteAuthErr) throw quoteAuthErr;
       if (liveQuote) {
-        persistCustomApiHistoryCapability('finnhub', 'quote-only');
+        persistCustomApiHistoryCapability('finnhub', 'quote-only', cfg.skipPersistCapability);
       }
       throw new HistoryUnsupportedError(
         'finnhub',
@@ -959,7 +963,7 @@ async function fetchFinnhubChart(
   const { candles } = parseGenericCustomChartJson(raw);
   if (candles.length === 0) throw new Error(`No Finnhub candles for ${sym}`);
 
-  persistCustomApiHistoryCapability('finnhub', 'full');
+  persistCustomApiHistoryCapability('finnhub', 'full', cfg.skipPersistCapability);
 
   const quotePatch: Partial<StockQuote> | undefined = liveQuote
     ? {
@@ -1026,7 +1030,7 @@ async function fetchAlphaVantageChart(
         // best effort live quote
       }
       if (!spec.isIntraday) {
-        persistCustomApiHistoryCapability('alphavantage', 'quote-only');
+        persistCustomApiHistoryCapability('alphavantage', 'quote-only', cfg.skipPersistCapability);
       }
       throw new HistoryUnsupportedError('alphavantage', sanitized, liveQuote);
     }
@@ -1039,7 +1043,7 @@ async function fetchAlphaVantageChart(
   if (trimmed.length === 0) throw new Error(`No Alpha Vantage candles for ${sym}`);
 
   if (!spec.isIntraday) {
-    persistCustomApiHistoryCapability('alphavantage', 'full');
+    persistCustomApiHistoryCapability('alphavantage', 'full', cfg.skipPersistCapability);
   }
 
   return {
@@ -1075,7 +1079,7 @@ async function fetchPolygonChart(
   const { candles } = parseGenericCustomChartJson({ results: data?.results });
   if (candles.length === 0) throw new Error(`No Polygon bars for ${sym}`);
 
-  persistCustomApiHistoryCapability('polygon', 'full');
+  persistCustomApiHistoryCapability('polygon', 'full', cfg.skipPersistCapability);
 
   return {
     stock,
@@ -1097,7 +1101,7 @@ async function fetchGenericHttpChart(
   if (!tmpl) {
     if (cfg.quoteUrlTemplate) {
       const liveQuote = await fetchCustomQuoteWithRuntime(stock, cfg);
-      persistCustomApiHistoryCapability('custom-http', 'quote-only');
+      persistCustomApiHistoryCapability('custom-http', 'quote-only', cfg.skipPersistCapability);
       throw new HistoryUnsupportedError(
         'custom-http',
         'Custom REST endpoint provides live quotes only (no chart URL template)',
@@ -1124,7 +1128,7 @@ async function fetchGenericHttpChart(
     throw new Error(`No candle bars returned for ${stock.symbol}`);
   }
 
-  persistCustomApiHistoryCapability('custom-http', 'full');
+  persistCustomApiHistoryCapability('custom-http', 'full', cfg.skipPersistCapability);
 
   let extraQuote = quotePatch;
   if (!extraQuote?.price && cfg.quoteUrlTemplate) {
@@ -1282,15 +1286,24 @@ export async function fetchCustomBatchQuotes(
   const quotes: Record<string, StockQuote> = {};
   if (stocks.length === 0) return quotes;
   const targets = stocks.slice(0, 12);
-  await Promise.allSettled(
-    targets.map(async (st) => {
-      try {
-        quotes[st.id] = await fetchCustomQuote(st, override);
-      } catch {
-        // leave missing for built-in fallback if configured
-      }
-    })
-  );
+  const CONCURRENCY = 3;
+  let aborted = false;
+
+  for (let i = 0; i < targets.length && !aborted; i += CONCURRENCY) {
+    const chunk = targets.slice(i, i + CONCURRENCY);
+    await Promise.allSettled(
+      chunk.map(async (st) => {
+        try {
+          quotes[st.id] = await fetchCustomQuote(st, override);
+        } catch (err) {
+          const kind = classifyProviderError(err);
+          if (kind === 'rate-limit' || kind === 'auth') {
+            aborted = true;
+          }
+        }
+      })
+    );
+  }
   return quotes;
 }
 
@@ -1508,8 +1521,18 @@ export async function testCustomApiConnection(
       currency: 'USD',
     };
 
-  resetProviderHealth(input.provider);
+  const saved = readCustomApiDecrypted();
   const resolved = resolveRuntimeConfig(input);
+  const isSavedConfigMatch =
+    saved.summary.provider === input.provider &&
+    resolved.apiKey === saved.apiKey &&
+    (saved.summary.baseUrl || '') === (resolved.baseUrl || '') &&
+    (saved.summary.chartUrlTemplate || '') === (resolved.chartUrlTemplate || '') &&
+    (saved.summary.quoteUrlTemplate || '') === (resolved.quoteUrlTemplate || '');
+
+  if (isSavedConfigMatch) {
+    resetProviderHealth(input.provider);
+  }
   const fp = getProbeFingerprint(resolved);
   const startedAt = Date.now();
 
@@ -1518,17 +1541,19 @@ export async function testCustomApiConnection(
     const latencyMs = Math.max(1, Date.now() - startedAt);
     const message = `${stock.symbol}: ${chart.quote.price} (${chart.candles.length} bars, ${latencyMs}ms)`;
 
-    recordProviderSuccess(input.provider, latencyMs);
     recentProbedCapabilities.set(fp, 'full');
-    const existing = readCustomApiRecord();
-    if (existing.provider === input.provider) {
-      writeCustomApiRecord({
-        ...existing,
-        historyCapability: 'full',
-        lastTestedAt: Date.now(),
-        lastTestOk: true,
-        lastTestMessage: message,
-      });
+    if (isSavedConfigMatch) {
+      recordProviderSuccess(input.provider, latencyMs);
+      const existing = readCustomApiRecord();
+      if (existing.provider === input.provider) {
+        writeCustomApiRecord({
+          ...existing,
+          historyCapability: 'full',
+          lastTestedAt: Date.now(),
+          lastTestOk: true,
+          lastTestMessage: message,
+        });
+      }
     }
 
     return {
@@ -1552,17 +1577,19 @@ export async function testCustomApiConnection(
           const latencyMs = Math.max(1, Date.now() - startedAt);
           const message = `${stock.symbol}: ${liveQuote.price} (${latencyMs}ms · quote-only API, history auto-filled)`;
 
-          recordProviderSuccess(input.provider, latencyMs);
           recentProbedCapabilities.set(fp, 'quote-only');
-          const existing = readCustomApiRecord();
-          if (existing.provider === input.provider) {
-            writeCustomApiRecord({
-              ...existing,
-              historyCapability: 'quote-only',
-              lastTestedAt: Date.now(),
-              lastTestOk: true,
-              lastTestMessage: message,
-            });
+          if (isSavedConfigMatch) {
+            recordProviderSuccess(input.provider, latencyMs);
+            const existing = readCustomApiRecord();
+            if (existing.provider === input.provider) {
+              writeCustomApiRecord({
+                ...existing,
+                historyCapability: 'quote-only',
+                lastTestedAt: Date.now(),
+                lastTestOk: true,
+                lastTestMessage: message,
+              });
+            }
           }
 
           return {
@@ -1582,18 +1609,20 @@ export async function testCustomApiConnection(
     }
 
     const latencyMs = Math.max(1, Date.now() - startedAt);
-    recordProviderFailure(input.provider, err);
     const message = sanitizeSecretError(err, input.apiKey || resolved.apiKey);
     logWarn('customApi', `Test connection failed for ${input.provider} (${stock.symbol})`, message);
 
-    const existing = readCustomApiRecord();
-    if (existing.provider === input.provider) {
-      writeCustomApiRecord({
-        ...existing,
-        lastTestedAt: Date.now(),
-        lastTestOk: false,
-        lastTestMessage: message,
-      });
+    if (isSavedConfigMatch) {
+      recordProviderFailure(input.provider, err);
+      const existing = readCustomApiRecord();
+      if (existing.provider === input.provider) {
+        writeCustomApiRecord({
+          ...existing,
+          lastTestedAt: Date.now(),
+          lastTestOk: false,
+          lastTestMessage: message,
+        });
+      }
     }
 
     return {

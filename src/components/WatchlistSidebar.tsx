@@ -101,6 +101,16 @@ export const WatchlistSidebar: React.FC<WatchlistSidebarProps> = ({
     [alerts]
   );
 
+  const heldStockIds = useMemo(
+    () =>
+      new Set(
+        Object.values(positions)
+          .filter((p) => p && Number.isFinite(p.shares) && p.shares > 0)
+          .map((p) => p.stockId)
+      ),
+    [positions]
+  );
+
   const cycleSort = () => {
     const order: SortMode[] = ['custom', 'changeDesc', 'changeAsc', 'name'];
     setSortMode((cur) => order[(order.indexOf(cur) + 1) % order.length]);
@@ -360,7 +370,7 @@ export const WatchlistSidebar: React.FC<WatchlistSidebarProps> = ({
               const isSelected = fav.id === selectedId && viewMode === 'chart';
               const isUp = (q?.change ?? 0) >= 0;
               const trendColor = q ? (isUp ? palette.up : palette.down) : palette.flat;
-              const hasPos = Boolean(positions[fav.id] && positions[fav.id].shares > 0);
+              const hasPos = heldStockIds.has(fav.id);
               const hasAlert = activeAlertStockIds.has(fav.id);
 
               return (

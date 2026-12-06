@@ -41,6 +41,33 @@ export interface QuantReport {
   pivots: PivotLevels;
 }
 
+export function estimatePeriodsPerYear(candles: CandlePoint[], isIntraday: boolean): number {
+  const fallback = isIntraday ? 252 * 12 : 252;
+  if (candles.length < 2) return fallback;
+
+  const deltas: number[] = [];
+  const scaleToSec = candles[0].time > 1e11 ? 0.001 : 1;
+  for (let i = 1; i < candles.length; i++) {
+    const dt = (candles[i].time - candles[i - 1].time) * scaleToSec;
+    if (Number.isFinite(dt) && dt > 0) deltas.push(dt);
+  }
+  if (deltas.length === 0) return fallback;
+
+  deltas.sort((a, b) => a - b);
+  const mid = Math.floor(deltas.length / 2);
+  const medianDtSec =
+    deltas.length % 2 === 1 ? deltas[mid] : (deltas[mid - 1] + deltas[mid]) / 2;
+
+  if (!Number.isFinite(medianDtSec) || medianDtSec <= 0) return fallback;
+  if (medianDtSec >= 20 * 86400) return 12;
+  if (medianDtSec >= 4 * 86400) return 52;
+  if (!isIntraday || medianDtSec >= 18 * 3600) return 252;
+
+  const tradingSecondsPerDay = 6.5 * 3600;
+  const barsPerDay = Math.max(1, Math.min(480, tradingSecondsPerDay / medianDtSec));
+  return Math.round(252 * barsPerDay);
+}
+
 export function computeQuantReport(candles: CandlePoint[], isIntraday: boolean): QuantReport | null {
   if (candles.length < 15) return null;
 
@@ -221,7 +248,7 @@ export function computeQuantReport(candles: CandlePoint[], isIntraday: boolean):
     const variance =
       logReturns.reduce((acc, r) => acc + (r - mean) * (r - mean), 0) / (logReturns.length - 1);
     const std = Math.sqrt(variance);
-    const periodsPerYear = isIntraday ? 252 * 12 : 252;
+    const periodsPerYear = estimatePeriodsPerYear(candles, isIntraday);
     annualizedVolPct = std * Math.sqrt(periodsPerYear) * 100;
     if (std > 1e-9) {
       returnVolRatio = (mean / std) * Math.sqrt(periodsPerYear);

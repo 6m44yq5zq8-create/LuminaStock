@@ -261,6 +261,39 @@ async function sleepMs(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
+export function validateIbkrStatementResponse(xml: string): {
+  ready: boolean;
+  retryable: boolean;
+  error?: string;
+} {
+  if (/<FlexQueryResponse\b|<OpenPosition\b/i.test(xml)) {
+    return { ready: true, retryable: false };
+  }
+  const errCode = xml.match(/<ErrorCode>\s*([^<]+)\s*<\/ErrorCode>/i)?.[1]?.trim();
+  const errMsg = xml.match(/<ErrorMessage>\s*([^<]+)\s*<\/ErrorMessage>/i)?.[1]?.trim();
+  const status = xml.match(/<Status>\s*([^<]+)\s*<\/Status>/i)?.[1]?.trim();
+
+  if (errCode === '1019') {
+    return {
+      ready: false,
+      retryable: true,
+      error: errMsg || 'IBKR Flex statement is still generating (code 1019). Please try again shortly.',
+    };
+  }
+  if (errCode || status?.toLowerCase() === 'fail' || errMsg) {
+    return {
+      ready: false,
+      retryable: false,
+      error: errMsg || `IBKR Flex error ${errCode || 'unknown'}`,
+    };
+  }
+  return {
+    ready: false,
+    retryable: false,
+    error: 'Unexpected IBKR Flex statement response.',
+  };
+}
+
 async function syncIbkrFlex(
   summary: BrokerConnectionSummary,
   secrets: StoredBrokerSecrets
@@ -288,23 +321,34 @@ async function syncIbkrFlex(
 
   const getUrl = `https://gdcdyn.interactivebrokers.com/Universal/servlet/FlexStatementService.GetStatement?t=${token}&q=${encodeURIComponent(refCode)}&v=3`;
 
+  const backoffDelays = [900, 1500, 2000, 2500, 3000];
   let statementXml = '';
-  for (let attempt = 0; attempt < 3; attempt++) {
-    await sleepMs(attempt === 0 ? 900 : 1500);
+  let statementReady = false;
+  let lastRetryError = '';
+
+  for (let attempt = 0; attempt < backoffDelays.length; attempt++) {
+    await sleepMs(backoffDelays[attempt]);
     const stmtRes = await brokerFetch(getUrl, {
       method: 'GET',
       headers: { 'User-Agent': 'LuminaStock/1.0' },
     });
     if (!stmtRes.ok) throw new Error(`IBKR Statement HTTP ${stmtRes.status}`);
     statementXml = await stmtRes.text();
-    if (statementXml.includes('<OpenPosition') || statementXml.includes('<FlexQueryResponse')) {
+    const check = validateIbkrStatementResponse(statementXml);
+    if (check.ready) {
+      statementReady = true;
       break;
     }
-    const errCode = statementXml.match(/<ErrorCode>\s*([^<]+)\s*<\/ErrorCode>/i)?.[1]?.trim();
-    if (errCode !== '1019' && errCode) {
-      const errMsg = statementXml.match(/<ErrorMessage>\s*([^<]+)\s*<\/ErrorMessage>/i)?.[1] || errCode;
-      throw new Error(errMsg);
+    if (!check.retryable) {
+      throw new Error(check.error || 'IBKR Flex statement failed');
     }
+    lastRetryError = check.error || lastRetryError;
+  }
+
+  if (!statementReady) {
+    throw new Error(
+      lastRetryError || 'IBKR Flex statement generation timed out (code 1019). Please try again shortly.'
+    );
   }
 
   return parseIbkrFlexXml(statementXml, summary.id, summary.accountName);

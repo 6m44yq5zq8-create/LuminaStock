@@ -21,6 +21,7 @@ import type {
   AccentPreset,
   CandlePoint,
   ColorScheme,
+  DataSourceMode,
   GlassTheme,
   JournalEntry,
   PortfolioCurrency,
@@ -30,6 +31,7 @@ import type {
   StockQuote,
   Timeframe,
 } from '../../shared/types';
+import { normalizeBrokerSymbol } from '../../shared/symbolNormalizer';
 import { MARKET_INDICES } from '../../electron/catalog';
 import type { FullTranslationDict } from '../i18n/extra';
 import { api } from '../services/api';
@@ -59,6 +61,7 @@ interface PortfolioAnalyticsProps {
   quotes: Record<string, StockQuote>;
   fxRates: Record<string, number>;
   baseCurrency: PortfolioCurrency;
+  dataSource: DataSourceMode;
   privacyMode: boolean;
   colorScheme: ColorScheme;
   theme: GlassTheme;
@@ -82,6 +85,7 @@ export const PortfolioAnalytics: React.FC<PortfolioAnalyticsProps> = ({
   quotes,
   fxRates,
   baseCurrency,
+  dataSource,
   privacyMode,
   colorScheme,
   theme,
@@ -166,32 +170,35 @@ export const PortfolioAnalytics: React.FC<PortfolioAnalyticsProps> = ({
       setCurveLoading(true);
       try {
         const nextMap: Record<string, CandlePoint[]> = {};
-        const missing: StockIdentifier[] = [];
+        const missingMap = new Map<string, StockIdentifier>();
 
         for (const r of topRows) {
-          const cacheKey = `${r.stock.id}:${curveRange}`;
+          const cacheKey = `${r.stock.id}:${curveRange}:${dataSource}`;
           if (candleCacheRef.current[cacheKey]) {
             nextMap[r.stock.id] = candleCacheRef.current[cacheKey];
-          } else {
-            missing.push(r.stock);
+          } else if (!missingMap.has(r.stock.id)) {
+            missingMap.set(r.stock.id, r.stock);
           }
         }
 
-        const benchKey = `${benchmarkStock.id}:${curveRange}`;
+        const benchKey = `${benchmarkStock.id}:${curveRange}:${dataSource}`;
         let benchRes = candleCacheRef.current[benchKey];
-        if (!benchRes) missing.push(benchmarkStock);
+        if (!benchRes && !missingMap.has(benchmarkStock.id)) {
+          missingMap.set(benchmarkStock.id, benchmarkStock);
+        }
 
+        const missing = [...missingMap.values()];
         // Process in batches of 3 to avoid throttling public APIs
         for (let i = 0; i < missing.length; i += 3) {
           if (cancelled) return;
           const chunk = missing.slice(i, i + 3);
           const fetched = await Promise.allSettled(
-            chunk.map((st) => api.getChartData(st, curveRange as Timeframe, 'auto'))
+            chunk.map((st) => api.getChartData(st, curveRange as Timeframe, dataSource))
           );
           fetched.forEach((res, idx) => {
             if (res.status === 'fulfilled') {
               const st = chunk[idx];
-              candleCacheRef.current[`${st.id}:${curveRange}`] = res.value.candles;
+              candleCacheRef.current[`${st.id}:${curveRange}:${dataSource}`] = res.value.candles;
               if (st.id === benchmarkStock.id) {
                 benchRes = res.value.candles;
               } else {
@@ -214,7 +221,7 @@ export const PortfolioAnalytics: React.FC<PortfolioAnalyticsProps> = ({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [topHoldingSignature, curveRange, benchmarkStock.id]);
+  }, [topHoldingSignature, curveRange, benchmarkStock.id, dataSource]);
 
   const equity = useMemo(
     () =>
@@ -236,6 +243,11 @@ export const PortfolioAnalytics: React.FC<PortfolioAnalyticsProps> = ({
   const rebalanceRows = useMemo(
     () => computeRebalancePlan(summary.rows, targetWeights),
     [summary.rows, targetWeights]
+  );
+
+  const totalTargetWeightPct = useMemo(
+    () => rebalanceRows.reduce((sum, rb) => sum + rb.targetWeightPct, 0),
+    [rebalanceRows]
   );
 
   // Render Lightweight Charts Equity Curve vs Benchmark
@@ -316,11 +328,18 @@ export const PortfolioAnalytics: React.FC<PortfolioAnalyticsProps> = ({
       : summary.byCurrency;
 
   const handleEqualWeight = () => {
-    if (summary.rows.length === 0) return;
-    const eq = Number((100 / summary.rows.length).toFixed(1));
+    const n = summary.rows.length;
+    if (n === 0) return;
+    const baseEq = Number((100 / n).toFixed(1));
     const next: Record<string, number> = {};
-    summary.rows.forEach((r) => {
-      next[r.stock.id] = eq;
+    let allocated = 0;
+    summary.rows.forEach((r, idx) => {
+      if (idx === n - 1) {
+        next[r.rowKey] = Number(Math.max(0, 100 - allocated).toFixed(1));
+      } else {
+        next[r.rowKey] = baseEq;
+        allocated += baseEq;
+      }
     });
     setTargetWeights(next);
   };
@@ -330,11 +349,28 @@ export const PortfolioAnalytics: React.FC<PortfolioAnalyticsProps> = ({
     const sym = journalSym.trim().toUpperCase();
     const note = journalNote.trim();
     if (!sym || !note) return;
-    const matched = summary.rows.find((r) => r.stock.symbol.toUpperCase() === sym);
+
+    const matchedRow = summary.rows.find((r) => r.stock.symbol.toUpperCase() === sym);
+    let resolvedStockId = matchedRow?.stock.id;
+    if (!resolvedStockId) {
+      for (const st of stocksMap.values()) {
+        if (st.symbol.toUpperCase() === sym) {
+          resolvedStockId = st.id;
+          break;
+        }
+      }
+    }
+    if (!resolvedStockId && selectedStock.symbol.toUpperCase() === sym) {
+      resolvedStockId = selectedStock.id;
+    }
+    if (!resolvedStockId) {
+      resolvedStockId = normalizeBrokerSymbol(sym).id;
+    }
+
     const numPrice = Number(journalPrice);
     const numShares = Number(journalShares);
     onAddJournalEntry({
-      stockId: matched?.stock.id || selectedStock.id,
+      stockId: resolvedStockId,
       symbol: sym,
       action: journalAction,
       price: Number.isFinite(numPrice) && numPrice > 0 ? numPrice : undefined,
@@ -848,10 +884,21 @@ export const PortfolioAnalytics: React.FC<PortfolioAnalyticsProps> = ({
               </div>
 
               {bottomTab === 'rebalancer' && (
-                <GlassPill size="xs" onClick={handleEqualWeight}>
-                  <Scale className="w-3 h-3 text-[var(--accent)]" />
-                  <span>{t.equalWeight}</span>
-                </GlassPill>
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`font-num text-[11px] font-semibold px-2.5 py-0.5 rounded-full glass-tile ${
+                      Math.abs(totalTargetWeightPct - 100) <= 0.2
+                        ? 'text-[var(--text-secondary)]'
+                        : 'text-amber-500'
+                    }`}
+                  >
+                    Σ {totalTargetWeightPct.toFixed(1)}%
+                  </span>
+                  <GlassPill size="xs" onClick={handleEqualWeight}>
+                    <Scale className="w-3 h-3 text-[var(--accent)]" />
+                    <span>{t.equalWeight}</span>
+                  </GlassPill>
+                </div>
               )}
             </div>
 
@@ -877,7 +924,7 @@ export const PortfolioAnalytics: React.FC<PortfolioAnalyticsProps> = ({
                       const isPos = r.totalPnlBase >= 0;
                       return (
                         <tr
-                          key={r.stock.id}
+                          key={r.rowKey}
                           className="border-b border-glass-divider last:border-b-0 hover:bg-[var(--glass-subtle)] transition-colors"
                         >
                           <td className="py-2 pr-2 whitespace-nowrap">
@@ -921,7 +968,7 @@ export const PortfolioAnalytics: React.FC<PortfolioAnalyticsProps> = ({
                               onChange={(e) =>
                                 setTargetWeights((prev) => ({
                                   ...prev,
-                                  [r.stock.id]: Math.max(0, Number(e.target.value) || 0),
+                                  [r.rowKey]: Math.max(0, Number(e.target.value) || 0),
                                 }))
                               }
                               className="w-[56px] px-1.5 py-0.5 rounded-lg glass-tile bg-transparent outline-none text-right font-num text-[11px] text-[var(--text-primary)]"

@@ -13,6 +13,7 @@ const ELEC_DIR = path.join(
 
 const storage = require(path.join(ELEC_DIR, 'storage.cjs'));
 const customApiService = require(path.join(ELEC_DIR, 'customApiService.cjs'));
+const brokerService = require(path.join(ELEC_DIR, 'brokerService.cjs'));
 const logger = require(path.join(ELEC_DIR, 'logger.cjs'));
 const historyCache = require(path.join(ELEC_DIR, 'historyCache.cjs'));
 const sourceRouter = require(path.join(ELEC_DIR, 'sourceRouter.cjs'));
@@ -273,5 +274,92 @@ test('updater & platformUtils: cross-OS asset routing, anti-loop receipt check, 
     assert.equal(fs.existsSync(enabled.filePath), false);
   } finally {
     fs.rmSync(xdgTmp, { recursive: true, force: true });
+  }
+});
+
+test('broker & transport hardening: IBKR XML response validation and HTTPS-only Eastmoney hosts', () => {
+  const retryRes = brokerService.validateIbkrStatementResponse(
+    '<FlexStatementResponse status="Fail"><ErrorCode>1019</ErrorCode><ErrorMessage>Generation in progress</ErrorMessage></FlexStatementResponse>'
+  );
+  assert.equal(retryRes.ready, false);
+  assert.equal(retryRes.retryable, true);
+
+  assert.deepEqual(
+    brokerService.validateIbkrStatementResponse(
+      '<FlexQueryResponse queryName="Positions"><FlexStatements /></FlexQueryResponse>'
+    ),
+    { ready: true, retryable: false }
+  );
+
+  const errRes = brokerService.validateIbkrStatementResponse(
+    '<FlexStatementResponse status="Fail"><ErrorCode>1012</ErrorCode><ErrorMessage>Token expired</ErrorMessage></FlexStatementResponse>'
+  );
+  assert.equal(errRes.ready, false);
+  assert.equal(errRes.retryable, false);
+  assert.match(errRes.error || '', /Token expired/);
+
+  const htmlRes = brokerService.validateIbkrStatementResponse(
+    '<html><body>502 Bad Gateway</body></html>'
+  );
+  assert.equal(htmlRes.ready, false);
+  assert.equal(htmlRes.retryable, false);
+  assert.match(htmlRes.error || '', /Unexpected IBKR/i);
+
+  assert.ok(
+    Array.isArray(stockService.EASTMONEY_HIS_HOSTS) &&
+      stockService.EASTMONEY_HIS_HOSTS.length >= 2
+  );
+  for (const host of stockService.EASTMONEY_HIS_HOSTS) {
+    assert.ok(host.startsWith('https://'), `Expected HTTPS host, got ${host}`);
+  }
+});
+
+test('security/customApi: unsaved testCustomApiConnection probe does not overwrite saved config or health', async () => {
+  sourceRouter.resetProviderHealth();
+  const prevFetch = globalThis.fetch;
+  try {
+    const saved = customApiService.saveCustomApiSettings({
+      provider: 'finnhub',
+      apiKey: 'saved_real_key_1234',
+      fallbackToBuiltin: true,
+    });
+    assert.equal(storage.readCustomApiRecord().lastTestedAt, undefined);
+
+    globalThis.fetch = async () => ({
+      ok: false,
+      status: 401,
+      statusText: 'Unauthorized',
+      headers: new Map(),
+      text: async () => JSON.stringify({ error: 'Invalid API key' }),
+      json: async () => ({ error: 'Invalid API key' }),
+    });
+
+    const probe = await customApiService.testCustomApiConnection(
+      {
+        provider: 'finnhub',
+        apiKey: 'unsaved_probe_key_999',
+        fallbackToBuiltin: true,
+      },
+      'AAPL'
+    );
+    assert.equal(probe.ok, false);
+
+    // Saved record and provider health must remain completely untouched by the unsaved probe
+    const afterRecord = storage.readCustomApiRecord();
+    assert.equal(afterRecord.lastTestedAt, undefined);
+    assert.equal(afterRecord.lastTestOk, undefined);
+
+    const snap = sourceRouter.getDataSourceHealthSnapshot(saved);
+    const finnhubHealth = snap.find((entry) => entry.provider === 'finnhub');
+    assert.equal(finnhubHealth?.consecutiveFailures ?? 0, 0);
+    assert.equal(finnhubHealth?.healthy ?? true, true);
+  } finally {
+    globalThis.fetch = prevFetch;
+    sourceRouter.resetProviderHealth();
+    customApiService.saveCustomApiSettings({
+      provider: 'finnhub',
+      clearApiKey: true,
+      fallbackToBuiltin: true,
+    });
   }
 });

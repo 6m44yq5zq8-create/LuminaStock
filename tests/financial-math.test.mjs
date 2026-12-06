@@ -197,3 +197,175 @@ test('customScript: AST formula evaluation, unsafe token rejection & zero-lookah
   // Zero-lookahead: first entry fill cannot occur at signal bar 0
   assert.ok(bt.trades[0].entryTime > candles[0].time);
 });
+
+test('customScript: ATR(period) computes Wilder True Range & RMA accurately', () => {
+  // 15 daily bars with constant 4-point True Range (high - low = 4, closes equal previous close)
+  const atrCandles = Array.from({ length: 16 }, (_, idx) => ({
+    time: 1700000000 + idx * 86400,
+    open: 100,
+    high: 102,
+    low: 98,
+    close: 100,
+    volume: 1000,
+  }));
+
+  const atr14 = customScript.evaluateFormulaSeries('ATR(14)', atrCandles);
+  assert.equal(atr14.ok, true);
+  assert.equal(atr14.points.length, 3); // indices 13, 14, 15
+  assert.ok(Math.abs(atr14.points[0].value - 4) < 1e-9);
+  assert.ok(Math.abs(atr14.points[atr14.points.length - 1].value - 4) < 1e-9);
+
+  // Gap jump on bar 15: prevClose=100 -> low=105, high=110 => TR = max(5, 10, 5) = 10
+  atrCandles.push({
+    time: 1700000000 + 16 * 86400,
+    open: 106,
+    high: 110,
+    low: 105,
+    close: 108,
+    volume: 1000,
+  });
+  const atr14Gap = customScript.evaluateFormulaSeries('ATR(14)', atrCandles);
+  assert.equal(atr14Gap.ok, true);
+  const expectedGap = (4 * 13 + 10) / 14;
+  assert.equal(
+    atr14Gap.points[atr14Gap.points.length - 1].value,
+    Number(expectedGap.toFixed(4))
+  );
+  const rawAtr14 = customScript.evaluateFormulaRaw('ATR(14)', atrCandles);
+  assert.ok(Math.abs(rawAtr14[rawAtr14.length - 1] - expectedGap) < 1e-9);
+
+  // Period 1 ATR equals bar-by-bar True Range
+  const atr1 = customScript.evaluateFormulaSeries('ATR(1)', atrCandles);
+  assert.equal(atr1.ok, true);
+  assert.equal(atr1.points.length, atrCandles.length);
+  assert.ok(Math.abs(atr1.points[atr1.points.length - 1].value - 10) < 1e-9);
+});
+
+test('quant: estimatePeriodsPerYear infers dynamic annualization from bar intervals', () => {
+  const makeSeries = (stepSec, count = 20) =>
+    Array.from({ length: count }, (_, idx) => ({
+      time: 1700000000 + idx * stepSec,
+      open: 100,
+      high: 101,
+      low: 99,
+      close: 100 + idx * 0.1,
+      volume: 100,
+    }));
+
+  assert.equal(quant.estimatePeriodsPerYear(makeSeries(86400), false), 252);
+  assert.equal(quant.estimatePeriodsPerYear(makeSeries(7 * 86400), false), 52);
+  assert.equal(quant.estimatePeriodsPerYear(makeSeries(30 * 86400), false), 12);
+  assert.equal(quant.estimatePeriodsPerYear(makeSeries(3600), true), Math.round(252 * 6.5));
+  assert.equal(quant.estimatePeriodsPerYear(makeSeries(300), true), 252 * 78);
+});
+
+test('portfolio: multi-account positions, HHI aggregation, correlation dedup, and empty-replace guard', () => {
+  const aapl = {
+    id: 'US:AAPL',
+    symbol: 'AAPL',
+    yahooSymbol: 'AAPL',
+    name: 'Apple',
+    market: 'US',
+    exchange: 'NASDAQ',
+    currency: 'USD',
+  };
+  const msft = {
+    id: 'US:MSFT',
+    symbol: 'MSFT',
+    yahooSymbol: 'MSFT',
+    name: 'Microsoft',
+    market: 'US',
+    exchange: 'NASDAQ',
+    currency: 'USD',
+  };
+
+  assert.equal(portfolio.makePositionKey(aapl.id, 'Manual'), aapl.id);
+  assert.equal(portfolio.makePositionKey(aapl.id, 'IBKR'), `IBKR::${aapl.id}`);
+
+  // Empty replace sync must preserve existing holdings
+  const initial = {
+    [aapl.id]: {
+      stockId: aapl.id,
+      shares: 10,
+      avgCost: 150,
+      updatedAt: 1,
+      accountName: 'Manual',
+      stockSnapshot: aapl,
+    },
+  };
+  const preserved = portfolio.applyImportedPositions(initial, [], 'replace', 'Manual');
+  assert.deepEqual(preserved, initial);
+
+  // Merging IBKR lot for AAPL keeps Manual lot intact & supports separate accounts
+  const afterIbkr = portfolio.applyImportedPositions(
+    initial,
+    [
+      {
+        stockId: aapl.id,
+        shares: 20,
+        avgCost: 180,
+        updatedAt: 2,
+        accountName: 'IBKR',
+        stockSnapshot: aapl,
+      },
+      {
+        stockId: msft.id,
+        shares: 10,
+        avgCost: 300,
+        updatedAt: 2,
+        accountName: 'IBKR',
+        stockSnapshot: msft,
+      },
+    ],
+    'replace',
+    'IBKR'
+  );
+  assert.ok(afterIbkr[aapl.id]);
+  assert.ok(afterIbkr[`IBKR::${aapl.id}`]);
+  assert.ok(afterIbkr[`IBKR::${msft.id}`]);
+
+  const aggAapl = portfolio.aggregateStockPosition(afterIbkr, aapl.id);
+  assert.equal(aggAapl.shares, 30);
+  assert.equal(aggAapl.avgCost, 170);
+
+  const stocksMap = new Map([
+    [aapl.id, aapl],
+    [msft.id, msft],
+  ]);
+  const quotes = {
+    [aapl.id]: { ...aapl, price: 100, prevClose: 100, open: 100, high: 101, low: 99, change: 0, changePercent: 0, volume: 100, timestamp: 1, provider: 'yahoo' },
+    [msft.id]: { ...msft, price: 300, prevClose: 300, open: 300, high: 301, low: 299, change: 0, changePercent: 0, volume: 100, timestamp: 1, provider: 'yahoo' },
+  };
+  // AAPL across Manual+IBKR = 30 * 100 = $3000 (50%); MSFT = 10 * 300 = $3000 (50%) -> HHI = 5000
+  const summary = portfolio.computePortfolioSummary(afterIbkr, stocksMap, quotes, { USD: 1 }, 'USD');
+  assert.equal(summary.rows.length, 3);
+  assert.equal(summary.hhiIndex, 5000);
+  assert.equal(summary.byHolding.length, 2);
+
+  // Correlation matrix must deduplicate multi-account rows of the same stock
+  const sampleCandles = makeCandles(
+    Array.from({ length: 16 }, (_, i) => 100 + i + (i % 3))
+  );
+  const corr = portfolio.computeCorrelationMatrix(summary.rows, {
+    [aapl.id]: sampleCandles,
+    [msft.id]: makeCandles(Array.from({ length: 16 }, (_, i) => 200 + i * 2)),
+  });
+  assert.deepEqual(corr.stockIds, [msft.id, aapl.id]);
+  assert.equal(corr.matrix.length, 2);
+});
+
+test('statementParser: derives shares from Market Value + Avg Cost and separates multi-account rows', () => {
+  const csv = [
+    'Ticker,Market Value,Avg Cost,Account',
+    'AAPL,3000,150,IBKR',
+    'AAPL,2000,200,Schwab',
+    'AAPL,1500,150,IBKR',
+  ].join('\n');
+
+  const parsed = statementParser.parseBrokerStatement(csv);
+  assert.equal(parsed.rows.length, 2);
+  assert.equal(parsed.rows[0].accountName, 'IBKR');
+  assert.equal(parsed.rows[0].shares, 30);
+  assert.equal(parsed.rows[1].accountName, 'Schwab');
+  assert.equal(parsed.rows[1].shares, 10);
+});

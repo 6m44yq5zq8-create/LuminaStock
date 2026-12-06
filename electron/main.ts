@@ -31,6 +31,7 @@ import type {
   Timeframe,
   WatchlistGroup,
 } from '../shared/types';
+import { normalizeBrokerSymbol } from '../shared/symbolNormalizer';
 import {
   deleteBrokerConnection,
   listBrokerConnections,
@@ -92,6 +93,7 @@ let tray: Tray | null = null;
 let isQuitting = false;
 let hasShownTrayHint = false;
 let bgMonitorTimer: NodeJS.Timeout | null = null;
+let bgMonitorRunning = false;
 let latestQuotesCache: Record<string, StockQuote> = {};
 let notifiedUpdateVersion: string | null = null;
 
@@ -178,6 +180,50 @@ function broadcastToAllWindows(channel: string, payload: unknown): void {
   if (widgetWindow && !widgetWindow.isDestroyed()) {
     widgetWindow.webContents.send(channel, payload);
   }
+}
+
+function mergeQuotesPreservingSparkline(
+  prev: Record<string, StockQuote>,
+  incoming: Record<string, StockQuote>
+): Record<string, StockQuote> {
+  const next = { ...prev };
+  for (const [id, q] of Object.entries(incoming)) {
+    const existing = prev[id];
+    const sparkline = q.sparkline && q.sparkline.length > 0 ? q.sparkline : existing?.sparkline;
+    next[id] = sparkline ? { ...q, sparkline } : q;
+  }
+  return next;
+}
+
+function resolveAlertStock(
+  alert: PriceAlert,
+  lookupMap: Map<string, StockIdentifier>
+): StockIdentifier {
+  const known = lookupMap.get(alert.stockId);
+  if (known) return known;
+  if (alert.stockSnapshot) return alert.stockSnapshot;
+  const colonIdx = alert.stockId.indexOf(':');
+  const hintMarket = colonIdx > 0 ? alert.stockId.slice(0, colonIdx) : undefined;
+  const rawSym = colonIdx > 0 ? alert.stockId.slice(colonIdx + 1) : alert.symbol;
+  if (hintMarket === 'GLOBAL') {
+    return {
+      id: alert.stockId,
+      symbol: alert.symbol,
+      yahooSymbol: alert.symbol,
+      name: alert.name,
+      market: 'GLOBAL',
+      exchange: 'INDEX',
+      currency: alert.currency || 'USD',
+    };
+  }
+  const normalized = normalizeBrokerSymbol(
+    rawSym || alert.symbol,
+    hintMarket,
+    undefined,
+    alert.currency,
+    alert.name
+  );
+  return { ...normalized, id: alert.stockId };
 }
 
 function showMainWindow(): void {
@@ -383,8 +429,8 @@ function setupApplicationMenu(): void {
     {
       label: 'View',
       submenu: [
-        { role: 'reload' },
-        { role: 'forceReload' },
+        { role: 'reload', accelerator: 'CmdOrCtrl+Alt+R' },
+        { role: 'forceReload', accelerator: 'CmdOrCtrl+Shift+Alt+R' },
         { type: 'separator' },
         { role: 'togglefullscreen' },
       ],
@@ -479,23 +525,53 @@ function applySystemIntegrationSettings(settings: AppSettings): void {
 }
 
 async function runBackgroundMonitorTick(): Promise<void> {
+  if (bgMonitorRunning) return;
+  bgMonitorRunning = true;
   try {
+    const mainActive = Boolean(
+      mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized()
+    );
+    const widgetActive = Boolean(
+      widgetWindow && !widgetWindow.isDestroyed() && widgetWindow.isVisible()
+    );
     const settings = readSettings();
     const favorites = readFavorites();
     const alerts = readAlerts();
     const activeAlerts = alerts.filter((a) => a.enabled && !a.triggered);
 
+    if (mainActive && settings.refreshIntervalSec > 0) {
+      return;
+    }
+    if (settings.refreshIntervalSec <= 0 && activeAlerts.length === 0 && !widgetActive) {
+      return;
+    }
+
+    const lookupMap = new Map<string, StockIdentifier>();
+    for (const p of POPULAR_STOCKS) lookupMap.set(p.id, p);
+    for (const r of readRecentStocks()) lookupMap.set(r.id, r);
+    for (const pos of Object.values(readPositions())) {
+      if (pos?.stockSnapshot) lookupMap.set(pos.stockId, pos.stockSnapshot);
+    }
+    for (const f of favorites) lookupMap.set(f.id, f);
+
     const targetsMap = new Map<string, StockIdentifier>();
-    for (const f of favorites.slice(0, 12)) targetsMap.set(f.id, f);
-    for (const p of POPULAR_STOCKS) {
-      if (activeAlerts.some((a) => a.stockId === p.id)) targetsMap.set(p.id, p);
+    for (const al of activeAlerts) {
+      targetsMap.set(al.stockId, resolveAlertStock(al, lookupMap));
+    }
+    if (settings.refreshIntervalSec > 0 || widgetActive) {
+      const sortedFavs = [...favorites].sort((a, b) =>
+        Boolean(a.pinned) === Boolean(b.pinned) ? 0 : a.pinned ? -1 : 1
+      );
+      for (const f of sortedFavs.slice(0, 24)) {
+        if (!targetsMap.has(f.id)) targetsMap.set(f.id, f);
+      }
     }
 
     const targets = [...targetsMap.values()];
     if (targets.length === 0) return;
 
     const quotes = await getBatchQuotes(targets, settings.dataSource, true);
-    latestQuotesCache = { ...latestQuotesCache, ...quotes };
+    latestQuotesCache = mergeQuotesPreservingSparkline(latestQuotesCache, quotes);
     broadcastToAllWindows('quotes:updated', quotes);
 
     // Evaluate price alerts directly in main process so alerts fire even when window is closed to tray!
@@ -528,6 +604,8 @@ async function runBackgroundMonitorTick(): Promise<void> {
     updateTrayMenu();
   } catch {
     // silent retry on next tick
+  } finally {
+    bgMonitorRunning = false;
   }
 }
 
@@ -708,10 +786,20 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(
     'stock:batchQuotes',
-    async (_e, stocks: StockIdentifier[], source?: DataSourceMode) => {
+    async (event, stocks: StockIdentifier[], source?: DataSourceMode) => {
       const q = await getBatchQuotes(stocks, source);
-      latestQuotesCache = { ...latestQuotesCache, ...q };
+      latestQuotesCache = mergeQuotesPreservingSparkline(latestQuotesCache, q);
       updateTrayMenu();
+      if (mainWindow && !mainWindow.isDestroyed() && event.sender !== mainWindow.webContents) {
+        mainWindow.webContents.send('quotes:updated', q);
+      }
+      if (
+        widgetWindow &&
+        !widgetWindow.isDestroyed() &&
+        event.sender !== widgetWindow.webContents
+      ) {
+        widgetWindow.webContents.send('quotes:updated', q);
+      }
       return q;
     }
   );
@@ -728,7 +816,9 @@ function registerIpcHandlers(): void {
       const s = readSettings();
       const res = await getChartData(stock, timeframe, source, Boolean(forceRefresh), s);
       if (!res.fromCache || !latestQuotesCache[stock.id]) {
-        latestQuotesCache[stock.id] = res.quote;
+        latestQuotesCache = mergeQuotesPreservingSparkline(latestQuotesCache, {
+          [stock.id]: res.quote,
+        });
         updateTrayMenu();
       } else {
         res.quote = { ...latestQuotesCache[stock.id], fromCache: true };
@@ -1086,7 +1176,7 @@ app.whenReady().then(() => {
   setupTray();
   createMainWindow(startHidden);
   applySystemIntegrationSettings(initialSettings);
-  runBackgroundMonitorTick();
+  if (startHidden) runBackgroundMonitorTick();
 
   // Delayed non-blocking silent GitHub Release check on launch when configured
   setTimeout(() => {
