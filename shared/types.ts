@@ -11,7 +11,22 @@ export type MarketCode =
   | 'BJ'
   | 'GLOBAL';
 
-export type DataSourceMode = 'auto' | 'eastmoney' | 'yahoo';
+export type DataSourceMode = 'auto' | 'eastmoney' | 'yahoo' | 'custom';
+
+export type CustomStockApiProvider =
+  | 'twelvedata'
+  | 'finnhub'
+  | 'alphavantage'
+  | 'polygon'
+  | 'custom-http';
+
+export type CustomApiAuthMode = 'query' | 'bearer' | 'header' | 'none';
+
+export type MarketDataProviderId =
+  | 'eastmoney'
+  | 'yahoo'
+  | 'tencent'
+  | CustomStockApiProvider;
 
 export type LanguageCode =
   | 'en'
@@ -108,8 +123,9 @@ export interface StockQuote extends StockIdentifier {
   fiftyTwoWeekHigh?: number;
   fiftyTwoWeekLow?: number;
   timestamp: number;
-  provider: 'eastmoney' | 'yahoo' | 'tencent';
+  provider: MarketDataProviderId;
   sparkline?: number[];
+  fromCache?: boolean;
 }
 
 export interface CandlePoint {
@@ -127,8 +143,11 @@ export interface StockChartResponse {
   quote: StockQuote;
   timeframe: Timeframe;
   candles: CandlePoint[];
-  provider: 'eastmoney' | 'yahoo';
+  provider: MarketDataProviderId;
   isIntraday: boolean;
+  fromCache?: boolean;
+  cachedAt?: number;
+  cacheStale?: boolean;
 }
 
 export interface StockNewsItem {
@@ -274,6 +293,62 @@ export interface AppSettings {
   autoCheckUpdates?: boolean;
   githubUpdateRepo?: string;
   onboardingCompleted?: boolean;
+  // v1.2 Local historical K-line cache (saves custom & built-in API quota)
+  historyCacheEnabled?: boolean;
+  historyCacheTtlHours?: number;
+  historyCacheIntradayMin?: number;
+  historyCacheMaxMb?: number;
+}
+
+export interface CustomStockApiConfigSummary {
+  provider: CustomStockApiProvider;
+  baseUrl?: string;
+  quoteUrlTemplate?: string;
+  chartUrlTemplate?: string;
+  searchUrlTemplate?: string;
+  authMode: CustomApiAuthMode;
+  authHeaderName?: string;
+  authQueryParam?: string;
+  fallbackToBuiltin: boolean;
+  hasApiKey: boolean;
+  maskedApiKey: string;
+  lastTestedAt?: number;
+  lastTestOk?: boolean;
+  lastTestMessage?: string;
+}
+
+export interface CustomStockApiConfigInput {
+  provider: CustomStockApiProvider;
+  apiKey?: string;
+  clearApiKey?: boolean;
+  baseUrl?: string;
+  quoteUrlTemplate?: string;
+  chartUrlTemplate?: string;
+  searchUrlTemplate?: string;
+  authMode?: CustomApiAuthMode;
+  authHeaderName?: string;
+  authQueryParam?: string;
+  fallbackToBuiltin?: boolean;
+}
+
+export interface CustomStockApiTestResult {
+  ok: boolean;
+  provider: CustomStockApiProvider;
+  symbol: string;
+  price?: number;
+  candleCount?: number;
+  latencyMs: number;
+  message: string;
+}
+
+export interface HistoryCacheStats {
+  enabled: boolean;
+  entryCount: number;
+  totalBytes: number;
+  savedRequests: number;
+  oldestEntryAt?: number;
+  newestEntryAt?: number;
+  cacheDir: string;
 }
 
 export interface StorageLocationInfo {
@@ -296,6 +371,7 @@ export interface UpdateStatus {
   stage: UpdateStage;
   currentVersion: string;
   latestVersion?: string;
+  tagName?: string;
   releaseName?: string;
   releaseNotes?: string;
   releaseUrl?: string;
@@ -304,6 +380,7 @@ export interface UpdateStatus {
   assetSize?: number;
   downloadUrl?: string;
   expectedSha512?: string;
+  downloadedSha512?: string;
   sha512Verified?: boolean;
   downloadedFilePath?: string;
   progressPercent?: number;
@@ -333,7 +410,8 @@ export interface ElectronStockAPI {
   getChartData: (
     stock: StockIdentifier,
     timeframe: Timeframe,
-    source?: DataSourceMode
+    source?: DataSourceMode,
+    forceRefresh?: boolean
   ) => Promise<StockChartResponse>;
   getStockNews: (stock: StockIdentifier, lang: LanguageCode) => Promise<StockNewsItem[]>;
   getFxRatesToUSD: () => Promise<Record<string, number>>;
@@ -371,6 +449,16 @@ export interface ElectronStockAPI {
     error?: string;
   }>;
   resetStorageLocation: () => Promise<StorageLocationInfo>;
+
+  // Custom Stock Market Data API & Local Historical Cache (v1.2)
+  getCustomApiConfig: () => Promise<CustomStockApiConfigSummary>;
+  saveCustomApiConfig: (input: CustomStockApiConfigInput) => Promise<CustomStockApiConfigSummary>;
+  testCustomApiConfig: (
+    input: CustomStockApiConfigInput,
+    symbol?: string
+  ) => Promise<CustomStockApiTestResult>;
+  getHistoryCacheStats: () => Promise<HistoryCacheStats>;
+  clearHistoryCache: () => Promise<HistoryCacheStats>;
 
   getSettings: () => Promise<AppSettings>;
   saveSettings: (settings: AppSettings) => Promise<void>;

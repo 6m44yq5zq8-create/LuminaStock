@@ -1,8 +1,8 @@
 <div align="center">
   <img src="build/icon.png" width="96" height="96" alt="LuminaStock Icon" />
   <h1>LuminaStock</h1>
-  <p><strong>Zero-API-Key Global Stock Desktop Terminal — Liquid Glass UI, Multi-Chart Split View, Local Quant Engine, Portfolio X-Ray & Read-Only Broker Sync</strong></p>
-  <p>免 API Key 全球多市场股票桌面终端 · 液态玻璃原生质感 · 2/4 窗专业分屏 · 机构级组合透视与只读券商同步 · 离线量化与 K 线回放</p>
+  <p><strong>Zero-Key Dual-Engine + Custom Stock API Desktop Terminal — Local Historical Cache, Liquid Glass UI, Multi-Chart Split View, Portfolio X-Ray & Read-Only Broker Sync</strong></p>
+  <p>免费双引擎 + 自建/自有股票 API 桌面终端 · 本地历史数据缓存省额度 · 液态玻璃原生质感 · 多窗专业分屏 · 组合归因与只读券商同步</p>
   <p>
     <a href="https://github.com/6m44yq5zq8-create/LuminaStock/releases/latest">
       <img src="https://img.shields.io/github/v/release/6m44yq5zq8-create/LuminaStock?display_name=tag&sort=semver" alt="Latest Release" />
@@ -32,19 +32,25 @@
 
 Most open-source stock tools force a trade-off: terminal-only CLIs without real charting, single-market scripts requiring paid API keys, or self-hosted portfolio trackers without live technical analysis. **LuminaStock** works out of the box on desktop with **zero API keys and zero account registration**:
 
-| Capability | Typical Open-Source Stock Viewers | **LuminaStock** |
+| Capability | Typical Open-Source Stock Viewers | **LuminaStock v1.2** |
 | :--- | :---: | :---: |
-| **API Key Required** | Usually AlphaVantage / Finnhub / Polygon key | **None (Free Dual-Engine: Yahoo Finance + Eastmoney)** |
+| **Market Data Feeds** | Single paid API key only OR brittle scraper | **Free Dual-Engine (Yahoo + Eastmoney) + Optional Custom API (`Twelve Data / Finnhub / Alpha Vantage / Polygon / Custom REST`)** |
+| **Quota & Offline Resilience** | Re-fetches identical history on every click | **Optional Local Historical K-Line Cache (`Daily / Intraday TTL`, Offline Stale Fallback, `Ctrl+R` Live Force)** |
 | **Global Market Coverage** | US-only or CN-only | **US, UK, EU, JP, KR, TW, HK, CN (`SSE/SZSE/BSE`) + Global Indices** |
-| **Chart Types & Indicators** | Basic Line or Candlestick | **11 Chart Types + 4 Overlays + 4 Multi-Pane Sub-Indicators** |
+| **Chart Types & Indicators** | Basic Line or Candlestick | **11 Chart Types + 4 Overlays + 4 Multi-Pane Sub-Indicators + Gliding Spring Controls** |
 | **Multi-Chart Split Workspace** | Single chart (often paywalled elsewhere) | **Free 2-Split & 4-Grid (`2×2`) Live Interactive Multi-Chart Workspace** |
 | **Quantitative Analysis** | External scripts or paid screeners | **Local 8-Indicator Consensus Gauge, Volatility/Drawdown & 1-Click Pivot S/R** |
 | **Bar Replay & Simulation** | Paid tier only elsewhere | **Zero-Lookahead Bar Replay (`1x–4x` / `+1 Bar`) + \$100k Paper Simulator** |
 | **Portfolio X-Ray** | Total value list or Docker server | **Benchmark Equity Curve (`Alpha`), `HHI` Risk, Rebalancer, Correlation Matrix & Journal** |
 | **Broker Sync & Import** | Manual entry or risky UI password scraping | **Read-Only `IBKR Flex` / `Alpaca` / `127.0.0.1` Bridge + UTF-8 & `GB18030` CSV/XLS** |
-| **Desktop Companion** | Window must stay open | **Floating Mini-Widget (`Alt+Shift+M`), Silent Tray Alerts, Boss-Key (`Alt+Shift+S`), 5-Step Spotlight Tour** |
-| **Data Ownership & Updates** | Fixed AppData / manual zip replacement | **Relocatable Local Storage Folder + Built-in GitHub Releases Auto-Updater** |
-| **Themes & Localization** | Static dark/light in 1–2 languages | **10 Glass Themes (`System / Light / Dark`) × 10 Languages** |
+| **Desktop Companion** | Window must stay open | **Theme-Synced Floating Mini-Widget (`Alt+Shift+M`), Silent Tray Alerts, Boss-Key (`Alt+Shift+S`), 5-Step Spotlight Tour** |
+| **Data Ownership & Updates** | Fixed AppData / manual zip replacement | **Relocatable Local Storage Folder + Receipt-Verified GitHub Releases Auto-Updater** |
+| **Themes & Localization** | Static dark/light in 1–2 languages | **10 Minimal & Soft-Tint Glass Themes (`System / Light / Dark`) × 10 Languages** |
+
+> **What's New in v1.2.0** · See [CHANGELOG.md](CHANGELOG.md) and [docs/RELEASE_NOTES_v1.2.0.md](docs/RELEASE_NOTES_v1.2.0.md) for upgrade details:
+> - **Custom Stock API Support**: Connect Twelve Data, Finnhub, Alpha Vantage, Polygon.io, or your own REST endpoint (`{symbol}`, `{interval}`, `{apiKey}`, Query/Bearer/Header auth), encrypted locally with OS `safeStorage`, with live connection test & auto-fallback.
+> - **Local Historical K-Line Cache**: Caches historical series under `<dataDir>/market-cache/` with separate Daily/Intraday TTLs, saved-API-call counters, offline fallback, `CACHE` header badge, and `Ctrl+R` live bypass.
+> - **v1.1 Refinements Included**: Floating Mini-Widget syncs 1:1 with main app themes & live favorites, smooth segmented sliding indicators across timeframes & ThemeStudio, and auto-updater install-receipt anti-loop fix.
 
 ---
 
@@ -65,9 +71,13 @@ Most open-source stock tools force a trade-off: terminal-only CLIs without real 
 - **Universal Statement Importer (`CSV / TSV / XLS / Clipboard`)**: Auto-decodes `UTF-8` and `GB18030 / GBK` broker exports (including legacy Chinese HTML `<table>` `.xls` files), supports drag-and-drop and 1-click clipboard paste, recognizes multilingual column aliases, and normalizes US / HK / CN / JP / EU / UK symbols.
 - **Read-Only Broker Connectors**: Connect `IBKR Flex Query` (XML), `Alpaca` (`/v2/positions`), or a strict `127.0.0.1` loopback gateway (`MiniQMT / Futu OpenD`).
 
-### 3. Desktop Companion, Guided Tour & Customization
+### 3. Bring-Your-Own Stock API & Local Historical Cache (`v1.2.0`)
+- **Custom Market Data Adapters**: Switch between free built-in feeds or your own API key / custom REST gateway in **Settings → Custom Stock API** (`Twelve Data`, `Finnhub`, `Alpha Vantage`, `Polygon.io`, and `Custom REST` supporting OHLCV arrays, Yahoo v8 JSON, and Tushare `fields/items`), with OS-level encryption, 1-click **Test Connection**, and optional auto-fallback.
+- **Local Historical Data Cache (Quota Saver)**: Toggleable disk cache under `<dataDir>/market-cache/` with independent TTL controls for Daily/Weekly/Monthly (`6h / 24h / 3d / 7d / 30d`) vs Intraday (`Always Live / 2m / 5m / 15m`), saved-API-request counter, stale offline recovery, and instant `Ctrl + R` live bypass.
+
+### 4. Desktop Companion, Guided Tour & Customization
 - **5-Step Interactive Spotlight Tour**: Highlights live toolbar & workspace regions in place on first launch (with interactive language, color, currency, data folder, and theme toggles; replayable anytime via Preferences or `Ctrl + K`).
-- **Floating Desktop Mini-Widget (`Alt + Shift + M`)**: Always-on-top translucent **Capsule** & **Mini Watchlist** widget with adjustable stealth opacity (`100% / 82% / 62%`).
+- **Theme-Synced Floating Mini-Widget (`Alt + Shift + M`)**: Always-on-top translucent **Capsule** (`Ctrl + Wheel` or `‹ ›` manual ticker flip, pause-on-hover) & **Mini Watchlist** widget that mirrors all 10 app themes, glass density, accent color, and real-time favorites changes with adjustable opacity (`100% / 82% / 62%`).
 - **Silent Tray Daemon & Background Alerts**: Optionally minimizes to the system tray when closed, evaluating `≥ / ≤` price alerts in the background with native desktop notifications and quick tray quotes.
 - **Relocatable Local Data Directory & Backups**: Choose and migrate your local JSON data directory directly from Preferences (or restore default), export chart snapshots (`.png`), OHLCV series (`.csv`), or full `.json` backups.
 - **10 Languages & 10 Glass Themes**: Supports `EN`, `简中`, `繁中`, `日本語`, `한국어`, `DE`, `FR`, `ES`, `PT`, `RU`, `System / Light / Dark`, 3 glass densities (`Clear / Balanced / Frosted`), custom accent colors, and `Red-Up / Green-Up` market conventions.
@@ -104,6 +114,9 @@ Highlights live workspace sections one by one with a gliding pointer card and in
 ![Bar Replay Simulator](docs/screenshots/02-bar-replay-simulator.png)
 ![Market Heatmap](docs/screenshots/03-market-heatmap-dark.png)
 ![Multi-Currency Portfolio](docs/screenshots/04-multicurrency-portfolio.png)
+
+### Custom Stock API & Local Historical Cache (`自定义股票 API 与本地历史缓存`)
+![Custom Stock API and Cache](docs/screenshots/12-custom-api-and-cache.png)
 
 ### Settings, Themes & Floating Mini-Widget (`主题、自定义存储目录与桌面迷你胶囊`)
 ![Settings & Themes](docs/screenshots/05-settings-background-zh.png)
@@ -142,13 +155,13 @@ npm start
 ```bash
 npm run dist
 ```
-Outputs the NSIS installer at `release/LuminaStock-Setup-1.0.0.exe`, `release/latest.yml`, and portable files under `release/win-unpacked/`.
+Outputs the NSIS installer at `release/LuminaStock-Setup-1.2.0.exe`, `release/latest.yml`, and portable files under `release/win-unpacked/`.
 
 ### Publish New Releases (CI/CD)
-Pre-configured for [`6m44yq5zq8-create/LuminaStock`](https://github.com/6m44yq5zq8-create/LuminaStock) via [`.github/workflows/release.yml`](.github/workflows/release.yml):
+Pre-configured for [`6m44yq5zq8-create/LuminaStock`](https://github.com/6m44yq5zq8-create/LuminaStock) via [`.github/workflows/release.yml`](.github/workflows/release.yml) (automatically synchronizes `package.json` version with the Git tag):
 ```bash
-git tag v1.0.0
-git push origin v1.0.0
+git tag v1.2.0
+git push origin v1.2.0
 ```
 GitHub Actions builds and publishes the installer and `latest.yml`, and desktop installations automatically detect and download the update.
 

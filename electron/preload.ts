@@ -3,6 +3,7 @@ import type {
   AppSettings,
   BrokerConnectionInput,
   CustomPriceLine,
+  CustomStockApiConfigInput,
   DataSourceMode,
   ElectronStockAPI,
   FavoriteStock,
@@ -25,8 +26,12 @@ const stockAPI: ElectronStockAPI = {
     ipcRenderer.invoke('stock:quote', stock, source),
   getBatchQuotes: (stocks: StockIdentifier[], source?: DataSourceMode) =>
     ipcRenderer.invoke('stock:batchQuotes', stocks, source),
-  getChartData: (stock: StockIdentifier, timeframe: Timeframe, source?: DataSourceMode) =>
-    ipcRenderer.invoke('stock:chart', stock, timeframe, source),
+  getChartData: (
+    stock: StockIdentifier,
+    timeframe: Timeframe,
+    source?: DataSourceMode,
+    forceRefresh?: boolean
+  ) => ipcRenderer.invoke('stock:chart', stock, timeframe, source, forceRefresh),
   getStockNews: (stock: StockIdentifier, lang: LanguageCode) =>
     ipcRenderer.invoke('stock:news', stock, lang),
   getFxRatesToUSD: () => ipcRenderer.invoke('stock:fxRates'),
@@ -61,6 +66,14 @@ const stockAPI: ElectronStockAPI = {
   openStorageFolder: () => ipcRenderer.invoke('storage:openDir'),
   changeStorageLocation: () => ipcRenderer.invoke('storage:changeDir'),
   resetStorageLocation: () => ipcRenderer.invoke('storage:resetDir'),
+
+  getCustomApiConfig: () => ipcRenderer.invoke('customApi:getConfig'),
+  saveCustomApiConfig: (input: CustomStockApiConfigInput) =>
+    ipcRenderer.invoke('customApi:saveConfig', input),
+  testCustomApiConfig: (input: CustomStockApiConfigInput, symbol?: string) =>
+    ipcRenderer.invoke('customApi:testConfig', input, symbol),
+  getHistoryCacheStats: () => ipcRenderer.invoke('cache:getStats'),
+  clearHistoryCache: () => ipcRenderer.invoke('cache:clear'),
 
   getSettings: () => ipcRenderer.invoke('store:getSettings'),
   saveSettings: (settings: AppSettings) => ipcRenderer.invoke('store:saveSettings', settings),

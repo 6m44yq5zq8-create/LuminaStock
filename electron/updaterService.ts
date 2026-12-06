@@ -196,6 +196,237 @@ function isAllowedGithubDownloadUrl(rawUrl: string): boolean {
   }
 }
 
+export interface BinaryStatsSnapshot {
+  exeSize?: number;
+  exeMtimeMs?: number;
+  exeCtimeMs?: number;
+  asarSize?: number;
+  asarMtimeMs?: number;
+  asarCtimeMs?: number;
+}
+
+export interface PendingUpdateReceipt {
+  repo?: string;
+  tagName?: string;
+  targetVersion: string;
+  publishedAt?: string;
+  assetName?: string;
+  assetSize?: number;
+  sha512?: string;
+  preBinary: BinaryStatsSnapshot;
+  launchedAt: number;
+}
+
+export interface InstalledReleaseReceipt {
+  repo?: string;
+  tagName?: string;
+  targetVersion: string;
+  publishedAt?: string;
+  assetName?: string;
+  assetSize?: number;
+  sha512?: string;
+  verifiedBinary?: BinaryStatsSnapshot;
+  verifiedAt: number;
+}
+
+const PENDING_RECEIPT_FILE = 'pending-update.json';
+const INSTALLED_RECEIPT_FILE = 'installed-release.json';
+
+function safeStat(filePath?: string): { size: number; mtimeMs: number; ctimeMs: number } | null {
+  try {
+    if (!filePath || !fs.existsSync(filePath)) return null;
+    const st = fs.statSync(filePath);
+    return { size: st.size, mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs };
+  } catch {
+    return null;
+  }
+}
+
+export function probeAppBinaryStats(): BinaryStatsSnapshot {
+  const exeStat = safeStat(process.execPath);
+  const asarCandidate = app?.isPackaged
+    ? path.join(process.resourcesPath || '', 'app.asar')
+    : path.resolve('dist-electron', 'main.cjs');
+  const asarStat = safeStat(asarCandidate);
+  return {
+    exeSize: exeStat?.size,
+    exeMtimeMs: exeStat?.mtimeMs,
+    exeCtimeMs: exeStat?.ctimeMs,
+    asarSize: asarStat?.size,
+    asarMtimeMs: asarStat?.mtimeMs,
+    asarCtimeMs: asarStat?.ctimeMs,
+  };
+}
+
+export function didBinaryUpdate(
+  pre?: BinaryStatsSnapshot | null,
+  cur?: BinaryStatsSnapshot | null
+): boolean {
+  if (!pre || !cur) return false;
+  if (pre.exeSize !== undefined && cur.exeSize !== undefined && pre.exeSize !== cur.exeSize) {
+    return true;
+  }
+  if (pre.asarSize !== undefined && cur.asarSize !== undefined && pre.asarSize !== cur.asarSize) {
+    return true;
+  }
+  const timeMoved = (a?: number, b?: number) =>
+    a !== undefined && b !== undefined && a > 0 && b > 0 && Math.abs(a - b) > 1000;
+  return (
+    timeMoved(pre.exeCtimeMs, cur.exeCtimeMs) ||
+    timeMoved(pre.exeMtimeMs, cur.exeMtimeMs) ||
+    timeMoved(pre.asarCtimeMs, cur.asarCtimeMs) ||
+    timeMoved(pre.asarMtimeMs, cur.asarMtimeMs)
+  );
+}
+
+function readJsonSafe<T>(filePath: string): T | null {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    return JSON.parse(fs.readFileSync(filePath, 'utf-8')) as T;
+  } catch {
+    return null;
+  }
+}
+
+function writeJsonSafe(filePath: string, data: unknown): void {
+  try {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf-8');
+  } catch {
+    // ignore receipt persistence failure
+  }
+}
+
+function removeFileSafe(filePath: string): void {
+  try {
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+  } catch {
+    // ignore cleanup failure
+  }
+}
+
+export function reconcileInstallReceipts(
+  receiptDir: string,
+  rawAppVersion: string,
+  curBinary: BinaryStatsSnapshot = probeAppBinaryStats(),
+  skipPendingPromotion = false
+): InstalledReleaseReceipt | null {
+  const pendingPath = path.join(receiptDir, PENDING_RECEIPT_FILE);
+  const installedPath = path.join(receiptDir, INSTALLED_RECEIPT_FILE);
+
+  if (!skipPendingPromotion) {
+    const pending = readJsonSafe<PendingUpdateReceipt>(pendingPath);
+    if (pending && pending.targetVersion) {
+      if (compareSemver(pending.targetVersion, rawAppVersion) <= 0) {
+        removeFileSafe(pendingPath);
+        removeFileSafe(installedPath);
+      } else if (didBinaryUpdate(pending.preBinary, curBinary)) {
+        const promoted: InstalledReleaseReceipt = {
+          repo: pending.repo,
+          tagName: pending.tagName,
+          targetVersion: pending.targetVersion,
+          publishedAt: pending.publishedAt,
+          assetName: pending.assetName,
+          assetSize: pending.assetSize,
+          sha512: pending.sha512,
+          verifiedBinary: curBinary,
+          verifiedAt: Date.now(),
+        };
+        writeJsonSafe(installedPath, promoted);
+        removeFileSafe(pendingPath);
+      } else {
+        // Binary on disk did not change (e.g., installer canceled by user)
+        removeFileSafe(pendingPath);
+      }
+    }
+  }
+
+  const receipt = readJsonSafe<InstalledReleaseReceipt>(installedPath);
+  if (!receipt || !receipt.targetVersion) return null;
+
+  if (compareSemver(rawAppVersion, receipt.targetVersion) >= 0) {
+    removeFileSafe(installedPath);
+    return null;
+  }
+  if (receipt.verifiedBinary && didBinaryUpdate(receipt.verifiedBinary, curBinary)) {
+    // Binary changed outside updater (e.g., manual install of another build)
+    removeFileSafe(installedPath);
+    return null;
+  }
+  return receipt;
+}
+
+export function isReleaseMatchedAsInstalled(params: {
+  repo: string;
+  rawAppVersion: string;
+  receipt: InstalledReleaseReceipt | null;
+  latestVersion: string;
+  publishedAt?: string;
+  assetSize?: number;
+  expectedSha512?: string;
+}): { installed: boolean; effectiveCurrentVersion: string } {
+  const { repo, rawAppVersion, receipt, latestVersion, publishedAt, assetSize, expectedSha512 } =
+    params;
+
+  if (compareSemver(latestVersion, rawAppVersion) <= 0) {
+    return { installed: true, effectiveCurrentVersion: rawAppVersion };
+  }
+
+  if (receipt && (!receipt.repo || receipt.repo === repo)) {
+    const cmp = compareSemver(latestVersion, receipt.targetVersion);
+    const effective =
+      compareSemver(receipt.targetVersion, rawAppVersion) > 0
+        ? receipt.targetVersion
+        : rawAppVersion;
+
+    if (cmp < 0) {
+      return { installed: true, effectiveCurrentVersion: effective };
+    }
+
+    if (cmp === 0) {
+      if (expectedSha512 && receipt.sha512 && expectedSha512 !== receipt.sha512) {
+        return { installed: false, effectiveCurrentVersion: effective };
+      }
+      if (publishedAt && receipt.publishedAt && publishedAt !== receipt.publishedAt) {
+        return { installed: false, effectiveCurrentVersion: effective };
+      }
+      if (assetSize && receipt.assetSize && assetSize !== receipt.assetSize) {
+        return { installed: false, effectiveCurrentVersion: effective };
+      }
+      return { installed: true, effectiveCurrentVersion: effective };
+    }
+
+    return { installed: false, effectiveCurrentVersion: effective };
+  }
+
+  return { installed: false, effectiveCurrentVersion: rawAppVersion };
+}
+
+function getDefaultReceiptDir(): string {
+  try {
+    return app.getPath('userData');
+  } catch {
+    return path.resolve('.');
+  }
+}
+
+let cachedEffectiveReceipt: InstalledReleaseReceipt | null | undefined;
+let launchedPendingInSession = false;
+
+function getEffectiveInstalledReceipt(forceRefresh = false): InstalledReleaseReceipt | null {
+  if (!forceRefresh && cachedEffectiveReceipt !== undefined) {
+    return cachedEffectiveReceipt;
+  }
+  const rawVersion = readPackageMetadata().version;
+  cachedEffectiveReceipt = reconcileInstallReceipts(
+    getDefaultReceiptDir(),
+    rawVersion,
+    probeAppBinaryStats(),
+    launchedPendingInSession
+  );
+  return cachedEffectiveReceipt;
+}
+
 function readPackageMetadata(): { version: string; publishRepo: string | null } {
   try {
     const pkgPaths = [
@@ -205,7 +436,7 @@ function readPackageMetadata(): { version: string; publishRepo: string | null } 
     for (const pkgPath of pkgPaths) {
       if (!fs.existsSync(pkgPath)) continue;
       const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
-      const version = typeof pkg.version === 'string' && pkg.version ? pkg.version : '1.0.0';
+      const version = typeof pkg.version === 'string' && pkg.version ? pkg.version : '1.1.0';
       const pub = Array.isArray(pkg.build?.publish) ? pkg.build.publish[0] : pkg.build?.publish;
       let publishRepo: string | null = null;
       if (pub?.provider === 'github' && pub?.owner && pub?.repo) {
@@ -216,13 +447,22 @@ function readPackageMetadata(): { version: string; publishRepo: string | null } 
   } catch {
     // ignore read error
   }
-  return { version: app.getVersion() || '1.0.0', publishRepo: null };
+  return { version: app.getVersion() || '1.1.0', publishRepo: null };
 }
 
-function readCurrentAppVersion(): string {
+function readRawAppVersion(): string {
   const meta = readPackageMetadata();
   if (meta.version) return meta.version;
-  return app.getVersion() || '1.0.0';
+  return app.getVersion() || '1.1.0';
+}
+
+function readCurrentAppVersion(forceRefreshReceipt = false): string {
+  const raw = readRawAppVersion();
+  const receipt = getEffectiveInstalledReceipt(forceRefreshReceipt);
+  if (receipt && compareSemver(receipt.targetVersion, raw) > 0) {
+    return receipt.targetVersion;
+  }
+  return raw;
 }
 
 export function resolveConfiguredGithubRepo(repoOverride?: string): string | null {
@@ -241,14 +481,14 @@ let activeAbortController: AbortController | null = null;
 
 let currentStatus: UpdateStatus = {
   stage: 'idle',
-  currentVersion: readCurrentAppVersion(),
+  currentVersion: readRawAppVersion(),
 };
 
 function emitStatus(patch: Partial<UpdateStatus>): UpdateStatus {
   currentStatus = {
     ...currentStatus,
     ...patch,
-    currentVersion: readCurrentAppVersion(),
+    currentVersion: patch.currentVersion ?? readCurrentAppVersion(),
   };
   for (const fn of listeners) {
     try {
@@ -267,16 +507,18 @@ export function subscribeUpdateStatus(listener: StatusListener): () => void {
 
 export function getUpdateStatus(): UpdateStatus {
   const repo = resolveConfiguredGithubRepo();
+  const ver = readCurrentAppVersion(true);
   return {
     ...currentStatus,
-    currentVersion: readCurrentAppVersion(),
+    currentVersion: ver,
     repo: currentStatus.repo ?? repo ?? undefined,
   };
 }
 
 async function evaluateReleasePayload(
   repo: string,
-  currentVersion: string,
+  rawAppVersion: string,
+  receipt: InstalledReleaseReceipt | null,
   release: GithubReleaseResponse
 ): Promise<UpdateStatus> {
   const rawTag = release.tag_name || release.name || '';
@@ -290,25 +532,24 @@ async function evaluateReleasePayload(
     });
   }
 
-  const isNewer = compareSemver(latestVersion, currentVersion) > 0;
-  if (!isNewer) {
-    return emitStatus({
-      stage: 'up-to-date',
-      repo,
-      latestVersion,
-      releaseName: release.name || `v${latestVersion}`,
-      releaseUrl: release.html_url || `https://github.com/${repo}/releases`,
-      publishedAt: release.published_at,
-      checkedAt: Date.now(),
-      error: undefined,
-    });
-  }
-
   const assets = Array.isArray(release.assets) ? release.assets : [];
   const { installer, latestYml } = selectWindowsInstallerAsset(assets);
 
+  const preliminaryMatch = isReleaseMatchedAsInstalled({
+    repo,
+    rawAppVersion,
+    receipt,
+    latestVersion,
+    publishedAt: release.published_at,
+    assetSize: installer?.size,
+  });
+
+  // Fetch optional SHA-512 manifest if release might be newer OR same-tag replacement needs hash verification
   let expectedSha512: string | undefined;
-  if (latestYml && isAllowedGithubDownloadUrl(latestYml.browser_download_url)) {
+  const needYmlCheck =
+    !preliminaryMatch.installed ||
+    Boolean(receipt && compareSemver(latestVersion, receipt.targetVersion) === 0 && receipt.sha512);
+  if (needYmlCheck && latestYml && isAllowedGithubDownloadUrl(latestYml.browser_download_url)) {
     try {
       const ymlController = new AbortController();
       const ymlTimer = setTimeout(() => ymlController.abort(), 5000);
@@ -326,10 +567,37 @@ async function evaluateReleasePayload(
     }
   }
 
+  const finalMatch = isReleaseMatchedAsInstalled({
+    repo,
+    rawAppVersion,
+    receipt,
+    latestVersion,
+    publishedAt: release.published_at,
+    assetSize: installer?.size,
+    expectedSha512,
+  });
+
+  if (finalMatch.installed) {
+    return emitStatus({
+      stage: 'up-to-date',
+      repo,
+      currentVersion: finalMatch.effectiveCurrentVersion,
+      latestVersion,
+      tagName: rawTag,
+      releaseName: release.name || `v${latestVersion}`,
+      releaseUrl: release.html_url || `https://github.com/${repo}/releases`,
+      publishedAt: release.published_at,
+      checkedAt: Date.now(),
+      error: undefined,
+    });
+  }
+
   return emitStatus({
     stage: 'available',
     repo,
+    currentVersion: finalMatch.effectiveCurrentVersion,
     latestVersion,
+    tagName: rawTag,
     releaseName: release.name || `v${latestVersion}`,
     releaseNotes: release.body || '',
     releaseUrl: release.html_url || `https://github.com/${repo}/releases/latest`,
@@ -338,6 +606,7 @@ async function evaluateReleasePayload(
     assetSize: installer?.size,
     downloadUrl: installer?.browser_download_url,
     expectedSha512,
+    downloadedSha512: undefined,
     sha512Verified: false,
     downloadedFilePath: undefined,
     progressPercent: 0,
@@ -350,7 +619,8 @@ async function evaluateReleasePayload(
 
 async function checkViaWebReleaseRedirect(
   repo: string,
-  currentVersion: string,
+  rawAppVersion: string,
+  receipt: InstalledReleaseReceipt | null,
   signal: AbortSignal
 ): Promise<UpdateStatus> {
   const webUrl = `https://github.com/${repo}/releases/latest`;
@@ -362,10 +632,12 @@ async function checkViaWebReleaseRedirect(
   const tagMatch = finalUrl.match(/\/releases\/tag\/([^/?#]+)/i);
 
   if (!tagMatch) {
+    const curVer = readCurrentAppVersion();
     return emitStatus({
       stage: 'up-to-date',
       repo,
-      latestVersion: currentVersion,
+      currentVersion: curVer,
+      latestVersion: curVer,
       releaseUrl: `https://github.com/${repo}/releases`,
       checkedAt: Date.now(),
       error: undefined,
@@ -374,29 +646,44 @@ async function checkViaWebReleaseRedirect(
 
   const tag = decodeURIComponent(tagMatch[1]);
   const latestVersion = tag.replace(/^v/i, '').trim();
-  if (!latestVersion || compareSemver(latestVersion, currentVersion) <= 0) {
+
+  let manifest: LatestYmlManifest = {};
+  if (latestVersion) {
+    try {
+      const ymlUrl = `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/latest.yml`;
+      const ymlRes = await net.fetch(ymlUrl, {
+        headers: { 'User-Agent': 'LuminaStock-Desktop-Updater' },
+        signal,
+      });
+      if (ymlRes.ok) {
+        manifest = parseLatestYmlManifest(await ymlRes.text());
+      }
+    } catch {
+      // ignore missing latest.yml on web fallback
+    }
+  }
+
+  const match = isReleaseMatchedAsInstalled({
+    repo,
+    rawAppVersion,
+    receipt,
+    latestVersion: latestVersion || rawAppVersion,
+    publishedAt: manifest.releaseDate,
+    assetSize: manifest.size,
+    expectedSha512: manifest.sha512,
+  });
+
+  if (!latestVersion || match.installed) {
     return emitStatus({
       stage: 'up-to-date',
       repo,
-      latestVersion: latestVersion || currentVersion,
+      currentVersion: match.effectiveCurrentVersion,
+      latestVersion: latestVersion || match.effectiveCurrentVersion,
+      tagName: tag,
       releaseUrl: finalUrl,
       checkedAt: Date.now(),
       error: undefined,
     });
-  }
-
-  let manifest: LatestYmlManifest = {};
-  try {
-    const ymlUrl = `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/latest.yml`;
-    const ymlRes = await net.fetch(ymlUrl, {
-      headers: { 'User-Agent': 'LuminaStock-Desktop-Updater' },
-      signal,
-    });
-    if (ymlRes.ok) {
-      manifest = parseLatestYmlManifest(await ymlRes.text());
-    }
-  } catch {
-    // ignore missing latest.yml on web fallback
   }
 
   const assetName = manifest.path;
@@ -407,13 +694,16 @@ async function checkViaWebReleaseRedirect(
   return emitStatus({
     stage: 'available',
     repo,
+    currentVersion: match.effectiveCurrentVersion,
     latestVersion,
+    tagName: tag,
     releaseName: tag,
     releaseUrl: finalUrl,
     assetName,
     assetSize: manifest.size,
     downloadUrl,
     expectedSha512: manifest.sha512,
+    downloadedSha512: undefined,
     sha512Verified: false,
     downloadedFilePath: undefined,
     progressPercent: 0,
@@ -425,6 +715,8 @@ async function checkViaWebReleaseRedirect(
 }
 
 export async function checkForUpdates(repoOverride?: string): Promise<UpdateStatus> {
+  const rawAppVersion = readRawAppVersion();
+  const receipt = getEffectiveInstalledReceipt(true);
   const currentVersion = readCurrentAppVersion();
   const repo = resolveConfiguredGithubRepo(repoOverride);
   if (!repo) {
@@ -478,14 +770,14 @@ export async function checkForUpdates(repoOverride?: string): Promise<UpdateStat
             error: undefined,
           });
         }
-        return await evaluateReleasePayload(repo, currentVersion, list[0]);
+        return await evaluateReleasePayload(repo, rawAppVersion, receipt, list[0]);
       }
-      return await checkViaWebReleaseRedirect(repo, currentVersion, controller.signal);
+      return await checkViaWebReleaseRedirect(repo, rawAppVersion, receipt, controller.signal);
     }
 
     if (res.status === 403 || res.status === 429) {
       // Rate-limited API fallback via direct GitHub release web redirect + latest.yml
-      return await checkViaWebReleaseRedirect(repo, currentVersion, controller.signal);
+      return await checkViaWebReleaseRedirect(repo, rawAppVersion, receipt, controller.signal);
     }
 
     if (!res.ok) {
@@ -498,7 +790,7 @@ export async function checkForUpdates(repoOverride?: string): Promise<UpdateStat
     }
 
     const release = (await res.json()) as GithubReleaseResponse;
-    return await evaluateReleasePayload(repo, currentVersion, release);
+    return await evaluateReleasePayload(repo, rawAppVersion, receipt, release);
   } catch (err: any) {
     const msg =
       err?.name === 'AbortError'
@@ -643,6 +935,7 @@ export async function downloadUpdate(): Promise<UpdateStatus> {
       transferredBytes,
       totalBytes: totalBytes || transferredBytes,
       progressPercent: 100,
+      downloadedSha512: computedSha512,
       sha512Verified: Boolean(currentStatus.expectedSha512),
       error: undefined,
     });
@@ -688,6 +981,22 @@ export function installUpdateAndRestart(prepareQuit?: () => void): boolean {
   }
 
   try {
+    if (currentStatus.latestVersion) {
+      const pending: PendingUpdateReceipt = {
+        repo: currentStatus.repo,
+        tagName: currentStatus.tagName,
+        targetVersion: currentStatus.latestVersion,
+        publishedAt: currentStatus.publishedAt,
+        assetName: currentStatus.assetName,
+        assetSize: currentStatus.assetSize || currentStatus.totalBytes,
+        sha512: currentStatus.downloadedSha512 || currentStatus.expectedSha512,
+        preBinary: probeAppBinaryStats(),
+        launchedAt: Date.now(),
+      };
+      writeJsonSafe(path.join(getDefaultReceiptDir(), PENDING_RECEIPT_FILE), pending);
+      launchedPendingInSession = true;
+    }
+
     const child = spawn(installerPath, [], {
       detached: true,
       stdio: 'ignore',
@@ -699,6 +1008,8 @@ export function installUpdateAndRestart(prepareQuit?: () => void): boolean {
     }, 250);
     return true;
   } catch (err: any) {
+    removeFileSafe(path.join(getDefaultReceiptDir(), PENDING_RECEIPT_FILE));
+    launchedPendingInSession = false;
     emitStatus({
       stage: 'error',
       error: err?.message || 'Failed to launch installer.',

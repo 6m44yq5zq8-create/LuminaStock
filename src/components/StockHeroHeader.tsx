@@ -23,6 +23,8 @@ import { GlassCard, GlassPill } from './LiquidGlass';
 interface StockHeroHeaderProps {
   stock: StockIdentifier;
   quote: StockQuote | null;
+  fromCache?: boolean;
+  cacheStale?: boolean;
   position?: StockPosition;
   stockAlertsCount: number;
   isFavorite: boolean;
@@ -39,6 +41,8 @@ interface StockHeroHeaderProps {
 export const StockHeroHeader: React.FC<StockHeroHeaderProps> = ({
   stock,
   quote,
+  fromCache = false,
+  cacheStale = false,
   position,
   stockAlertsCount,
   isFavorite,
@@ -214,11 +218,22 @@ export const StockHeroHeader: React.FC<StockHeroHeaderProps> = ({
           </div>
         </div>
 
-        {/* Right: Feed Timestamp + Alert + Position + Watchlist */}
+        {/* Right: Feed Timestamp + Cache Status + Alert + Position + Watchlist */}
         <div className="flex items-center gap-1.5 shrink-0">
           {quote && (
-            <div className="hidden 2xl:flex items-center gap-1.5 text-[10.5px] text-[var(--text-muted)] px-2.5 py-1 rounded-full glass-tile mr-0.5">
+            <div className="hidden xl:flex items-center gap-1.5 text-[10.5px] text-[var(--text-muted)] px-2.5 py-1 rounded-full glass-tile mr-0.5">
               <span className="uppercase font-medium">{quote.provider}</span>
+              {(fromCache || quote.fromCache) && (
+                <span
+                  className={`text-[9.5px] font-semibold px-1.5 py-[1px] rounded-full animate-fade-scale ${
+                    cacheStale
+                      ? 'bg-amber-500/15 text-amber-500'
+                      : 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                  }`}
+                >
+                  {cacheStale ? t.cacheStaleBadge : t.cacheBadge}
+                </span>
+              )}
               <span>·</span>
               <Clock className="w-3 h-3" />
               <span className="font-num">{formatTimeLabel(quote.timestamp)}</span>

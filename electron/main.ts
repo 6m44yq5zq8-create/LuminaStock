@@ -18,6 +18,7 @@ import type {
   AppSettings,
   BrokerConnectionInput,
   CustomPriceLine,
+  CustomStockApiConfigInput,
   DataSourceMode,
   FavoriteStock,
   JournalEntry,
@@ -59,6 +60,7 @@ import {
   changeStorageDirectory,
   getStorageLocationInfo,
   readAlerts,
+  readCustomApiSummary,
   readDrawings,
   readFavorites,
   readGroups,
@@ -78,6 +80,8 @@ import {
   writeSettings,
   writeWindowState,
 } from './storage';
+import { saveCustomApiSettings, testCustomApiConnection } from './customApiService';
+import { clearHistoryCache, getHistoryCacheStats } from './historyCache';
 
 let mainWindow: BrowserWindow | null = null;
 let widgetWindow: BrowserWindow | null = null;
@@ -591,10 +595,21 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(
     'stock:chart',
-    async (_e, stock: StockIdentifier, timeframe: Timeframe, source?: DataSourceMode) => {
-      const res = await getChartData(stock, timeframe, source);
-      latestQuotesCache[stock.id] = res.quote;
-      updateTrayMenu();
+    async (
+      _e,
+      stock: StockIdentifier,
+      timeframe: Timeframe,
+      source?: DataSourceMode,
+      forceRefresh?: boolean
+    ) => {
+      const s = readSettings();
+      const res = await getChartData(stock, timeframe, source, Boolean(forceRefresh), s);
+      if (!res.fromCache || !latestQuotesCache[stock.id]) {
+        latestQuotesCache[stock.id] = res.quote;
+        updateTrayMenu();
+      } else {
+        res.quote = { ...latestQuotesCache[stock.id], fromCache: true };
+      }
       return res;
     }
   );
@@ -830,6 +845,23 @@ function registerIpcHandlers(): void {
     applySystemIntegrationSettings(readSettings());
     return next;
   });
+
+  // Custom Stock Market Data API & Local Historical Cache IPC (v1.2)
+  ipcMain.handle('customApi:getConfig', async () => readCustomApiSummary());
+  ipcMain.handle('customApi:saveConfig', async (_e, input: CustomStockApiConfigInput) =>
+    saveCustomApiSettings(input)
+  );
+  ipcMain.handle(
+    'customApi:testConfig',
+    async (_e, input: CustomStockApiConfigInput, symbol?: string) =>
+      testCustomApiConnection(input, symbol)
+  );
+  ipcMain.handle('cache:getStats', async () =>
+    getHistoryCacheStats(readSettings().historyCacheEnabled !== false)
+  );
+  ipcMain.handle('cache:clear', async () =>
+    clearHistoryCache(readSettings().historyCacheEnabled !== false)
+  );
 
   ipcMain.handle('window:minimize', () => {
     mainWindow?.minimize();

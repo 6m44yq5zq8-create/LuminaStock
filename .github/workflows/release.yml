@@ -25,6 +25,15 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Sync version with Git tag when triggered by tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $raw = "${{ github.ref_name }}".TrimStart('v', 'V')
+          $parts = $raw.Split('.')
+          if ($parts.Count -eq 2) { $raw = "$raw.0" }
+          npm version $raw --no-git-tag-version --allow-same-version
+
       - name: Build renderer & Electron main
         run: npm run build
 

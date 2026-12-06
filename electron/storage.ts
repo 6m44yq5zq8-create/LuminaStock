@@ -5,6 +5,7 @@ import type {
   AppSettings,
   BrokerConnectionSummary,
   CustomPriceLine,
+  CustomStockApiConfigSummary,
   FavoriteStock,
   GlassTheme,
   JournalEntry,
@@ -30,6 +31,7 @@ const USER_DATA_FILES = [
   'settings.json',
   'window-state.json',
   'broker-connections.json',
+  'custom-market-api.json',
 ];
 
 export function getDefaultStoreDir(): string {
@@ -66,6 +68,10 @@ function getStoreDir(): string {
     fs.mkdirSync(fallback, { recursive: true });
     return fallback;
   }
+}
+
+export function getActiveStoreDir(): string {
+  return getStoreDir();
 }
 
 export function getStorageLocationInfo(): StorageLocationInfo {
@@ -220,6 +226,10 @@ export function getDefaultSettings(): AppSettings {
     autoCheckUpdates: true,
     githubUpdateRepo: '',
     onboardingCompleted: false,
+    historyCacheEnabled: true,
+    historyCacheTtlHours: 24,
+    historyCacheIntradayMin: 5,
+    historyCacheMaxMb: 100,
   };
 }
 
@@ -412,4 +422,92 @@ export function updateBrokerConnectionStatus(
 export function deleteBrokerConnectionRecord(id: string): void {
   const existing = readRawBrokerRecords();
   writeRawBrokerRecords(existing.filter((r) => r.id !== id));
+}
+
+// ============================================================================
+// CUSTOM STOCK MARKET API CONFIG (OS-Encrypted via safeStorage)
+// ============================================================================
+
+export interface StoredCustomApiRecord extends CustomStockApiConfigSummary {
+  encryptedApiKeyBase64?: string;
+}
+
+const CUSTOM_API_FILE = 'custom-market-api.json';
+
+export function getDefaultCustomApiSummary(): CustomStockApiConfigSummary {
+  return {
+    provider: 'twelvedata',
+    baseUrl: '',
+    quoteUrlTemplate: '',
+    chartUrlTemplate: '',
+    searchUrlTemplate: '',
+    authMode: 'query',
+    authHeaderName: 'X-API-Key',
+    authQueryParam: 'apikey',
+    fallbackToBuiltin: true,
+    hasApiKey: false,
+    maskedApiKey: '',
+  };
+}
+
+export function maskSecretTail(secret?: string): string {
+  const s = (secret || '').trim();
+  if (!s) return '';
+  if (s.length <= 4) return '••••';
+  return `••••${s.slice(-4)}`;
+}
+
+export function encryptApiKeyString(apiKey: string): string {
+  if (!safeStorage.isEncryptionAvailable()) {
+    throw new Error('OS credential encryption (safeStorage) is unavailable in this environment.');
+  }
+  return safeStorage.encryptString(apiKey).toString('base64');
+}
+
+export function decryptApiKeyString(encryptedBase64?: string): string {
+  if (!encryptedBase64) return '';
+  if (!safeStorage.isEncryptionAvailable()) {
+    throw new Error('OS credential encryption (safeStorage) is unavailable in this environment.');
+  }
+  return safeStorage.decryptString(Buffer.from(encryptedBase64, 'base64'));
+}
+
+export function readCustomApiRecord(): StoredCustomApiRecord {
+  const defaults = getDefaultCustomApiSummary();
+  const filePath = path.join(getStoreDir(), CUSTOM_API_FILE);
+  try {
+    if (!fs.existsSync(filePath)) return { ...defaults };
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as Partial<StoredCustomApiRecord>;
+    return { ...defaults, ...(parsed || {}) };
+  } catch {
+    return { ...defaults };
+  }
+}
+
+export function writeCustomApiRecord(record: StoredCustomApiRecord): CustomStockApiConfigSummary {
+  writeJsonFile(CUSTOM_API_FILE, record);
+  const { encryptedApiKeyBase64: _ignored, ...summary } = record;
+  return summary;
+}
+
+export function readCustomApiSummary(): CustomStockApiConfigSummary {
+  const { encryptedApiKeyBase64: _ignored, ...summary } = readCustomApiRecord();
+  return summary;
+}
+
+export function readCustomApiDecrypted(): {
+  summary: CustomStockApiConfigSummary;
+  apiKey: string;
+} {
+  const rec = readCustomApiRecord();
+  const { encryptedApiKeyBase64, ...summary } = rec;
+  let apiKey = '';
+  if (encryptedApiKeyBase64) {
+    try {
+      apiKey = decryptApiKeyString(encryptedApiKeyBase64);
+    } catch {
+      apiKey = '';
+    }
+  }
+  return { summary, apiKey };
 }

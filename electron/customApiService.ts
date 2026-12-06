@@ -1,0 +1,1327 @@
+import type {
+  CandlePoint,
+  CustomApiAuthMode,
+  CustomStockApiConfigInput,
+  CustomStockApiConfigSummary,
+  CustomStockApiProvider,
+  CustomStockApiTestResult,
+  MarketCode,
+  StockChartResponse,
+  StockIdentifier,
+  StockQuote,
+  Timeframe,
+} from '../shared/types';
+import { POPULAR_STOCKS } from './catalog';
+import {
+  encryptApiKeyString,
+  maskSecretTail,
+  readCustomApiDecrypted,
+  readCustomApiRecord,
+  writeCustomApiRecord,
+  type StoredCustomApiRecord,
+} from './storage';
+
+const USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+interface ResolvedCustomApiRuntime {
+  provider: CustomStockApiProvider;
+  apiKey: string;
+  baseUrl?: string;
+  quoteUrlTemplate?: string;
+  chartUrlTemplate?: string;
+  searchUrlTemplate?: string;
+  authMode: CustomApiAuthMode;
+  authHeaderName: string;
+  authQueryParam: string;
+  fallbackToBuiltin: boolean;
+}
+
+async function platformFetch(url: string, init: RequestInit): Promise<Response> {
+  try {
+    const electronMod = require('electron');
+    if (electronMod?.net?.fetch) {
+      return (await electronMod.net.fetch(url, init as any)) as unknown as Response;
+    }
+  } catch {
+    // Node.js fallback for tests
+  }
+  return fetch(url, init);
+}
+
+export function validateHttpUrl(rawUrl: string): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    throw new Error(`Invalid API URL: ${rawUrl}`);
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error('Custom stock API URLs must use https:// or http://.');
+  }
+  return parsed;
+}
+
+export function sanitizeSecretError(err: unknown, apiKey?: string): string {
+  let msg = err instanceof Error ? err.message : String(err || 'Request failed');
+  const trimmedKey = (apiKey || '').trim();
+  if (trimmedKey.length >= 4) {
+    msg = msg.split(trimmedKey).join('***');
+  }
+  return msg.replace(/([?&](?:apikey|api_key|token|key|secret)=)[^&\s]+/gi, '$1***');
+}
+
+async function fetchJsonSafe<T>(
+  url: string,
+  headers: Record<string, string>,
+  apiKey?: string,
+  timeoutMs = 10000
+): Promise<T> {
+  validateHttpUrl(url);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await platformFetch(url, {
+      headers: {
+        'User-Agent': USER_AGENT,
+        Accept: 'application/json, text/plain, */*',
+        ...headers,
+      },
+      signal: controller.signal,
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}: ${text.slice(0, 140)}`);
+    }
+    try {
+      return JSON.parse(text) as T;
+    } catch {
+      throw new Error('API returned non-JSON response');
+    }
+  } catch (err) {
+    throw new Error(sanitizeSecretError(err, apiKey));
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function toNum(v: unknown, fallback = 0): number {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  if (typeof v === 'string') {
+    const n = Number(v.replace(/,/g, '').trim());
+    if (Number.isFinite(n)) return n;
+  }
+  return fallback;
+}
+
+function toOptNum(v: unknown): number | undefined {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  if (typeof v === 'string') {
+    const cleaned = v.replace(/[,%\s]/g, '');
+    if (!cleaned || cleaned === '-') return undefined;
+    const n = Number(cleaned);
+    if (Number.isFinite(n)) return n;
+  }
+  return undefined;
+}
+
+export function parseFlexibleTimestamp(raw: unknown): number | null {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return raw >= 1e12 ? Math.floor(raw / 1000) : Math.floor(raw);
+  }
+  if (typeof raw !== 'string') return null;
+  const s = raw.trim();
+  if (!s) return null;
+
+  if (/^\d{8}$/.test(s)) {
+    const y = Number(s.slice(0, 4));
+    const m = Number(s.slice(4, 6));
+    const d = Number(s.slice(6, 8));
+    return Math.floor(Date.UTC(y, m - 1, d) / 1000);
+  }
+  if (/^\d{10,13}$/.test(s)) {
+    const n = Number(s);
+    return n >= 1e12 ? Math.floor(n / 1000) : Math.floor(n);
+  }
+  const spaceDate = s.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(?::(\d{2}))?$/);
+  if (spaceDate) {
+    const sec = spaceDate[3] || '00';
+    const ms = Date.parse(`${spaceDate[1]}T${spaceDate[2]}:${sec}Z`);
+    return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
+  }
+  const dateOnly = s.match(/^(\d{4}-\d{2}-\d{2})$/);
+  if (dateOnly) {
+    const ms = Date.parse(`${dateOnly[1]}T00:00:00Z`);
+    return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
+  }
+  const parsed = Date.parse(s);
+  return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : null;
+}
+
+function finalizeCandles(points: CandlePoint[]): CandlePoint[] {
+  const sorted = [...points]
+    .filter((p) => Number.isFinite(p.time) && p.time > 0 && Number.isFinite(p.close) && p.close > 0)
+    .sort((a, b) => a.time - b.time);
+
+  const deduped: CandlePoint[] = [];
+  let lastTs = -1;
+  for (const p of sorted) {
+    if (p.time <= lastTs) continue;
+    lastTs = p.time;
+    const open = Number.isFinite(p.open) && p.open > 0 ? p.open : p.close;
+    const high = Number.isFinite(p.high) ? Math.max(p.high, open, p.close) : Math.max(open, p.close);
+    const low = Number.isFinite(p.low) && p.low > 0 ? Math.min(p.low, open, p.close) : Math.min(open, p.close);
+    deduped.push({
+      time: Math.floor(p.time),
+      open: Number(open.toFixed(4)),
+      high: Number(high.toFixed(4)),
+      low: Number(low.toFixed(4)),
+      close: Number(p.close.toFixed(4)),
+      volume: Math.max(0, Math.round(Number.isFinite(p.volume) ? p.volume : 0)),
+    });
+  }
+  return deduped;
+}
+
+export function buildQuoteFromCandles(
+  stock: StockIdentifier,
+  candles: CandlePoint[],
+  provider: CustomStockApiProvider,
+  explicitQuote?: Partial<StockQuote>
+): StockQuote {
+  const last = candles[candles.length - 1];
+  const prev = candles.length >= 2 ? candles[candles.length - 2] : undefined;
+  const price = explicitQuote?.price ?? last?.close ?? 0;
+  const prevClose = explicitQuote?.prevClose ?? prev?.close ?? last?.open ?? price;
+  const change =
+    explicitQuote?.change ?? (price > 0 && prevClose > 0 ? Number((price - prevClose).toFixed(4)) : 0);
+  const changePercent =
+    explicitQuote?.changePercent ??
+    (prevClose > 0 ? Number(((change / prevClose) * 100).toFixed(2)) : 0);
+
+  return {
+    ...stock,
+    name: explicitQuote?.name || stock.name || stock.symbol,
+    currency: explicitQuote?.currency || stock.currency || 'USD',
+    exchange: explicitQuote?.exchange || stock.exchange || stock.market,
+    price,
+    prevClose,
+    open: explicitQuote?.open ?? last?.open ?? price,
+    high: explicitQuote?.high ?? last?.high ?? price,
+    low: explicitQuote?.low ?? last?.low ?? price,
+    change,
+    changePercent,
+    volume: explicitQuote?.volume ?? last?.volume ?? 0,
+    amount: explicitQuote?.amount,
+    fiftyTwoWeekHigh: explicitQuote?.fiftyTwoWeekHigh,
+    fiftyTwoWeekLow: explicitQuote?.fiftyTwoWeekLow,
+    timestamp: Date.now(),
+    provider,
+    sparkline: candles.slice(-30).map((c) => c.close),
+  };
+}
+
+export function timeframeToSpec(timeframe: Timeframe): {
+  isIntraday: boolean;
+  tdInterval: string;
+  tdOutputSize: number;
+  finnhubResolution: string;
+  lookbackDays: number;
+  avFunction: string;
+  avInterval?: string;
+  polygonMult: number;
+  polygonSpan: 'minute' | 'hour' | 'day' | 'week' | 'month';
+  genericInterval: string;
+} {
+  switch (timeframe) {
+    case '1D':
+      return {
+        isIntraday: true,
+        tdInterval: '5min',
+        tdOutputSize: 90,
+        finnhubResolution: '5',
+        lookbackDays: 2,
+        avFunction: 'TIME_SERIES_INTRADAY',
+        avInterval: '5min',
+        polygonMult: 5,
+        polygonSpan: 'minute',
+        genericInterval: '5m',
+      };
+    case '5D':
+      return {
+        isIntraday: true,
+        tdInterval: '15min',
+        tdOutputSize: 160,
+        finnhubResolution: '15',
+        lookbackDays: 7,
+        avFunction: 'TIME_SERIES_INTRADAY',
+        avInterval: '15min',
+        polygonMult: 15,
+        polygonSpan: 'minute',
+        genericInterval: '15m',
+      };
+    case '15m':
+      return {
+        isIntraday: true,
+        tdInterval: '15min',
+        tdOutputSize: 180,
+        finnhubResolution: '15',
+        lookbackDays: 8,
+        avFunction: 'TIME_SERIES_INTRADAY',
+        avInterval: '15min',
+        polygonMult: 15,
+        polygonSpan: 'minute',
+        genericInterval: '15m',
+      };
+    case '1H':
+      return {
+        isIntraday: true,
+        tdInterval: '1h',
+        tdOutputSize: 180,
+        finnhubResolution: '60',
+        lookbackDays: 32,
+        avFunction: 'TIME_SERIES_INTRADAY',
+        avInterval: '60min',
+        polygonMult: 1,
+        polygonSpan: 'hour',
+        genericInterval: '1h',
+      };
+    case '1M':
+      return {
+        isIntraday: false,
+        tdInterval: '1day',
+        tdOutputSize: 25,
+        finnhubResolution: 'D',
+        lookbackDays: 32,
+        avFunction: 'TIME_SERIES_DAILY',
+        polygonMult: 1,
+        polygonSpan: 'day',
+        genericInterval: '1d',
+      };
+    case '3M':
+      return {
+        isIntraday: false,
+        tdInterval: '1day',
+        tdOutputSize: 66,
+        finnhubResolution: 'D',
+        lookbackDays: 95,
+        avFunction: 'TIME_SERIES_DAILY',
+        polygonMult: 1,
+        polygonSpan: 'day',
+        genericInterval: '1d',
+      };
+    case '6M':
+      return {
+        isIntraday: false,
+        tdInterval: '1day',
+        tdOutputSize: 132,
+        finnhubResolution: 'D',
+        lookbackDays: 185,
+        avFunction: 'TIME_SERIES_DAILY',
+        polygonMult: 1,
+        polygonSpan: 'day',
+        genericInterval: '1d',
+      };
+    case 'YTD': {
+      const now = new Date();
+      const start = new Date(now.getFullYear(), 0, 1);
+      const days = Math.max(15, Math.ceil((now.getTime() - start.getTime()) / 86400_000));
+      return {
+        isIntraday: false,
+        tdInterval: '1day',
+        tdOutputSize: days,
+        finnhubResolution: 'D',
+        lookbackDays: days + 5,
+        avFunction: 'TIME_SERIES_DAILY',
+        polygonMult: 1,
+        polygonSpan: 'day',
+        genericInterval: '1d',
+      };
+    }
+    case '1Y':
+      return {
+        isIntraday: false,
+        tdInterval: '1day',
+        tdOutputSize: 252,
+        finnhubResolution: 'D',
+        lookbackDays: 368,
+        avFunction: 'TIME_SERIES_DAILY',
+        polygonMult: 1,
+        polygonSpan: 'day',
+        genericInterval: '1d',
+      };
+    case '5Y':
+      return {
+        isIntraday: false,
+        tdInterval: '1week',
+        tdOutputSize: 265,
+        finnhubResolution: 'W',
+        lookbackDays: 365 * 5,
+        avFunction: 'TIME_SERIES_WEEKLY',
+        polygonMult: 1,
+        polygonSpan: 'week',
+        genericInterval: '1wk',
+      };
+    case 'MAX':
+      return {
+        isIntraday: false,
+        tdInterval: '1month',
+        tdOutputSize: 360,
+        finnhubResolution: 'M',
+        lookbackDays: 365 * 20,
+        avFunction: 'TIME_SERIES_MONTHLY',
+        polygonMult: 1,
+        polygonSpan: 'month',
+        genericInterval: '1mo',
+      };
+  }
+}
+
+export function formatTwelveDataSymbol(stock: StockIdentifier): string {
+  if (stock.market === 'US') return stock.symbol.replace('-', '.');
+  if (stock.market === 'HK') return `${stock.symbol.replace(/^0+/, '').padStart(4, '0')}:HKEX`;
+  if (stock.market === 'SH') return `${stock.symbol}:SSE`;
+  if (stock.market === 'SZ') return `${stock.symbol}:SZSE`;
+  if (stock.market === 'BJ') return `${stock.symbol}:BSE`;
+  return stock.yahooSymbol || stock.symbol;
+}
+
+export function formatFinnhubSymbol(stock: StockIdentifier): string {
+  if (stock.market === 'US') return stock.symbol;
+  if (stock.market === 'HK') return `${stock.symbol.replace(/^0+/, '').padStart(4, '0')}.HK`;
+  return stock.yahooSymbol || stock.symbol;
+}
+
+export function formatAlphaVantageSymbol(stock: StockIdentifier): string {
+  if (stock.market === 'US') return stock.symbol;
+  if (stock.market === 'SH') return `${stock.symbol}.SHH`;
+  if (stock.market === 'SZ') return `${stock.symbol}.SZH`;
+  return stock.yahooSymbol || stock.symbol;
+}
+
+export function formatPolygonSymbol(stock: StockIdentifier): string {
+  if (stock.market === 'US') return stock.symbol;
+  if (stock.market === 'GLOBAL' && stock.symbol.startsWith('^')) {
+    return `I:${stock.symbol.slice(1)}`;
+  }
+  return stock.yahooSymbol || stock.symbol;
+}
+
+function normalizeGenericSearchEntry(raw: any): StockIdentifier | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const sym = String(raw.symbol || raw.code || raw.ticker || '').trim();
+  if (!sym) return null;
+  const name = String(raw.name || raw.instrument_name || raw.description || raw.shortname || sym).trim();
+  const marketRaw = String(raw.market || raw.country || '').toUpperCase();
+  let market: MarketCode = 'US';
+  if (['SH', 'SZ', 'BJ', 'HK', 'US', 'UK', 'EU', 'JP', 'KR', 'TW', 'GLOBAL'].includes(marketRaw)) {
+    market = marketRaw as MarketCode;
+  } else if (sym.endsWith('.SS')) {
+    market = 'SH';
+  } else if (sym.endsWith('.SZ')) {
+    market = 'SZ';
+  } else if (sym.endsWith('.HK')) {
+    market = 'HK';
+  }
+  const cleanSym = sym.replace(/\.(SS|SZ|HK)$/i, '');
+  const yahooSymbol =
+    raw.yahooSymbol ||
+    (market === 'SH' ? `${cleanSym}.SS` : market === 'SZ' ? `${cleanSym}.SZ` : sym);
+  return {
+    id: `${market}:${cleanSym}`,
+    symbol: cleanSym,
+    yahooSymbol,
+    eastmoneySecid: raw.eastmoneySecid,
+    name,
+    market,
+    exchange: String(raw.exchange || raw.mic || market),
+    currency: String(raw.currency || (market === 'SH' || market === 'SZ' ? 'CNY' : market === 'HK' ? 'HKD' : 'USD')),
+    assetType: String(raw.type || raw.assetType || 'EQUITY'),
+  };
+}
+
+function parseRowObject(row: Record<string, any>): CandlePoint | null {
+  const ts = parseFlexibleTimestamp(
+    row.time ?? row.t ?? row.timestamp ?? row.date ?? row.datetime ?? row.trade_date ?? row.day
+  );
+  const close = toOptNum(row.close ?? row.c ?? row.price ?? row.adjClose ?? row.value);
+  if (!ts || close === undefined || close <= 0) return null;
+  const open = toOptNum(row.open ?? row.o) ?? close;
+  const high = toOptNum(row.high ?? row.h) ?? Math.max(open, close);
+  const low = toOptNum(row.low ?? row.l) ?? Math.min(open, close);
+  const volume = toNum(row.volume ?? row.vol ?? row.v, 0);
+  return { time: ts, open, high, low, close, volume };
+}
+
+/**
+ * Parses generic REST JSON chart responses across common market data shapes:
+ * - Array of bar objects (`[{ time, open, high, low, close, volume }]`)
+ * - Enveloped arrays (`candles / data / bars / items / results / values / history`)
+ * - Twelve Data string/number bars, Alpha Vantage dictionaries, Yahoo v8 `chart.result`, Tushare `fields/items`
+ */
+export function parseGenericCustomChartJson(payload: any): {
+  candles: CandlePoint[];
+  quotePatch?: Partial<StockQuote>;
+} {
+  if (!payload || typeof payload !== 'object') {
+    throw new Error('Custom endpoint returned empty payload');
+  }
+
+  // Yahoo Finance v8 compatible wrapper
+  const yfResult = payload?.chart?.result?.[0];
+  if (yfResult && Array.isArray(yfResult.timestamp)) {
+    const timestamps: number[] = yfResult.timestamp;
+    const q = yfResult.indicators?.quote?.[0] || {};
+    const rows: CandlePoint[] = [];
+    for (let i = 0; i < timestamps.length; i++) {
+      const c = toOptNum(q.close?.[i]);
+      if (c === undefined || c <= 0) continue;
+      rows.push({
+        time: timestamps[i],
+        open: toOptNum(q.open?.[i]) ?? c,
+        high: toOptNum(q.high?.[i]) ?? c,
+        low: toOptNum(q.low?.[i]) ?? c,
+        close: c,
+        volume: toNum(q.volume?.[i], 0),
+      });
+    }
+    const meta = yfResult.meta || {};
+    return {
+      candles: finalizeCandles(rows),
+      quotePatch: {
+        price: toOptNum(meta.regularMarketPrice),
+        prevClose: toOptNum(meta.regularMarketPreviousClose ?? meta.previousClose),
+        currency: meta.currency,
+      },
+    };
+  }
+
+  // Tushare-style `{ data: { fields: [...], items: [[...]] } }`
+  if (Array.isArray(payload?.data?.fields) && Array.isArray(payload?.data?.items)) {
+    const fields = payload.data.fields.map((f: unknown) => String(f).toLowerCase());
+    const rows: CandlePoint[] = [];
+    for (const item of payload.data.items) {
+      if (!Array.isArray(item)) continue;
+      const obj: Record<string, any> = {};
+      fields.forEach((f: string, idx: number) => {
+        obj[f] = item[idx];
+      });
+      const pt = parseRowObject(obj);
+      if (pt) rows.push(pt);
+    }
+    return { candles: finalizeCandles(rows) };
+  }
+
+  // Finnhub columnar format `{ s: 'ok', t: [], o: [], h: [], l: [], c: [], v: [] }`
+  if (Array.isArray(payload.t) && Array.isArray(payload.c)) {
+    if (payload.s && payload.s !== 'ok') {
+      throw new Error(`Endpoint status: ${payload.s}`);
+    }
+    const rows: CandlePoint[] = [];
+    for (let i = 0; i < payload.t.length; i++) {
+      const ts = parseFlexibleTimestamp(payload.t[i]);
+      const close = toOptNum(payload.c[i]);
+      if (!ts || close === undefined || close <= 0) continue;
+      rows.push({
+        time: ts,
+        open: toOptNum(payload.o?.[i]) ?? close,
+        high: toOptNum(payload.h?.[i]) ?? close,
+        low: toOptNum(payload.l?.[i]) ?? close,
+        close,
+        volume: toNum(payload.v?.[i], 0),
+      });
+    }
+    return { candles: finalizeCandles(rows) };
+  }
+
+  // Alpha Vantage time-series map
+  const avKey = Object.keys(payload).find((k) =>
+    /^(Time Series|Weekly Time Series|Monthly Time Series)/i.test(k)
+  );
+  if (avKey && payload[avKey] && typeof payload[avKey] === 'object') {
+    const rows: CandlePoint[] = [];
+    for (const [dateStr, rawBar] of Object.entries<any>(payload[avKey])) {
+      const ts = parseFlexibleTimestamp(dateStr);
+      const close = toOptNum(rawBar?.['4. close'] ?? rawBar?.close);
+      if (!ts || close === undefined || close <= 0) continue;
+      rows.push({
+        time: ts,
+        open: toOptNum(rawBar?.['1. open'] ?? rawBar?.open) ?? close,
+        high: toOptNum(rawBar?.['2. high'] ?? rawBar?.high) ?? close,
+        low: toOptNum(rawBar?.['3. low'] ?? rawBar?.low) ?? close,
+        close,
+        volume: toNum(rawBar?.['5. volume'] ?? rawBar?.volume, 0),
+      });
+    }
+    return { candles: finalizeCandles(rows) };
+  }
+
+  const listCandidates = [
+    payload,
+    payload.candles,
+    payload.bars,
+    payload.values,
+    payload.results,
+    payload.items,
+    payload.klines,
+    payload.history,
+    payload.series,
+    payload.data,
+    payload.data?.candles,
+    payload.data?.bars,
+    payload.data?.values,
+    payload.data?.items,
+    payload.data?.klines,
+  ];
+  const arr = listCandidates.find((x) => Array.isArray(x)) as any[] | undefined;
+
+  if (arr) {
+    const rows: CandlePoint[] = [];
+    for (const item of arr) {
+      if (Array.isArray(item) && item.length >= 5) {
+        const ts = parseFlexibleTimestamp(item[0]);
+        const open = toOptNum(item[1]);
+        const high = toOptNum(item[2]);
+        const low = toOptNum(item[3]);
+        const close = toOptNum(item[4]);
+        if (ts && close !== undefined && close > 0) {
+          rows.push({
+            time: ts,
+            open: open ?? close,
+            high: high ?? close,
+            low: low ?? close,
+            close,
+            volume: toNum(item[5], 0),
+          });
+        }
+      } else if (item && typeof item === 'object') {
+        const pt = parseRowObject(item);
+        if (pt) rows.push(pt);
+      }
+    }
+    const qObj =
+      payload.quote && typeof payload.quote === 'object' ? payload.quote : payload.meta || undefined;
+    const price = qObj ? toOptNum(qObj.price ?? qObj.close ?? qObj.c ?? qObj.last) : undefined;
+    const prevClose = qObj
+      ? toOptNum(qObj.prevClose ?? qObj.previous_close ?? qObj.pc)
+      : undefined;
+    return {
+      candles: finalizeCandles(rows),
+      quotePatch:
+        price !== undefined || prevClose !== undefined ? { price, prevClose } : undefined,
+    };
+  }
+
+  throw new Error('Unrecognized chart JSON structure');
+}
+
+export function parseGenericCustomQuoteJson(
+  payload: any,
+  stock: StockIdentifier,
+  provider: CustomStockApiProvider
+): StockQuote {
+  const src =
+    payload?.['Global Quote'] ||
+    (Array.isArray(payload?.data) ? payload.data[0] : payload?.data) ||
+    payload?.quote ||
+    payload;
+  if (!src || typeof src !== 'object') {
+    throw new Error('Invalid custom quote JSON');
+  }
+
+  const price = toOptNum(
+    src.price ?? src.c ?? src.close ?? src.last ?? src.latestPrice ?? src['05. price']
+  );
+  if (price === undefined || price <= 0) {
+    throw new Error('Quote payload is missing valid price');
+  }
+  const prevClose =
+    toOptNum(src.prevClose ?? src.pc ?? src.previous_close ?? src['08. previous close']) ?? price;
+  const change =
+    toOptNum(src.change ?? src.d ?? src['09. change']) ??
+    Number((price - prevClose).toFixed(4));
+  const changePercent =
+    toOptNum(src.changePercent ?? src.dp ?? src.percent_change ?? src['10. change percent']) ??
+    (prevClose > 0 ? Number(((change / prevClose) * 100).toFixed(2)) : 0);
+
+  return {
+    ...stock,
+    name: String(src.name || stock.name || stock.symbol),
+    currency: String(src.currency || stock.currency || 'USD'),
+    exchange: String(src.exchange || stock.exchange || stock.market),
+    price,
+    prevClose,
+    open: toOptNum(src.open ?? src.o ?? src['02. open']) ?? price,
+    high: toOptNum(src.high ?? src.h ?? src['03. high']) ?? price,
+    low: toOptNum(src.low ?? src.l ?? src['04. low']) ?? price,
+    change,
+    changePercent,
+    volume: toNum(src.volume ?? src.v ?? src['06. volume'], 0),
+    fiftyTwoWeekHigh: toOptNum(src.fiftyTwoWeekHigh ?? src.fifty_two_week?.high),
+    fiftyTwoWeekLow: toOptNum(src.fiftyTwoWeekLow ?? src.fifty_two_week?.low),
+    timestamp: Date.now(),
+    provider,
+  };
+}
+
+export function applyTemplateUrl(
+  template: string,
+  vars: Record<string, string>,
+  auth: {
+    authMode: CustomApiAuthMode;
+    apiKey: string;
+    authHeaderName: string;
+    authQueryParam: string;
+  }
+): { url: string; headers: Record<string, string> } {
+  const placeholderHitKey = /\{apiKey\}/i.test(template);
+  let url = template.replace(/\{([a-zA-Z0-9_]+)\}/g, (_all, key) => {
+    return encodeURIComponent(vars[key] ?? '');
+  });
+
+  const parsed = validateHttpUrl(url);
+  const headers: Record<string, string> = {};
+  const key = auth.apiKey.trim();
+
+  if (key) {
+    if (auth.authMode === 'bearer') {
+      headers.Authorization = `Bearer ${key}`;
+    } else if (auth.authMode === 'header') {
+      headers[auth.authHeaderName || 'X-API-Key'] = key;
+    } else if (auth.authMode === 'query' && !placeholderHitKey) {
+      const paramName = auth.authQueryParam || 'apikey';
+      if (!parsed.searchParams.has(paramName)) {
+        parsed.searchParams.set(paramName, key);
+      }
+    }
+  }
+
+  return { url: parsed.toString(), headers };
+}
+
+function resolveRuntimeConfig(override?: CustomStockApiConfigInput): ResolvedCustomApiRuntime {
+  if (override) {
+    const saved = readCustomApiDecrypted();
+    const apiKey =
+      override.clearApiKey === true
+        ? ''
+        : override.apiKey?.trim() || saved.apiKey || '';
+    return {
+      provider: override.provider,
+      apiKey,
+      baseUrl: override.baseUrl?.trim() || undefined,
+      quoteUrlTemplate: override.quoteUrlTemplate?.trim() || undefined,
+      chartUrlTemplate: override.chartUrlTemplate?.trim() || undefined,
+      searchUrlTemplate: override.searchUrlTemplate?.trim() || undefined,
+      authMode: override.authMode || 'query',
+      authHeaderName: override.authHeaderName?.trim() || 'X-API-Key',
+      authQueryParam: override.authQueryParam?.trim() || 'apikey',
+      fallbackToBuiltin: override.fallbackToBuiltin ?? true,
+    };
+  }
+
+  const { summary, apiKey } = readCustomApiDecrypted();
+  return {
+    provider: summary.provider,
+    apiKey,
+    baseUrl: summary.baseUrl?.trim() || undefined,
+    quoteUrlTemplate: summary.quoteUrlTemplate?.trim() || undefined,
+    chartUrlTemplate: summary.chartUrlTemplate?.trim() || undefined,
+    searchUrlTemplate: summary.searchUrlTemplate?.trim() || undefined,
+    authMode: summary.authMode || 'query',
+    authHeaderName: summary.authHeaderName?.trim() || 'X-API-Key',
+    authQueryParam: summary.authQueryParam?.trim() || 'apikey',
+    fallbackToBuiltin: summary.fallbackToBuiltin !== false,
+  };
+}
+
+function requireKey(cfg: ResolvedCustomApiRuntime): string {
+  if (!cfg.apiKey.trim()) {
+    throw new Error(`API Key is required for ${cfg.provider}. Please configure it in Settings.`);
+  }
+  return cfg.apiKey.trim();
+}
+
+function baseOrigin(cfg: ResolvedCustomApiRuntime, fallbackBase: string): string {
+  const raw = (cfg.baseUrl || fallbackBase).trim().replace(/\/+$/, '');
+  validateHttpUrl(raw);
+  return raw;
+}
+
+// ============================================================================
+// ADAPTER IMPLEMENTATIONS (Twelve Data / Finnhub / Alpha Vantage / Polygon / Custom HTTP)
+// ============================================================================
+
+async function fetchTwelveDataChart(
+  stock: StockIdentifier,
+  timeframe: Timeframe,
+  cfg: ResolvedCustomApiRuntime
+): Promise<StockChartResponse> {
+  const apiKey = requireKey(cfg);
+  const base = baseOrigin(cfg, 'https://api.twelvedata.com');
+  const sym = formatTwelveDataSymbol(stock);
+  const spec = timeframeToSpec(timeframe);
+
+  const seriesUrl = `${base}/time_series?symbol=${encodeURIComponent(
+    sym
+  )}&interval=${encodeURIComponent(spec.tdInterval)}&outputsize=${spec.tdOutputSize}&apikey=${encodeURIComponent(
+    apiKey
+  )}`;
+  const quoteUrl = `${base}/quote?symbol=${encodeURIComponent(sym)}&apikey=${encodeURIComponent(
+    apiKey
+  )}`;
+
+  const [seriesRes, quoteRes] = await Promise.allSettled([
+    fetchJsonSafe<any>(seriesUrl, {}, apiKey),
+    fetchJsonSafe<any>(quoteUrl, {}, apiKey),
+  ]);
+
+  if (seriesRes.status !== 'fulfilled') throw seriesRes.reason;
+  const sData = seriesRes.value;
+  if (sData?.status === 'error') {
+    throw new Error(sanitizeSecretError(sData.message || 'Twelve Data error', apiKey));
+  }
+  const { candles } = parseGenericCustomChartJson({ values: sData?.values });
+  if (candles.length === 0) throw new Error(`No Twelve Data candles for ${sym}`);
+
+  let quotePatch: Partial<StockQuote> | undefined;
+  if (quoteRes.status === 'fulfilled' && quoteRes.value?.status !== 'error') {
+    const q = quoteRes.value;
+    const price = toOptNum(q.close ?? q.price);
+    if (price && price > 0) {
+      quotePatch = {
+        name: q.name || stock.name,
+        currency: q.currency || stock.currency,
+        exchange: q.exchange || stock.exchange,
+        price,
+        prevClose: toOptNum(q.previous_close),
+        open: toOptNum(q.open),
+        high: toOptNum(q.high),
+        low: toOptNum(q.low),
+        change: toOptNum(q.change),
+        changePercent: toOptNum(q.percent_change),
+        volume: toOptNum(q.volume),
+        fiftyTwoWeekHigh: toOptNum(q.fifty_two_week?.high),
+        fiftyTwoWeekLow: toOptNum(q.fifty_two_week?.low),
+      };
+    }
+  }
+
+  return {
+    stock,
+    quote: buildQuoteFromCandles(stock, candles, 'twelvedata', quotePatch),
+    timeframe,
+    candles,
+    provider: 'twelvedata',
+    isIntraday: spec.isIntraday,
+  };
+}
+
+async function fetchFinnhubChart(
+  stock: StockIdentifier,
+  timeframe: Timeframe,
+  cfg: ResolvedCustomApiRuntime
+): Promise<StockChartResponse> {
+  const apiKey = requireKey(cfg);
+  const base = baseOrigin(cfg, 'https://finnhub.io/api/v1');
+  const sym = formatFinnhubSymbol(stock);
+  const spec = timeframeToSpec(timeframe);
+  const to = Math.floor(Date.now() / 1000);
+  const from = to - spec.lookbackDays * 86400;
+
+  const candleUrl = `${base}/stock/candle?symbol=${encodeURIComponent(
+    sym
+  )}&resolution=${encodeURIComponent(spec.finnhubResolution)}&from=${from}&to=${to}&token=${encodeURIComponent(
+    apiKey
+  )}`;
+  const quoteUrl = `${base}/quote?symbol=${encodeURIComponent(sym)}&token=${encodeURIComponent(
+    apiKey
+  )}`;
+
+  const [cRes, qRes] = await Promise.allSettled([
+    fetchJsonSafe<any>(candleUrl, {}, apiKey),
+    fetchJsonSafe<any>(quoteUrl, {}, apiKey),
+  ]);
+
+  if (cRes.status !== 'fulfilled') throw cRes.reason;
+  const raw = cRes.value;
+  if (raw?.error) throw new Error(sanitizeSecretError(raw.error, apiKey));
+  const { candles } = parseGenericCustomChartJson(raw);
+  if (candles.length === 0) throw new Error(`No Finnhub candles for ${sym}`);
+
+  let quotePatch: Partial<StockQuote> | undefined;
+  if (qRes.status === 'fulfilled' && toOptNum(qRes.value?.c)) {
+    const q = qRes.value;
+    quotePatch = {
+      price: toOptNum(q.c),
+      prevClose: toOptNum(q.pc),
+      open: toOptNum(q.o),
+      high: toOptNum(q.h),
+      low: toOptNum(q.l),
+      change: toOptNum(q.d),
+      changePercent: toOptNum(q.dp),
+    };
+  }
+
+  return {
+    stock,
+    quote: buildQuoteFromCandles(stock, candles, 'finnhub', quotePatch),
+    timeframe,
+    candles,
+    provider: 'finnhub',
+    isIntraday: spec.isIntraday,
+  };
+}
+
+async function fetchAlphaVantageChart(
+  stock: StockIdentifier,
+  timeframe: Timeframe,
+  cfg: ResolvedCustomApiRuntime
+): Promise<StockChartResponse> {
+  const apiKey = requireKey(cfg);
+  const base = baseOrigin(cfg, 'https://www.alphavantage.co');
+  const sym = formatAlphaVantageSymbol(stock);
+  const spec = timeframeToSpec(timeframe);
+
+  const params = new URLSearchParams({
+    function: spec.avFunction,
+    symbol: sym,
+    apikey: apiKey,
+    outputsize: timeframe === '1Y' || timeframe === 'MAX' ? 'full' : 'compact',
+  });
+  if (spec.avInterval) params.set('interval', spec.avInterval);
+
+  const data = await fetchJsonSafe<any>(`${base}/query?${params.toString()}`, {}, apiKey);
+  if (data?.['Error Message'] || data?.Note || data?.Information) {
+    throw new Error(
+      sanitizeSecretError(
+        data['Error Message'] || data.Note || data.Information || 'Alpha Vantage limit/error',
+        apiKey
+      )
+    );
+  }
+
+  const { candles } = parseGenericCustomChartJson(data);
+  const trimmed =
+    candles.length > spec.tdOutputSize ? candles.slice(-spec.tdOutputSize) : candles;
+  if (trimmed.length === 0) throw new Error(`No Alpha Vantage candles for ${sym}`);
+
+  return {
+    stock,
+    quote: buildQuoteFromCandles(stock, trimmed, 'alphavantage'),
+    timeframe,
+    candles: trimmed,
+    provider: 'alphavantage',
+    isIntraday: spec.isIntraday,
+  };
+}
+
+async function fetchPolygonChart(
+  stock: StockIdentifier,
+  timeframe: Timeframe,
+  cfg: ResolvedCustomApiRuntime
+): Promise<StockChartResponse> {
+  const apiKey = requireKey(cfg);
+  const base = baseOrigin(cfg, 'https://api.polygon.io');
+  const sym = formatPolygonSymbol(stock);
+  const spec = timeframeToSpec(timeframe);
+
+  const toDate = new Date().toISOString().slice(0, 10);
+  const fromDate = new Date(Date.now() - spec.lookbackDays * 86400_000).toISOString().slice(0, 10);
+  const url = `${base}/v2/aggs/ticker/${encodeURIComponent(sym)}/range/${spec.polygonMult}/${spec.polygonSpan}/${fromDate}/${toDate}?adjusted=true&sort=asc&limit=5000&apiKey=${encodeURIComponent(
+    apiKey
+  )}`;
+
+  const data = await fetchJsonSafe<any>(url, {}, apiKey);
+  if (data?.status === 'ERROR' || data?.error) {
+    throw new Error(sanitizeSecretError(data.error || data.message || 'Polygon error', apiKey));
+  }
+  const { candles } = parseGenericCustomChartJson({ results: data?.results });
+  if (candles.length === 0) throw new Error(`No Polygon bars for ${sym}`);
+
+  return {
+    stock,
+    quote: buildQuoteFromCandles(stock, candles, 'polygon'),
+    timeframe,
+    candles,
+    provider: 'polygon',
+    isIntraday: spec.isIntraday,
+  };
+}
+
+async function fetchGenericHttpChart(
+  stock: StockIdentifier,
+  timeframe: Timeframe,
+  cfg: ResolvedCustomApiRuntime
+): Promise<StockChartResponse> {
+  const spec = timeframeToSpec(timeframe);
+  const tmpl = cfg.chartUrlTemplate || cfg.baseUrl;
+  if (!tmpl) {
+    throw new Error('Custom Chart URL Template is required.');
+  }
+
+  const vars = {
+    symbol: stock.symbol,
+    yahooSymbol: stock.yahooSymbol || stock.symbol,
+    eastmoneySecid: stock.eastmoneySecid || '',
+    market: stock.market,
+    timeframe,
+    interval: spec.genericInterval,
+    apiKey: cfg.apiKey,
+  };
+
+  const { url, headers } = applyTemplateUrl(tmpl, vars, cfg);
+  const payload = await fetchJsonSafe<any>(url, headers, cfg.apiKey);
+  const { candles, quotePatch } = parseGenericCustomChartJson(payload);
+  if (candles.length === 0) {
+    throw new Error(`No candle bars returned for ${stock.symbol}`);
+  }
+
+  let extraQuote = quotePatch;
+  if (!extraQuote?.price && cfg.quoteUrlTemplate) {
+    try {
+      const qReq = applyTemplateUrl(cfg.quoteUrlTemplate, vars, cfg);
+      const qPayload = await fetchJsonSafe<any>(qReq.url, qReq.headers, cfg.apiKey, 6000);
+      const q = parseGenericCustomQuoteJson(qPayload, stock, 'custom-http');
+      extraQuote = q;
+    } catch {
+      // fallback to candle-derived quote
+    }
+  }
+
+  return {
+    stock,
+    quote: buildQuoteFromCandles(stock, candles, 'custom-http', extraQuote),
+    timeframe,
+    candles,
+    provider: 'custom-http',
+    isIntraday: spec.isIntraday,
+  };
+}
+
+export function shouldFallbackOnCustomError(): boolean {
+  return readCustomApiRecord().fallbackToBuiltin !== false;
+}
+
+export async function fetchCustomChart(
+  stock: StockIdentifier,
+  timeframe: Timeframe,
+  override?: CustomStockApiConfigInput
+): Promise<StockChartResponse> {
+  const cfg = resolveRuntimeConfig(override);
+  switch (cfg.provider) {
+    case 'twelvedata':
+      return fetchTwelveDataChart(stock, timeframe, cfg);
+    case 'finnhub':
+      return fetchFinnhubChart(stock, timeframe, cfg);
+    case 'alphavantage':
+      return fetchAlphaVantageChart(stock, timeframe, cfg);
+    case 'polygon':
+      return fetchPolygonChart(stock, timeframe, cfg);
+    case 'custom-http':
+      return fetchGenericHttpChart(stock, timeframe, cfg);
+  }
+}
+
+export async function fetchCustomQuote(
+  stock: StockIdentifier,
+  override?: CustomStockApiConfigInput
+): Promise<StockQuote> {
+  const cfg = resolveRuntimeConfig(override);
+  if (cfg.provider === 'custom-http' && cfg.quoteUrlTemplate) {
+    const vars = {
+      symbol: stock.symbol,
+      yahooSymbol: stock.yahooSymbol || stock.symbol,
+      eastmoneySecid: stock.eastmoneySecid || '',
+      market: stock.market,
+      timeframe: '5D',
+      interval: '1d',
+      apiKey: cfg.apiKey,
+    };
+    const { url, headers } = applyTemplateUrl(cfg.quoteUrlTemplate, vars, cfg);
+    const payload = await fetchJsonSafe<any>(url, headers, cfg.apiKey, 6000);
+    return parseGenericCustomQuoteJson(payload, stock, 'custom-http');
+  }
+
+  if (cfg.provider === 'finnhub') {
+    const apiKey = requireKey(cfg);
+    const base = baseOrigin(cfg, 'https://finnhub.io/api/v1');
+    const sym = formatFinnhubSymbol(stock);
+    const q = await fetchJsonSafe<any>(
+      `${base}/quote?symbol=${encodeURIComponent(sym)}&token=${encodeURIComponent(apiKey)}`,
+      {},
+      apiKey,
+      6000
+    );
+    if (!toOptNum(q?.c)) throw new Error(`Finnhub quote unavailable for ${sym}`);
+    return parseGenericCustomQuoteJson(q, stock, 'finnhub');
+  }
+
+  if (cfg.provider === 'twelvedata') {
+    const apiKey = requireKey(cfg);
+    const base = baseOrigin(cfg, 'https://api.twelvedata.com');
+    const sym = formatTwelveDataSymbol(stock);
+    const q = await fetchJsonSafe<any>(
+      `${base}/quote?symbol=${encodeURIComponent(sym)}&apikey=${encodeURIComponent(apiKey)}`,
+      {},
+      apiKey,
+      6000
+    );
+    if (q?.status === 'error') throw new Error(sanitizeSecretError(q.message, apiKey));
+    return parseGenericCustomQuoteJson(q, stock, 'twelvedata');
+  }
+
+  if (cfg.provider === 'alphavantage') {
+    const apiKey = requireKey(cfg);
+    const base = baseOrigin(cfg, 'https://www.alphavantage.co');
+    const sym = formatAlphaVantageSymbol(stock);
+    const res = await fetchJsonSafe<any>(
+      `${base}/query?function=GLOBAL_QUOTE&symbol=${encodeURIComponent(sym)}&apikey=${encodeURIComponent(apiKey)}`,
+      {},
+      apiKey,
+      6000
+    );
+    return parseGenericCustomQuoteJson(res, stock, 'alphavantage');
+  }
+
+  const chart = await fetchCustomChart(stock, '1M', override);
+  return chart.quote;
+}
+
+export async function fetchCustomBatchQuotes(
+  stocks: StockIdentifier[],
+  override?: CustomStockApiConfigInput
+): Promise<Record<string, StockQuote>> {
+  const quotes: Record<string, StockQuote> = {};
+  if (stocks.length === 0) return quotes;
+  const targets = stocks.slice(0, 12);
+  await Promise.allSettled(
+    targets.map(async (st) => {
+      try {
+        quotes[st.id] = await fetchCustomQuote(st, override);
+      } catch {
+        // leave missing for built-in fallback if configured
+      }
+    })
+  );
+  return quotes;
+}
+
+export async function searchCustomStocks(
+  query: string,
+  override?: CustomStockApiConfigInput
+): Promise<StockIdentifier[]> {
+  const trimmed = query.trim();
+  if (!trimmed) return POPULAR_STOCKS;
+  const cfg = resolveRuntimeConfig(override);
+
+  if (cfg.provider === 'twelvedata') {
+    const apiKey = requireKey(cfg);
+    const base = baseOrigin(cfg, 'https://api.twelvedata.com');
+    const data = await fetchJsonSafe<any>(
+      `${base}/symbol_search?symbol=${encodeURIComponent(trimmed)}&apikey=${encodeURIComponent(apiKey)}`,
+      {},
+      apiKey,
+      6000
+    );
+    const arr: any[] = Array.isArray(data?.data) ? data.data : [];
+    return arr.map(normalizeGenericSearchEntry).filter((x): x is StockIdentifier => Boolean(x)).slice(0, 16);
+  }
+
+  if (cfg.provider === 'finnhub') {
+    const apiKey = requireKey(cfg);
+    const base = baseOrigin(cfg, 'https://finnhub.io/api/v1');
+    const data = await fetchJsonSafe<any>(
+      `${base}/search?q=${encodeURIComponent(trimmed)}&token=${encodeURIComponent(apiKey)}`,
+      {},
+      apiKey,
+      6000
+    );
+    const arr: any[] = Array.isArray(data?.result) ? data.result : [];
+    return arr
+      .map((r) =>
+        normalizeGenericSearchEntry({
+          symbol: r.symbol,
+          name: r.description,
+          type: r.type,
+        })
+      )
+      .filter((x): x is StockIdentifier => Boolean(x))
+      .slice(0, 16);
+  }
+
+  if (cfg.provider === 'alphavantage') {
+    const apiKey = requireKey(cfg);
+    const base = baseOrigin(cfg, 'https://www.alphavantage.co');
+    const data = await fetchJsonSafe<any>(
+      `${base}/query?function=SYMBOL_SEARCH&keywords=${encodeURIComponent(trimmed)}&apikey=${encodeURIComponent(apiKey)}`,
+      {},
+      apiKey,
+      6000
+    );
+    const arr: any[] = Array.isArray(data?.bestMatches) ? data.bestMatches : [];
+    return arr
+      .map((r) =>
+        normalizeGenericSearchEntry({
+          symbol: r['1. symbol'],
+          name: r['2. name'],
+          type: r['3. type'],
+          currency: r['8. currency'],
+        })
+      )
+      .filter((x): x is StockIdentifier => Boolean(x))
+      .slice(0, 16);
+  }
+
+  if (cfg.provider === 'polygon') {
+    const apiKey = requireKey(cfg);
+    const base = baseOrigin(cfg, 'https://api.polygon.io');
+    const data = await fetchJsonSafe<any>(
+      `${base}/v3/reference/tickers?search=${encodeURIComponent(trimmed)}&active=true&limit=16&apiKey=${encodeURIComponent(apiKey)}`,
+      {},
+      apiKey,
+      6000
+    );
+    const arr: any[] = Array.isArray(data?.results) ? data.results : [];
+    return arr
+      .map((r) =>
+        normalizeGenericSearchEntry({
+          symbol: r.ticker,
+          name: r.name,
+          exchange: r.primary_exchange,
+          currency: r.currency_name?.toUpperCase(),
+          market: r.market === 'stocks' ? 'US' : undefined,
+        })
+      )
+      .filter((x): x is StockIdentifier => Boolean(x))
+      .slice(0, 16);
+  }
+
+  if (cfg.provider === 'custom-http' && cfg.searchUrlTemplate) {
+    const { url, headers } = applyTemplateUrl(
+      cfg.searchUrlTemplate,
+      { query: trimmed, symbol: trimmed, yahooSymbol: trimmed, apiKey: cfg.apiKey },
+      cfg
+    );
+    const payload = await fetchJsonSafe<any>(url, headers, cfg.apiKey, 6000);
+    const arr: any[] =
+      (Array.isArray(payload) && payload) ||
+      payload?.results ||
+      payload?.data ||
+      payload?.items ||
+      [];
+    return arr
+      .map(normalizeGenericSearchEntry)
+      .filter((x): x is StockIdentifier => Boolean(x))
+      .slice(0, 16);
+  }
+
+  return [];
+}
+
+export function saveCustomApiSettings(input: CustomStockApiConfigInput): CustomStockApiConfigSummary {
+  const existing = readCustomApiRecord();
+  let encryptedApiKeyBase64 = existing.encryptedApiKeyBase64;
+  let maskedApiKey = existing.maskedApiKey || '';
+  let hasApiKey = Boolean(existing.hasApiKey && existing.encryptedApiKeyBase64);
+
+  if (input.clearApiKey) {
+    encryptedApiKeyBase64 = undefined;
+    maskedApiKey = '';
+    hasApiKey = false;
+  } else if (input.apiKey !== undefined && input.apiKey.trim() !== '') {
+    const cleanKey = input.apiKey.trim();
+    encryptedApiKeyBase64 = encryptApiKeyString(cleanKey);
+    maskedApiKey = maskSecretTail(cleanKey);
+    hasApiKey = true;
+  }
+
+  const nextRecord: StoredCustomApiRecord = {
+    provider: input.provider,
+    baseUrl: input.baseUrl?.trim() || '',
+    quoteUrlTemplate: input.quoteUrlTemplate?.trim() || '',
+    chartUrlTemplate: input.chartUrlTemplate?.trim() || '',
+    searchUrlTemplate: input.searchUrlTemplate?.trim() || '',
+    authMode: input.authMode ?? existing.authMode ?? 'query',
+    authHeaderName: input.authHeaderName?.trim() || existing.authHeaderName || 'X-API-Key',
+    authQueryParam: input.authQueryParam?.trim() || existing.authQueryParam || 'apikey',
+    fallbackToBuiltin:
+      input.fallbackToBuiltin !== undefined
+        ? input.fallbackToBuiltin
+        : existing.fallbackToBuiltin ?? true,
+    hasApiKey,
+    maskedApiKey,
+    encryptedApiKeyBase64,
+    lastTestedAt: existing.lastTestedAt,
+    lastTestOk: existing.lastTestOk,
+    lastTestMessage: existing.lastTestMessage,
+  };
+
+  return writeCustomApiRecord(nextRecord);
+}
+
+export async function testCustomApiConnection(
+  input: CustomStockApiConfigInput,
+  symbol = 'AAPL'
+): Promise<CustomStockApiTestResult> {
+  const cleanSym = symbol.trim() || 'AAPL';
+  const stock: StockIdentifier =
+    POPULAR_STOCKS.find((p) => p.symbol.toUpperCase() === cleanSym.toUpperCase()) ?? {
+      id: `US:${cleanSym.toUpperCase()}`,
+      symbol: cleanSym.toUpperCase(),
+      yahooSymbol: cleanSym.toUpperCase(),
+      eastmoneySecid: `105.${cleanSym.toUpperCase()}`,
+      name: cleanSym.toUpperCase(),
+      market: 'US',
+      exchange: 'NASDAQ',
+      currency: 'USD',
+    };
+
+  const startedAt = Date.now();
+  try {
+    const chart = await fetchCustomChart(stock, '1M', input);
+    const latencyMs = Math.max(1, Date.now() - startedAt);
+    const message = `${stock.symbol}: ${chart.quote.price} (${chart.candles.length} bars, ${latencyMs}ms)`;
+
+    const existing = readCustomApiRecord();
+    if (existing.provider === input.provider) {
+      writeCustomApiRecord({
+        ...existing,
+        lastTestedAt: Date.now(),
+        lastTestOk: true,
+        lastTestMessage: message,
+      });
+    }
+
+    return {
+      ok: true,
+      provider: input.provider,
+      symbol: stock.symbol,
+      price: chart.quote.price,
+      candleCount: chart.candles.length,
+      latencyMs,
+      message,
+    };
+  } catch (err) {
+    const latencyMs = Math.max(1, Date.now() - startedAt);
+    const message = sanitizeSecretError(err, input.apiKey);
+
+    const existing = readCustomApiRecord();
+    if (existing.provider === input.provider) {
+      writeCustomApiRecord({
+        ...existing,
+        lastTestedAt: Date.now(),
+        lastTestOk: false,
+        lastTestMessage: message,
+      });
+    }
+
+    return {
+      ok: false,
+      provider: input.provider,
+      symbol: stock.symbol,
+      latencyMs,
+      message,
+    };
+  }
+}

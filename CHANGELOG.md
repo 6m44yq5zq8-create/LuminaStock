@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.2.0 (2026-12-06)
+
+### What's New / 新特性
+- **Custom Stock API Integration (`BYO API Key & Endpoint`)**: Added OS-encrypted (`safeStorage`) adapters for **Twelve Data**, **Finnhub**, **Alpha Vantage**, **Polygon.io**, and flexible **Custom REST** endpoints (`{symbol}`, `{yahooSymbol}`, `{market}`, `{timeframe}`, `{interval}`, `{apiKey}` placeholders; Query/Bearer/Custom-Header auth; Tushare `fields/items`, Yahoo v8, Finnhub columnar & OHLCV array parsers), live connection testing, and automatic built-in fallback.
+- **Optional Local Historical Data Cache**: Added disk-persisted K-line caching under `<dataDir>/market-cache/` with configurable Daily/Weekly/Monthly (`6h`–`30d`) and Intraday (`Always Live / 2m / 5m / 15m`) TTLs, live saved-API-call counters, stale offline/rate-limit recovery, `CACHE` / `OFFLINE CACHE` hero indicator badges, automatic LRU size capping, and `Ctrl+R` live bypass.
+- **UI & Updater Reliability Polish**: Fixed updater version re-prompt loops via install-receipt + binary verification & CI tag auto-sync; unified gliding spring segmented indicators across chart timeframes and ThemeStudio; synced floating Mini-Widget colors, aurora tints, and favorites live with the main window; replaced flashy theme labels (`Soft Tints` / `柔彩渐变`) and removed `<Sparkles />`.
+
+## v1.1.0 (2026-12-06)
+
+- Theme-synced floating Mini-Widget (Capsule manual chevrons, pause-on-hover, wheel switching, real-time favorites IPC).
+- Smooth spring sliding pill indicators and toolbar micro-animations across `StockChart` & `ThemeStudio`.
+- Watchlist quick-clear button, 1-click symbol copy, and GitHub Releases updater receipt check.
+
 ## v1.0.0 (2026-12-06)
 
 ### Highlights / 核心亮点

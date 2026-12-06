@@ -173,7 +173,11 @@ export const App: React.FC = () => {
   const [storageInfo, setStorageInfo] = useState<StorageLocationInfo | null>(null);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({
     stage: 'idle',
-    currentVersion: '1.0.0',
+    currentVersion: '1.2.0',
+  });
+  const [chartCacheMeta, setChartCacheMeta] = useState<{ fromCache: boolean; cacheStale: boolean }>({
+    fromCache: false,
+    cacheStale: false,
   });
   const [toast, setToast] = useState<string | null>(null);
 
@@ -428,18 +432,27 @@ export const App: React.FC = () => {
   );
 
   const fetchSelectedChart = useCallback(
-    async (silent = false) => {
+    async (silent = false, forceRefresh = false) => {
       const reqId = ++chartReqIdRef.current;
       if (!silent) {
         setChartLoading(true);
         setChartError(null);
       }
       try {
-        const res = await api.getChartData(selectedStock, timeframe, settings.dataSource);
+        const res = await api.getChartData(
+          selectedStock,
+          timeframe,
+          settings.dataSource,
+          forceRefresh
+        );
         if (reqId !== chartReqIdRef.current) return;
         setCandles(res.candles);
         setActiveQuote(res.quote);
         setIsIntraday(res.isIntraday);
+        setChartCacheMeta({
+          fromCache: Boolean(res.fromCache),
+          cacheStale: Boolean(res.cacheStale),
+        });
         setChartError(null);
         setWatchlistQuotes((prev) => ({
           ...prev,
@@ -886,7 +899,7 @@ export const App: React.FC = () => {
 
   const handleRefreshAll = useCallback(() => {
     refreshWatchlistAndIndices();
-    fetchSelectedChart(false);
+    fetchSelectedChart(false, true);
     if (rightPanel === 'news') fetchNews();
   }, [refreshWatchlistAndIndices, fetchSelectedChart, rightPanel, fetchNews]);
 
@@ -1306,6 +1319,8 @@ export const App: React.FC = () => {
               <StockHeroHeader
                 stock={selectedStock}
                 quote={displayedQuote}
+                fromCache={chartCacheMeta.fromCache}
+                cacheStale={chartCacheMeta.cacheStale}
                 position={positions[selectedStock.id]}
                 stockAlertsCount={activeAlertsForStock.length}
                 isFavorite={favoriteIds.has(selectedStock.id)}
@@ -1352,7 +1367,7 @@ export const App: React.FC = () => {
                 onAddCustomLine={handleAddCustomLine}
                 onClearCustomLines={handleClearCustomLines}
                 onSwitchViewMode={(m) => setViewMode(m)}
-                onRetry={() => fetchSelectedChart(false)}
+                onRetry={() => fetchSelectedChart(false, true)}
                 onExportPng={handleExportPng}
                 onExportCsv={handleExportCsv}
                 compareSeries={compareSeries}
@@ -1453,6 +1468,11 @@ export const App: React.FC = () => {
         storageInfo={storageInfo}
         t={t}
         onUpdate={updateSettings}
+        onCustomApiSaved={() => {
+          refreshWatchlistAndIndices();
+          fetchSelectedChart(true, true);
+        }}
+        onToast={showToast}
         onOpenUpdater={() => {
           setSettingsOpen(false);
           setUpdateModalOpen(true);

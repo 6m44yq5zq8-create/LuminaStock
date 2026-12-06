@@ -1,4 +1,5 @@
 import type {
+  AppSettings,
   CandlePoint,
   DataSourceMode,
   LanguageCode,
@@ -9,6 +10,15 @@ import type {
   StockQuote,
   Timeframe,
 } from '../shared/types';
+import {
+  fetchCustomBatchQuotes,
+  fetchCustomChart,
+  fetchCustomQuote,
+  searchCustomStocks,
+  shouldFallbackOnCustomError,
+} from './customApiService';
+import { readCachedChart, writeCachedChart } from './historyCache';
+import { readCustomApiSummary } from './storage';
 
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -274,6 +284,16 @@ export async function searchStocks(
 ): Promise<StockIdentifier[]> {
   const trimmed = query.trim();
   if (!trimmed) return POPULAR_STOCKS;
+
+  if (source === 'custom') {
+    try {
+      const customResults = await searchCustomStocks(trimmed);
+      if (customResults.length > 0) return customResults;
+      if (!shouldFallbackOnCustomError()) return [];
+    } catch (err) {
+      if (!shouldFallbackOnCustomError()) throw err;
+    }
+  }
 
   const hasCJK = /[\u4e00-\u9fff]/.test(trimmed);
 
@@ -678,10 +698,10 @@ async function getEastmoneyChart(
   };
 }
 
-export async function getChartData(
+async function fetchBuiltinChartData(
   stock: StockIdentifier,
   timeframe: Timeframe,
-  source: DataSourceMode = 'auto'
+  source: Exclude<DataSourceMode, 'custom'> = 'auto'
 ): Promise<StockChartResponse> {
   const tryEastmoney = async () => getEastmoneyChart(stock, timeframe);
   const tryYahoo = async () => {
@@ -749,10 +769,112 @@ export async function getChartData(
   }
 }
 
+export async function getChartData(
+  stock: StockIdentifier,
+  timeframe: Timeframe,
+  source: DataSourceMode = 'auto',
+  forceRefresh = false,
+  cacheSettings?: Pick<
+    AppSettings,
+    'historyCacheEnabled' | 'historyCacheTtlHours' | 'historyCacheIntradayMin' | 'historyCacheMaxMb'
+  >
+): Promise<StockChartResponse> {
+  const cacheActive = cacheSettings?.historyCacheEnabled === true;
+  let sourceBucket = 'builtin';
+  if (source === 'custom') {
+    try {
+      sourceBucket = `custom-${readCustomApiSummary().provider}`;
+    } catch {
+      sourceBucket = 'custom';
+    }
+  }
+
+  if (cacheActive && !forceRefresh) {
+    const cached = readCachedChart({
+      stockId: stock.id,
+      timeframe,
+      sourceBucket,
+      settings: cacheSettings,
+    });
+    if (cached) {
+      return {
+        ...cached.response,
+        fromCache: true,
+        cachedAt: cached.cachedAt,
+        cacheStale: false,
+        quote: {
+          ...cached.response.quote,
+          fromCache: true,
+        },
+      };
+    }
+  }
+
+  const fetchLive = async (): Promise<StockChartResponse> => {
+    if (source === 'custom') {
+      try {
+        return await fetchCustomChart(stock, timeframe);
+      } catch (err) {
+        if (!shouldFallbackOnCustomError()) throw err;
+        return await fetchBuiltinChartData(stock, timeframe, 'auto');
+      }
+    }
+    return await fetchBuiltinChartData(stock, timeframe, source);
+  };
+
+  try {
+    const fresh = await fetchLive();
+    if (cacheActive && fresh.candles.length > 0) {
+      writeCachedChart({
+        stockId: stock.id,
+        timeframe,
+        sourceBucket,
+        response: fresh,
+        settings: cacheSettings,
+      });
+    }
+    return {
+      ...fresh,
+      fromCache: false,
+      cacheStale: false,
+    };
+  } catch (err) {
+    if (cacheActive) {
+      const stale = readCachedChart({
+        stockId: stock.id,
+        timeframe,
+        sourceBucket,
+        settings: cacheSettings,
+        allowStale: true,
+      });
+      if (stale) {
+        return {
+          ...stale.response,
+          fromCache: true,
+          cachedAt: stale.cachedAt,
+          cacheStale: true,
+          quote: {
+            ...stale.response.quote,
+            fromCache: true,
+          },
+        };
+      }
+    }
+    throw err;
+  }
+}
+
 export async function getQuote(
   stock: StockIdentifier,
   source: DataSourceMode = 'auto'
 ): Promise<StockQuote> {
+  if (source === 'custom') {
+    try {
+      return await fetchCustomQuote(stock);
+    } catch (err) {
+      if (!shouldFallbackOnCustomError()) throw err;
+    }
+  }
   if (source === 'eastmoney' && stock.eastmoneySecid) {
     try {
       return await getEastmoneyQuote(stock);
@@ -779,7 +901,20 @@ export async function getBatchQuotes(
   const quotes: Record<string, StockQuote> = {};
   if (stocks.length === 0) return quotes;
 
-  const withEm = source !== 'yahoo' ? stocks.filter((s) => Boolean(s.eastmoneySecid)) : [];
+  let pendingStocks = stocks;
+  if (source === 'custom') {
+    const customQuotes = await fetchCustomBatchQuotes(stocks);
+    Object.assign(quotes, customQuotes);
+    if (!shouldFallbackOnCustomError()) {
+      return quotes;
+    }
+    pendingStocks = stocks.filter((s) => !quotes[s.id]);
+    if (pendingStocks.length === 0) {
+      return quotes;
+    }
+  }
+
+  const withEm = source !== 'yahoo' ? pendingStocks.filter((s) => Boolean(s.eastmoneySecid)) : [];
   const remaining: StockIdentifier[] = [];
 
   // 1. Ultra-fast single-request batch quote via Eastmoney ulist.np
@@ -828,7 +963,7 @@ export async function getBatchQuotes(
     }
   }
 
-  for (const s of stocks) {
+  for (const s of pendingStocks) {
     if (!quotes[s.id] && !remaining.some((r) => r.id === s.id)) {
       remaining.push(s);
     }
@@ -850,7 +985,9 @@ export async function getBatchQuotes(
 
   // 3. Lightweight sparkline hydration for stocks missing sparkline (best effort, bounded concurrency)
   if (includeSparkline) {
-    const needSpark = stocks.filter((s) => quotes[s.id] && !quotes[s.id].sparkline?.length).slice(0, 12);
+    const needSpark = pendingStocks
+      .filter((s) => quotes[s.id] && !quotes[s.id].sparkline?.length)
+      .slice(0, 12);
     await Promise.allSettled(
       needSpark.map(async (s) => {
         try {
