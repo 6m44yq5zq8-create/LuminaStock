@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Activity,
   AlertCircle,
+  ArrowUp,
   ArrowUpCircle,
   Check,
   CheckCircle2,
@@ -18,7 +19,10 @@ import {
   KeyRound,
   Keyboard,
   Palette,
+  Pause,
+  Play,
   PlugZap,
+  Plus,
   Power,
   RefreshCw,
   RotateCcw,
@@ -27,21 +31,23 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import type {
-  AppSettings,
-  CustomApiAuthMode,
-  CustomStockApiConfigSummary,
-  CustomStockApiProvider,
-  CustomStockApiTestResult,
-  DataSourceHealthEntry,
-  DataSourceMode,
-  HistoryCacheStats,
-  LanguageCode,
-  PortfolioCurrency,
-  ResolvedAppearance,
-  StorageLocationInfo,
-  DiagnosticLogInfo,
-  UpdateStatus,
+import {
+  MAX_CUSTOM_API_PROFILES,
+  type AppSettings,
+  type CustomApiAuthMode,
+  type CustomStockApiCollection,
+  type CustomStockApiConfigSummary,
+  type CustomStockApiProvider,
+  type CustomStockApiTestResult,
+  type DataSourceHealthEntry,
+  type DataSourceMode,
+  type HistoryCacheStats,
+  type LanguageCode,
+  type PortfolioCurrency,
+  type ResolvedAppearance,
+  type StorageLocationInfo,
+  type DiagnosticLogInfo,
+  type UpdateStatus,
 } from '../../shared/types';
 import { LANGUAGES } from '../i18n/translations';
 import type { FullTranslationDict } from '../i18n/extra';
@@ -141,7 +147,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onImportBackup,
   onClose,
 }) => {
-  const [apiSummary, setApiSummary] = useState<CustomStockApiConfigSummary | null>(null);
+  const [apiProfiles, setApiProfiles] = useState<CustomStockApiConfigSummary[]>([]);
+  const [activeProfileId, setActiveProfileId] = useState<string | null>(null);
+  const [editingProfileId, setEditingProfileId] = useState<string | null>(null);
+  const [isAddingProfile, setIsAddingProfile] = useState(false);
+  const [profileName, setProfileName] = useState('');
+  const [profileEnabled, setProfileEnabled] = useState(true);
   const [provider, setProvider] = useState<CustomStockApiProvider>('twelvedata');
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [showKey, setShowKey] = useState(false);
@@ -162,23 +173,44 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [sourceHealth, setSourceHealth] = useState<DataSourceHealthEntry[]>([]);
   const [diagnosticLogInfo, setDiagnosticLogInfo] = useState<DiagnosticLogInfo | null>(null);
 
-  const refreshTelemetry = () => {
-    api
-      .getCustomApiConfig?.()
-      .then((sum) => {
-        if (sum) applySummaryToForm(sum);
-      })
-      .catch(() => {});
-    api
-      .getDataSourceHealth?.()
-      .then((entries) => {
-        if (Array.isArray(entries)) setSourceHealth(entries);
-      })
-      .catch(() => {});
+  const editingProfile = editingProfileId
+    ? (apiProfiles.find((p) => p.id === editingProfileId) ?? null)
+    : null;
+
+  const isProfileUsable = (p?: CustomStockApiConfigSummary | null) =>
+    Boolean(
+      p &&
+        p.enabled !== false &&
+        (p.provider === 'custom-http'
+          ? Boolean(p.chartUrlTemplate?.trim() || p.quoteUrlTemplate?.trim() || p.baseUrl?.trim())
+          : p.hasApiKey)
+    );
+
+  const hasUsableCustomProfile = apiProfiles.some((p) => isProfileUsable(p));
+
+  const resetFormForNewProfile = (nextProvider: CustomStockApiProvider = 'twelvedata') => {
+    setEditingProfileId(null);
+    setIsAddingProfile(true);
+    setProfileName('');
+    setProfileEnabled(true);
+    setProvider(nextProvider);
+    setApiKeyInput('');
+    setBaseUrl('');
+    setChartUrlTemplate('');
+    setQuoteUrlTemplate('');
+    setSearchUrlTemplate('');
+    setAuthMode('query');
+    setAuthHeaderName('X-API-Key');
+    setAuthQueryParam('apikey');
+    setFallbackToBuiltin(true);
+    setTestResult(null);
   };
 
   const applySummaryToForm = (sum: CustomStockApiConfigSummary) => {
-    setApiSummary(sum);
+    setEditingProfileId(sum.id);
+    setIsAddingProfile(false);
+    setProfileName(sum.name || '');
+    setProfileEnabled(sum.enabled !== false);
     setProvider(sum.provider || 'twelvedata');
     setBaseUrl(sum.baseUrl || '');
     setChartUrlTemplate(sum.chartUrlTemplate || '');
@@ -190,11 +222,69 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setFallbackToBuiltin(sum.fallbackToBuiltin !== false);
   };
 
+  const applyCollection = (
+    col: CustomStockApiCollection,
+    options: { syncForm?: boolean; selectId?: string | null } = {}
+  ) => {
+    const nextProfiles = Array.isArray(col.profiles) ? col.profiles : [];
+    setApiProfiles(nextProfiles);
+    setActiveProfileId(col.activeProfileId ?? nextProfiles[0]?.id ?? null);
+
+    if (options.syncForm === false) return;
+
+    if (nextProfiles.length === 0) {
+      resetFormForNewProfile('twelvedata');
+      return;
+    }
+
+    const preferredId = options.selectId !== undefined ? options.selectId : editingProfileId;
+    const target =
+      (preferredId ? nextProfiles.find((p) => p.id === preferredId) : undefined) ??
+      nextProfiles.find((p) => p.id === col.activeProfileId) ??
+      nextProfiles[0];
+    if (target) {
+      applySummaryToForm(target);
+      setApiKeyInput('');
+    }
+  };
+
+  const refreshHealthOnly = () => {
+    api
+      .getDataSourceHealth?.()
+      .then((entries) => {
+        if (Array.isArray(entries)) setSourceHealth(entries);
+      })
+      .catch(() => {});
+  };
+
+  const refreshTelemetry = (syncForm = true, selectId?: string | null) => {
+    if (api.listCustomApiProfiles) {
+      api
+        .listCustomApiProfiles()
+        .then((col) => {
+          if (col) applyCollection(col, { syncForm, selectId });
+        })
+        .catch(() => {});
+    } else {
+      api
+        .getCustomApiConfig?.()
+        .then((sum) => {
+          if (sum) {
+            setApiProfiles([sum]);
+            setActiveProfileId(sum.id);
+            if (syncForm) applySummaryToForm(sum);
+          }
+        })
+        .catch(() => {});
+    }
+    refreshHealthOnly();
+  };
+
   useEffect(() => {
     if (!open) return;
     setTestResult(null);
     setApiKeyInput('');
-    refreshTelemetry();
+    refreshTelemetry(true);
     api
       .getDiagnosticLogInfo?.()
       .then((info) => {
@@ -210,6 +300,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   }, [open]);
 
   const buildApiInput = (clearKey = false) => ({
+    id: editingProfileId || undefined,
+    name: profileName.trim() || undefined,
+    enabled: profileEnabled,
     provider,
     apiKey: clearKey ? undefined : apiKeyInput.trim() || undefined,
     clearApiKey: clearKey,
@@ -223,17 +316,45 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     fallbackToBuiltin,
   });
 
+  const handleStartAddProfile = () => {
+    if (apiProfiles.length >= MAX_CUSTOM_API_PROFILES) {
+      onToast?.(t.customApiMaxReached);
+      return;
+    }
+    resetFormForNewProfile('twelvedata');
+  };
+
+  const handleSelectProfile = (prof: CustomStockApiConfigSummary) => {
+    applySummaryToForm(prof);
+    setApiKeyInput('');
+    setTestResult(null);
+  };
+
   const handleSaveCustomApi = async () => {
-    if (!api.saveCustomApiConfig) return;
+    if (!api.saveCustomApiProfile && !api.saveCustomApiConfig) return;
     setSavingApi(true);
     try {
-      const saved = await api.saveCustomApiConfig(buildApiInput(false));
-      applySummaryToForm(saved);
+      const prevIds = new Set(apiProfiles.map((p) => p.id));
+      if (api.saveCustomApiProfile) {
+        const col = await api.saveCustomApiProfile(buildApiInput(false));
+        const savedTarget = editingProfileId
+          ? col.profiles.find((p) => p.id === editingProfileId)
+          : col.profiles.find((p) => !prevIds.has(p.id));
+        applyCollection(col, {
+          syncForm: true,
+          selectId: savedTarget?.id ?? col.activeProfileId ?? null,
+        });
+      } else {
+        const saved = await api.saveCustomApiConfig(buildApiInput(false));
+        setApiProfiles([saved]);
+        setActiveProfileId(saved.id);
+        applySummaryToForm(saved);
+      }
       setApiKeyInput('');
       if (settings.dataSource === 'yahoo' || settings.dataSource === 'eastmoney') {
         onUpdate({ dataSource: 'auto' });
       }
-      refreshTelemetry();
+      refreshHealthOnly();
       onCustomApiSaved?.();
       onToast?.(t.customApiSavedToast);
     } catch (err: any) {
@@ -252,14 +373,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const handleClearApiKey = async () => {
-    if (!api.saveCustomApiConfig) return;
+    if (!editingProfile) {
+      setApiKeyInput('');
+      return;
+    }
+    if (!api.saveCustomApiProfile && !api.saveCustomApiConfig) return;
     setSavingApi(true);
     try {
-      const saved = await api.saveCustomApiConfig(buildApiInput(true));
-      applySummaryToForm(saved);
+      if (api.saveCustomApiProfile) {
+        const col = await api.saveCustomApiProfile({
+          ...buildApiInput(true),
+          id: editingProfile.id,
+        });
+        applyCollection(col, { syncForm: true, selectId: editingProfile.id });
+      } else {
+        const saved = await api.saveCustomApiConfig(buildApiInput(true));
+        applySummaryToForm(saved);
+      }
       setApiKeyInput('');
       setTestResult(null);
-      refreshTelemetry();
+      refreshHealthOnly();
+      onCustomApiSaved?.();
     } catch (err: any) {
       onToast?.(err?.message || 'Failed to clear API key');
     } finally {
@@ -274,7 +408,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     try {
       const res = await api.testCustomApiConfig(buildApiInput(false), 'AAPL');
       setTestResult(res);
-      refreshTelemetry();
+      refreshTelemetry(false);
     } catch (err: any) {
       setTestResult({
         ok: false,
@@ -283,9 +417,98 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         latencyMs: 0,
         message: err?.message || 'Test failed',
       });
-      refreshTelemetry();
+      refreshTelemetry(false);
     } finally {
       setTestingApi(false);
+    }
+  };
+
+  const handleSetPrimaryProfile = async (id: string) => {
+    if (!api.setActiveCustomApiProfile) return;
+    setSavingApi(true);
+    try {
+      const col = await api.setActiveCustomApiProfile(id);
+      applyCollection(col, { syncForm: false });
+      refreshHealthOnly();
+      onCustomApiSaved?.();
+    } catch (err: any) {
+      onToast?.(err?.message || 'Failed to set primary API');
+    } finally {
+      setSavingApi(false);
+    }
+  };
+
+  const handleMoveProfileUp = async (id: string) => {
+    if (!api.reorderCustomApiProfiles) return;
+    const idx = apiProfiles.findIndex((p) => p.id === id);
+    if (idx <= 0) return;
+    const orderedIds = apiProfiles.map((p) => p.id);
+    [orderedIds[idx - 1], orderedIds[idx]] = [orderedIds[idx], orderedIds[idx - 1]];
+    setSavingApi(true);
+    try {
+      const col = await api.reorderCustomApiProfiles(orderedIds);
+      applyCollection(col, { syncForm: false });
+      refreshHealthOnly();
+      onCustomApiSaved?.();
+    } catch (err: any) {
+      onToast?.(err?.message || 'Failed to reorder APIs');
+    } finally {
+      setSavingApi(false);
+    }
+  };
+
+  const handleToggleProfileEnabled = async (prof: CustomStockApiConfigSummary) => {
+    if (!api.saveCustomApiProfile) return;
+    setSavingApi(true);
+    try {
+      const nextEnabled = prof.enabled === false;
+      const col = await api.saveCustomApiProfile({
+        id: prof.id,
+        name: prof.name,
+        enabled: nextEnabled,
+        provider: prof.provider,
+        baseUrl: prof.baseUrl,
+        chartUrlTemplate: prof.chartUrlTemplate,
+        quoteUrlTemplate: prof.quoteUrlTemplate,
+        searchUrlTemplate: prof.searchUrlTemplate,
+        authMode: prof.authMode,
+        authHeaderName: prof.authHeaderName,
+        authQueryParam: prof.authQueryParam,
+        fallbackToBuiltin: prof.fallbackToBuiltin,
+      });
+      applyCollection(col, { syncForm: false });
+      if (editingProfileId === prof.id) {
+        setProfileEnabled(nextEnabled);
+      }
+      refreshHealthOnly();
+      onCustomApiSaved?.();
+    } catch (err: any) {
+      onToast?.(err?.message || 'Failed to update API status');
+    } finally {
+      setSavingApi(false);
+    }
+  };
+
+  const handleDeleteProfile = async (id: string) => {
+    if (!api.deleteCustomApiProfile) return;
+    setSavingApi(true);
+    try {
+      const col = await api.deleteCustomApiProfile(id);
+      const deletingEditing = editingProfileId === id;
+      applyCollection(col, {
+        syncForm: deletingEditing,
+        selectId: col.activeProfileId ?? col.profiles[0]?.id ?? null,
+      });
+      if (deletingEditing) {
+        setTestResult(null);
+      }
+      refreshHealthOnly();
+      onCustomApiSaved?.();
+      onToast?.(t.customApiDeletedToast);
+    } catch (err: any) {
+      onToast?.(err?.message || 'Failed to delete API profile');
+    } finally {
+      setSavingApi(false);
     }
   };
 
@@ -453,35 +676,54 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               ))}
             </div>
 
-            {settings.dataSource === 'auto' && sourceHealth.length > 0 && (
-              <div className="rounded-xl px-2.5 py-2 glass-tile flex flex-col gap-1.5 animate-fade-scale">
-                <div className="flex items-center gap-1.5 text-[10px] font-medium text-[var(--text-muted)]">
-                  <Activity className="w-3 h-3 text-[var(--accent)]" />
-                  <span>{t.autoRouteHealthTitle}</span>
+            {(settings.dataSource === 'auto' || settings.dataSource === 'custom') &&
+              sourceHealth.length > 0 && (
+                <div className="rounded-xl px-2.5 py-2 glass-tile flex flex-col gap-1.5 animate-fade-scale">
+                  <div className="flex items-center gap-1.5 text-[10px] font-medium text-[var(--text-muted)]">
+                    <Activity className="w-3 h-3 text-[var(--accent)]" />
+                    <span>{t.autoRouteHealthTitle}</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {sourceHealth.map((entry) => {
+                      const displayLabel = entry.label || entry.provider;
+                      return (
+                        <span
+                          key={entry.id || entry.provider}
+                          title={
+                            entry.lastError ||
+                            `${displayLabel} (${entry.provider}) · ${
+                              entry.healthy ? t.sourceHealthy : t.sourceCooldown
+                            }`
+                          }
+                          className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] glass-tile text-[var(--text-secondary)]"
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                              entry.healthy ? 'bg-emerald-500' : 'bg-amber-500'
+                            }`}
+                          />
+                          <span
+                            className={`font-medium truncate max-w-[110px] ${
+                              entry.label ? '' : 'uppercase'
+                            }`}
+                          >
+                            {displayLabel}
+                          </span>
+                          {entry.inCooldown ? (
+                            <span className="font-num text-amber-500">
+                              {entry.cooldownRemainingSec}s
+                            </span>
+                          ) : entry.emaLatencyMs !== undefined ? (
+                            <span className="font-num text-[var(--text-muted)]">
+                              {entry.emaLatencyMs}ms
+                            </span>
+                          ) : null}
+                        </span>
+                      );
+                    })}
+                  </div>
                 </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {sourceHealth.map((entry) => (
-                    <span
-                      key={entry.provider}
-                      title={entry.lastError || (entry.healthy ? t.sourceHealthy : t.sourceCooldown)}
-                      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] glass-tile text-[var(--text-secondary)]"
-                    >
-                      <span
-                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                          entry.healthy ? 'bg-emerald-500' : 'bg-amber-500'
-                        }`}
-                      />
-                      <span className="uppercase font-medium">{entry.provider}</span>
-                      {entry.inCooldown ? (
-                        <span className="font-num text-amber-500">{entry.cooldownRemainingSec}s</span>
-                      ) : entry.emaLatencyMs !== undefined ? (
-                        <span className="font-num text-[var(--text-muted)]">{entry.emaLatencyMs}ms</span>
-                      ) : null}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
+              )}
           </div>
 
           <div className="flex flex-col gap-2">
@@ -547,44 +789,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
             <KeyRound className="w-3.5 h-3.5 text-[var(--accent)]" />
             <span>{t.customApiTitle}</span>
+            <span className="font-num text-[10px] font-medium px-2 py-0.5 rounded-full glass-tile text-[var(--text-muted)]">
+              {apiProfiles.length}/{MAX_CUSTOM_API_PROFILES}
+            </span>
             {settings.dataSource === 'custom' && (
               <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent-border)] animate-fade-scale">
                 {t.customApiUseNow}
               </span>
             )}
-            {settings.dataSource === 'auto' &&
-              (apiSummary?.hasApiKey ||
-                (provider === 'custom-http' &&
-                  Boolean(chartUrlTemplate.trim() || quoteUrlTemplate.trim()))) && (
-                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent-border)] animate-fade-scale">
-                  {t.customApiAutoJoined}
-                </span>
-              )}
-            {apiSummary?.provider === provider &&
-              apiSummary?.historyCapability &&
-              apiSummary.historyCapability !== 'unknown' && (
-                <span
-                  title={
-                    apiSummary.historyCapability === 'quote-only'
-                      ? t.hybridHistoryHint
-                      : undefined
-                  }
-                  className={`text-[10px] font-medium px-2 py-0.5 rounded-full animate-fade-scale ${
-                    apiSummary.historyCapability === 'quote-only'
-                      ? 'bg-sky-500/12 text-sky-500'
-                      : 'bg-emerald-500/12 text-emerald-500'
-                  }`}
-                >
-                  {apiSummary.historyCapability === 'quote-only'
-                    ? t.customApiCapQuoteOnly
-                    : t.customApiCapFull}
-                </span>
-              )}
+            {settings.dataSource === 'auto' && hasUsableCustomProfile && (
+              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent-border)] animate-fade-scale">
+                {t.customApiAutoJoined}
+              </span>
+            )}
           </div>
-          {settings.dataSource !== 'custom' &&
-            (apiSummary?.hasApiKey ||
-              (provider === 'custom-http' &&
-                Boolean(chartUrlTemplate.trim() || quoteUrlTemplate.trim()))) && (
+          <div className="flex items-center gap-1.5">
+            {settings.dataSource !== 'custom' && hasUsableCustomProfile && (
               <GlassPill
                 size="xs"
                 onClick={() => onUpdate({ dataSource: 'custom' })}
@@ -594,30 +814,193 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <span>{t.providerCustom}</span>
               </GlassPill>
             )}
+            <GlassPill
+              size="xs"
+              disabled={apiProfiles.length >= MAX_CUSTOM_API_PROFILES}
+              title={
+                apiProfiles.length >= MAX_CUSTOM_API_PROFILES ? t.customApiMaxReached : undefined
+              }
+              onClick={handleStartAddProfile}
+              className="text-[10.5px]"
+            >
+              <Plus className="w-3 h-3 text-[var(--accent)]" />
+              <span>{t.customApiAddProfile}</span>
+            </GlassPill>
+          </div>
         </div>
 
         <p className="text-[11px] text-[var(--text-muted)] m-0">{t.customApiDesc}</p>
 
-        {/* Adapter Selector */}
-        <div className="flex flex-col gap-1.5">
-          <span className="text-[10.5px] font-medium text-[var(--text-secondary)]">
-            {t.customApiProviderLabel}
-          </span>
-          <div className="flex flex-wrap gap-1.5">
-            {CUSTOM_ADAPTERS.map((ad) => (
-              <GlassPill
-                key={ad.id}
-                size="xs"
-                active={provider === ad.id}
-                onClick={() => {
-                  setProvider(ad.id);
-                  setTestResult(null);
-                }}
-                className="rounded-xl px-2.5 py-1"
-              >
-                <span>{ad.label}</span>
-              </GlassPill>
-            ))}
+        {/* Saved Profiles List (Priority #1 Primary -> #2/#3 Failover Backup) */}
+        {apiProfiles.length === 0 ? (
+          <div className="rounded-xl px-3 py-2 glass-tile text-[11px] text-[var(--text-muted)]">
+            {t.customApiNoProfilesHint}
+          </div>
+        ) : (
+          <div className="flex flex-col gap-1.5">
+            {apiProfiles.map((prof, idx) => {
+              const isSelected = !isAddingProfile && editingProfileId === prof.id;
+              const isPrimary = prof.id === activeProfileId || idx === 0;
+              const isEnabled = prof.enabled !== false;
+              return (
+                <div
+                  key={prof.id}
+                  className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl border transition-all ${
+                    isSelected
+                      ? 'liquid-pill-active border-[var(--accent-border)]'
+                      : 'glass-tile hover:border-[var(--accent-border)]/60'
+                  } ${isEnabled ? 'opacity-100' : 'opacity-65'}`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleSelectProfile(prof)}
+                    className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                  >
+                    <span
+                      className={`font-num text-[10px] font-semibold px-1.5 py-0.5 rounded-full shrink-0 ${
+                        isPrimary
+                          ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                          : 'glass-tile text-[var(--text-muted)]'
+                      }`}
+                    >
+                      #{idx + 1} · {isPrimary ? t.customApiPrimaryBadge : t.customApiBackupBadge}
+                    </span>
+                    <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                      {prof.name}
+                    </span>
+                    <span className="text-[10px] uppercase font-num px-1.5 py-0.5 rounded-md glass-tile text-[var(--text-muted)] shrink-0">
+                      {prof.provider}
+                    </span>
+                    {prof.maskedApiKey && (
+                      <span className="hidden sm:inline font-num text-[10px] text-[var(--text-muted)] shrink-0">
+                        {prof.maskedApiKey}
+                      </span>
+                    )}
+                    {prof.historyCapability && prof.historyCapability !== 'unknown' && (
+                      <span
+                        title={
+                          prof.historyCapability === 'quote-only' ? t.hybridHistoryHint : undefined
+                        }
+                        className={`text-[9.5px] font-medium px-1.5 py-0.5 rounded-full shrink-0 ${
+                          prof.historyCapability === 'quote-only'
+                            ? 'bg-sky-500/12 text-sky-500'
+                            : 'bg-emerald-500/12 text-emerald-500'
+                        }`}
+                      >
+                        {prof.historyCapability === 'quote-only'
+                          ? t.customApiCapQuoteOnly
+                          : t.customApiCapFull}
+                      </span>
+                    )}
+                    <span
+                      className={`text-[9.5px] font-medium px-1.5 py-0.5 rounded-full shrink-0 ${
+                        isEnabled
+                          ? 'bg-emerald-500/12 text-emerald-500'
+                          : 'bg-amber-500/12 text-amber-500'
+                      }`}
+                    >
+                      {isEnabled ? t.customApiEnabledLabel : t.customApiPausedLabel}
+                    </span>
+                  </button>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    {idx > 1 && (
+                      <button
+                        type="button"
+                        disabled={savingApi}
+                        onClick={() => handleMoveProfileUp(prof.id)}
+                        title={t.customApiSetPrimary}
+                        className="p-1 rounded-lg glass-tile text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                      >
+                        <ArrowUp className="w-3 h-3" />
+                      </button>
+                    )}
+                    {!isPrimary && (
+                      <button
+                        type="button"
+                        disabled={savingApi}
+                        onClick={() => handleSetPrimaryProfile(prof.id)}
+                        className="px-2 py-0.5 rounded-lg glass-tile text-[10px] font-medium text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer whitespace-nowrap"
+                      >
+                        {t.customApiSetPrimary}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={savingApi}
+                      onClick={() => handleToggleProfileEnabled(prof)}
+                      title={isEnabled ? t.customApiPausedLabel : t.customApiEnabledLabel}
+                      className="p-1 rounded-lg glass-tile text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      {isEnabled ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingApi}
+                      onClick={() => handleDeleteProfile(prof.id)}
+                      title={t.customApiDeleteProfile}
+                      aria-label={t.customApiDeleteProfile}
+                      className="p-1 rounded-lg glass-tile text-[var(--text-muted)] hover:text-red-500 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Profile Editor Form */}
+        {isAddingProfile && apiProfiles.length > 0 && (
+          <div className="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[11px] text-[var(--accent)] font-medium animate-fade-scale">
+            <span>+ {t.customApiAddProfile}</span>
+            <button
+              type="button"
+              onClick={() => handleSelectProfile(apiProfiles[0])}
+              className="inline-flex items-center gap-1 text-[10.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              <X className="w-3 h-3" />
+              <span>{t.close}</span>
+            </button>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end">
+          <div className="flex flex-col gap-1">
+            <label className="text-[10.5px] font-medium text-[var(--text-secondary)]">
+              {t.customApiProfileName}
+            </label>
+            <input
+              type="text"
+              maxLength={48}
+              value={profileName}
+              onChange={(e) => setProfileName(e.target.value)}
+              placeholder={t.customApiProfileNamePlaceholder}
+              className="px-3 py-1.5 rounded-xl glass-tile bg-transparent outline-none text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-border)]"
+            />
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <span className="text-[10.5px] font-medium text-[var(--text-secondary)]">
+              {t.customApiProviderLabel}
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {CUSTOM_ADAPTERS.map((ad) => (
+                <GlassPill
+                  key={ad.id}
+                  size="xs"
+                  active={provider === ad.id}
+                  onClick={() => {
+                    setProvider(ad.id);
+                    setTestResult(null);
+                  }}
+                  className="rounded-xl px-2.5 py-1"
+                >
+                  <span>{ad.label}</span>
+                </GlassPill>
+              ))}
+            </div>
           </div>
         </div>
 
@@ -628,10 +1011,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <label className="text-[10.5px] font-medium text-[var(--text-secondary)]">
                 {t.customApiKeyLabel}
               </label>
-              {apiSummary?.hasApiKey && (
+              {editingProfile?.hasApiKey && (
                 <div className="flex items-center gap-1.5">
                   <span className="font-num text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/12 text-emerald-500">
-                    {t.customApiKeySavedHint} {apiSummary.maskedApiKey}
+                    {t.customApiKeySavedHint} {editingProfile.maskedApiKey}
                   </span>
                   <button
                     type="button"
@@ -649,7 +1032,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 value={apiKeyInput}
                 onChange={(e) => setApiKeyInput(e.target.value)}
                 placeholder={
-                  apiSummary?.hasApiKey ? apiSummary.maskedApiKey : t.customApiKeyPlaceholder
+                  editingProfile?.hasApiKey
+                    ? editingProfile.maskedApiKey
+                    : t.customApiKeyPlaceholder
                 }
                 className="w-full bg-transparent border-none outline-none text-xs font-num text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
               />
@@ -1005,7 +1390,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <ArrowUpCircle className="w-3.5 h-3.5 text-[var(--accent)]" />
             <span>{t.softwareUpdates}</span>
             <span className="font-num text-[10px] px-2 py-0.5 rounded-full glass-tile text-[var(--text-muted)]">
-              v{updateStatus?.currentVersion || '1.2.3'}
+              v{updateStatus?.currentVersion || '1.3.3'}
             </span>
             {updateStatus?.stage === 'up-to-date' && (
               <span className="text-[10px] font-medium text-emerald-500 animate-fade-scale">

@@ -1,7 +1,7 @@
 {
   "name": "luminastock",
   "productName": "LuminaStock",
-  "version": "1.2.3",
+  "version": "1.3.3",
   "description": "Global Stock Market Desktop App — Free Multi-Market Quotes, 11 Chart Styles, Watchlist & Multi-Language",
   "engines": {
     "node": ">=20.0.0"

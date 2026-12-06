@@ -245,7 +245,14 @@ export const StockHeroHeader: React.FC<StockHeroHeaderProps> = ({
         <div className="flex items-center gap-1.5 shrink-0">
           {quote && cw >= 820 && (
             <div
-              title={hybridMerged ? t.hybridHistoryHint : undefined}
+              title={
+                [
+                  quote.providerLabel ? `${quote.providerLabel} (${quote.provider})` : undefined,
+                  hybridMerged ? t.hybridHistoryHint : undefined,
+                ]
+                  .filter(Boolean)
+                  .join(' · ') || undefined
+              }
               className="flex items-center gap-1.5 text-[10.5px] text-[var(--text-muted)] px-2.5 py-1 rounded-full glass-tile mr-0.5"
             >
               <span className="uppercase font-medium">{quote.provider}</span>

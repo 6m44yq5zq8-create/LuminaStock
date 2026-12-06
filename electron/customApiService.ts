@@ -1,20 +1,24 @@
-import type {
-  CandlePoint,
-  CustomApiAuthMode,
-  CustomApiHistoryCapability,
-  CustomStockApiConfigInput,
-  CustomStockApiConfigSummary,
-  CustomStockApiProvider,
-  CustomStockApiTestResult,
-  MarketCode,
-  StockChartResponse,
-  StockIdentifier,
-  StockQuote,
-  Timeframe,
+import crypto from 'node:crypto';
+import {
+  MAX_CUSTOM_API_PROFILES,
+  type CandlePoint,
+  type CustomApiAuthMode,
+  type CustomApiHistoryCapability,
+  type CustomStockApiCollection,
+  type CustomStockApiConfigInput,
+  type CustomStockApiConfigSummary,
+  type CustomStockApiProvider,
+  type CustomStockApiTestResult,
+  type MarketCode,
+  type StockChartResponse,
+  type StockIdentifier,
+  type StockQuote,
+  type Timeframe,
 } from '../shared/types';
 import { POPULAR_STOCKS } from './catalog';
 import {
   classifyProviderError,
+  getCustomProfileHealthKey,
   isEntitlementRestrictionError,
   recordProviderFailure,
   recordProviderSuccess,
@@ -23,10 +27,15 @@ import {
 import { logInfo, logWarn } from './logger';
 import {
   encryptApiKeyString,
+  getDefaultCustomApiProfileName,
+  getDefaultCustomApiSummary,
   maskSecretTail,
+  readCustomApiCollection,
   readCustomApiDecrypted,
+  readCustomApiProfileDecryptedById,
   readCustomApiRecord,
-  writeCustomApiRecord,
+  readCustomApiStore,
+  writeCustomApiStore,
   type StoredCustomApiRecord,
 } from './storage';
 
@@ -68,14 +77,28 @@ function getProbeFingerprint(cfg: {
 function persistCustomApiHistoryCapability(
   provider: CustomStockApiProvider,
   capability: CustomApiHistoryCapability,
-  skipPersist = false
+  skipPersist = false,
+  profileId?: string
 ): void {
   if (skipPersist) return;
   try {
-    const rec = readCustomApiRecord();
-    if (rec.provider === provider && rec.historyCapability !== capability) {
-      writeCustomApiRecord({ ...rec, historyCapability: capability });
-      logInfo('customApi', `Auto-detected ${provider} capability: ${capability}`);
+    const store = readCustomApiStore();
+    const idx = profileId
+      ? store.profiles.findIndex((p) => p.id === profileId && p.provider === provider)
+      : store.profiles.findIndex(
+          (p) =>
+            (!store.activeProfileId || p.id === store.activeProfileId) &&
+            p.provider === provider
+        );
+    if (idx >= 0 && store.profiles[idx].historyCapability !== capability) {
+      const profiles = store.profiles.map((p, i) =>
+        i === idx ? { ...p, historyCapability: capability } : p
+      );
+      writeCustomApiStore({ ...store, profiles });
+      logInfo(
+        'customApi',
+        `Auto-detected ${provider} (${store.profiles[idx].name}) capability: ${capability}`
+      );
     }
   } catch {
     // ignore storage read/write edge errors
@@ -83,6 +106,8 @@ function persistCustomApiHistoryCapability(
 }
 
 interface ResolvedCustomApiRuntime {
+  profileId?: string;
+  profileName?: string;
   provider: CustomStockApiProvider;
   apiKey: string;
   baseUrl?: string;
@@ -259,7 +284,8 @@ export function buildQuoteFromCandles(
   stock: StockIdentifier,
   candles: CandlePoint[],
   provider: CustomStockApiProvider,
-  explicitQuote?: Partial<StockQuote>
+  explicitQuote?: Partial<StockQuote>,
+  providerLabel?: string
 ): StockQuote {
   const last = candles[candles.length - 1];
   const prev = candles.length >= 2 ? candles[candles.length - 2] : undefined;
@@ -270,6 +296,7 @@ export function buildQuoteFromCandles(
   const changePercent =
     explicitQuote?.changePercent ??
     (prevClose > 0 ? Number(((change / prevClose) * 100).toFixed(2)) : 0);
+  const resolvedLabel = explicitQuote?.providerLabel || providerLabel;
 
   return {
     ...stock,
@@ -289,6 +316,7 @@ export function buildQuoteFromCandles(
     fiftyTwoWeekLow: explicitQuote?.fiftyTwoWeekLow,
     timestamp: Date.now(),
     provider,
+    ...(resolvedLabel ? { providerLabel: resolvedLabel } : {}),
     sparkline: candles.slice(-30).map((c) => c.close),
   };
 }
@@ -690,7 +718,8 @@ export function parseGenericCustomChartJson(payload: any): {
 export function parseGenericCustomQuoteJson(
   payload: any,
   stock: StockIdentifier,
-  provider: CustomStockApiProvider
+  provider: CustomStockApiProvider,
+  providerLabel?: string
 ): StockQuote {
   const src =
     payload?.['Global Quote'] ||
@@ -733,6 +762,7 @@ export function parseGenericCustomQuoteJson(
     fiftyTwoWeekLow: toOptNum(src.fiftyTwoWeekLow ?? src.fifty_two_week?.low),
     timestamp: Date.now(),
     provider,
+    ...(providerLabel ? { providerLabel } : {}),
   };
 }
 
@@ -771,14 +801,22 @@ export function applyTemplateUrl(
   return { url: parsed.toString(), headers };
 }
 
-function resolveRuntimeConfig(override?: CustomStockApiConfigInput): ResolvedCustomApiRuntime {
+function resolveRuntimeConfig(
+  override?: CustomStockApiConfigInput,
+  profileId?: string
+): ResolvedCustomApiRuntime {
   if (override) {
-    const saved = readCustomApiDecrypted();
+    const saved = override.id ? readCustomApiProfileDecryptedById(override.id) : null;
     const apiKey =
       override.clearApiKey === true
         ? ''
-        : override.apiKey?.trim() || saved.apiKey || '';
+        : override.apiKey?.trim() || saved?.apiKey || '';
     return {
+      profileId: override.id?.trim() || undefined,
+      profileName:
+        override.name?.trim() ||
+        saved?.summary.name ||
+        getDefaultCustomApiProfileName(override.provider),
       provider: override.provider,
       apiKey,
       baseUrl: override.baseUrl?.trim() || undefined,
@@ -793,8 +831,14 @@ function resolveRuntimeConfig(override?: CustomStockApiConfigInput): ResolvedCus
     };
   }
 
-  const { summary, apiKey } = readCustomApiDecrypted();
+  const target = profileId ? readCustomApiProfileDecryptedById(profileId) : null;
+  if (profileId && !target) {
+    throw new Error(`Custom API profile not found: ${profileId}`);
+  }
+  const { summary, apiKey } = target ?? readCustomApiDecrypted();
   return {
+    profileId: summary.id,
+    profileName: summary.name || getDefaultCustomApiProfileName(summary.provider),
     provider: summary.provider,
     apiKey,
     baseUrl: summary.baseUrl?.trim() || undefined,
@@ -857,7 +901,12 @@ async function fetchTwelveDataChart(
   const { candles } = parseGenericCustomChartJson({ values: sData?.values });
   if (candles.length === 0) throw new Error(`No Twelve Data candles for ${sym}`);
 
-  persistCustomApiHistoryCapability('twelvedata', 'full', cfg.skipPersistCapability);
+  persistCustomApiHistoryCapability(
+    'twelvedata',
+    'full',
+    cfg.skipPersistCapability,
+    cfg.profileId
+  );
 
   let quotePatch: Partial<StockQuote> | undefined;
   if (quoteRes.status === 'fulfilled' && quoteRes.value?.status !== 'error') {
@@ -884,10 +933,11 @@ async function fetchTwelveDataChart(
 
   return {
     stock,
-    quote: buildQuoteFromCandles(stock, candles, 'twelvedata', quotePatch),
+    quote: buildQuoteFromCandles(stock, candles, 'twelvedata', quotePatch, cfg.profileName),
     timeframe,
     candles,
     provider: 'twelvedata',
+    customProfileId: cfg.profileId,
     isIntraday: spec.isIntraday,
   };
 }
@@ -923,7 +973,7 @@ async function fetchFinnhubChart(
   if (qRes.status === 'fulfilled') {
     const q = qRes.value;
     if (q && !q.error && toOptNum(q.c)) {
-      liveQuote = parseGenericCustomQuoteJson(q, stock, 'finnhub');
+      liveQuote = parseGenericCustomQuoteJson(q, stock, 'finnhub', cfg.profileName);
     }
   } else if (classifyProviderError(qRes.reason) === 'auth') {
     quoteAuthErr = qRes.reason;
@@ -933,7 +983,12 @@ async function fetchFinnhubChart(
     if (isEntitlementRestrictionError(cRes.reason)) {
       if (quoteAuthErr) throw quoteAuthErr;
       if (liveQuote) {
-        persistCustomApiHistoryCapability('finnhub', 'quote-only', cfg.skipPersistCapability);
+        persistCustomApiHistoryCapability(
+          'finnhub',
+          'quote-only',
+          cfg.skipPersistCapability,
+          cfg.profileId
+        );
       }
       throw new HistoryUnsupportedError(
         'finnhub',
@@ -949,7 +1004,12 @@ async function fetchFinnhubChart(
     if (isEntitlementRestrictionError(raw.error)) {
       if (quoteAuthErr) throw quoteAuthErr;
       if (liveQuote) {
-        persistCustomApiHistoryCapability('finnhub', 'quote-only', cfg.skipPersistCapability);
+        persistCustomApiHistoryCapability(
+          'finnhub',
+          'quote-only',
+          cfg.skipPersistCapability,
+          cfg.profileId
+        );
       }
       throw new HistoryUnsupportedError(
         'finnhub',
@@ -963,7 +1023,7 @@ async function fetchFinnhubChart(
   const { candles } = parseGenericCustomChartJson(raw);
   if (candles.length === 0) throw new Error(`No Finnhub candles for ${sym}`);
 
-  persistCustomApiHistoryCapability('finnhub', 'full', cfg.skipPersistCapability);
+  persistCustomApiHistoryCapability('finnhub', 'full', cfg.skipPersistCapability, cfg.profileId);
 
   const quotePatch: Partial<StockQuote> | undefined = liveQuote
     ? {
@@ -979,10 +1039,11 @@ async function fetchFinnhubChart(
 
   return {
     stock,
-    quote: buildQuoteFromCandles(stock, candles, 'finnhub', quotePatch),
+    quote: buildQuoteFromCandles(stock, candles, 'finnhub', quotePatch, cfg.profileName),
     timeframe,
     candles,
     provider: 'finnhub',
+    customProfileId: cfg.profileId,
     isIntraday: spec.isIntraday,
   };
 }
@@ -1030,7 +1091,12 @@ async function fetchAlphaVantageChart(
         // best effort live quote
       }
       if (!spec.isIntraday) {
-        persistCustomApiHistoryCapability('alphavantage', 'quote-only', cfg.skipPersistCapability);
+        persistCustomApiHistoryCapability(
+          'alphavantage',
+          'quote-only',
+          cfg.skipPersistCapability,
+          cfg.profileId
+        );
       }
       throw new HistoryUnsupportedError('alphavantage', sanitized, liveQuote);
     }
@@ -1043,15 +1109,21 @@ async function fetchAlphaVantageChart(
   if (trimmed.length === 0) throw new Error(`No Alpha Vantage candles for ${sym}`);
 
   if (!spec.isIntraday) {
-    persistCustomApiHistoryCapability('alphavantage', 'full', cfg.skipPersistCapability);
+    persistCustomApiHistoryCapability(
+      'alphavantage',
+      'full',
+      cfg.skipPersistCapability,
+      cfg.profileId
+    );
   }
 
   return {
     stock,
-    quote: buildQuoteFromCandles(stock, trimmed, 'alphavantage'),
+    quote: buildQuoteFromCandles(stock, trimmed, 'alphavantage', undefined, cfg.profileName),
     timeframe,
     candles: trimmed,
     provider: 'alphavantage',
+    customProfileId: cfg.profileId,
     isIntraday: spec.isIntraday,
   };
 }
@@ -1079,14 +1151,15 @@ async function fetchPolygonChart(
   const { candles } = parseGenericCustomChartJson({ results: data?.results });
   if (candles.length === 0) throw new Error(`No Polygon bars for ${sym}`);
 
-  persistCustomApiHistoryCapability('polygon', 'full', cfg.skipPersistCapability);
+  persistCustomApiHistoryCapability('polygon', 'full', cfg.skipPersistCapability, cfg.profileId);
 
   return {
     stock,
-    quote: buildQuoteFromCandles(stock, candles, 'polygon'),
+    quote: buildQuoteFromCandles(stock, candles, 'polygon', undefined, cfg.profileName),
     timeframe,
     candles,
     provider: 'polygon',
+    customProfileId: cfg.profileId,
     isIntraday: spec.isIntraday,
   };
 }
@@ -1101,7 +1174,12 @@ async function fetchGenericHttpChart(
   if (!tmpl) {
     if (cfg.quoteUrlTemplate) {
       const liveQuote = await fetchCustomQuoteWithRuntime(stock, cfg);
-      persistCustomApiHistoryCapability('custom-http', 'quote-only', cfg.skipPersistCapability);
+      persistCustomApiHistoryCapability(
+        'custom-http',
+        'quote-only',
+        cfg.skipPersistCapability,
+        cfg.profileId
+      );
       throw new HistoryUnsupportedError(
         'custom-http',
         'Custom REST endpoint provides live quotes only (no chart URL template)',
@@ -1128,14 +1206,19 @@ async function fetchGenericHttpChart(
     throw new Error(`No candle bars returned for ${stock.symbol}`);
   }
 
-  persistCustomApiHistoryCapability('custom-http', 'full', cfg.skipPersistCapability);
+  persistCustomApiHistoryCapability(
+    'custom-http',
+    'full',
+    cfg.skipPersistCapability,
+    cfg.profileId
+  );
 
   let extraQuote = quotePatch;
   if (!extraQuote?.price && cfg.quoteUrlTemplate) {
     try {
       const qReq = applyTemplateUrl(cfg.quoteUrlTemplate, vars, cfg);
       const qPayload = await fetchJsonSafe<any>(qReq.url, qReq.headers, cfg.apiKey, 6000);
-      const q = parseGenericCustomQuoteJson(qPayload, stock, 'custom-http');
+      const q = parseGenericCustomQuoteJson(qPayload, stock, 'custom-http', cfg.profileName);
       extraQuote = q;
     } catch {
       // fallback to candle-derived quote
@@ -1144,36 +1227,44 @@ async function fetchGenericHttpChart(
 
   return {
     stock,
-    quote: buildQuoteFromCandles(stock, candles, 'custom-http', extraQuote),
+    quote: buildQuoteFromCandles(stock, candles, 'custom-http', extraQuote, cfg.profileName),
     timeframe,
     candles,
     provider: 'custom-http',
+    customProfileId: cfg.profileId,
     isIntraday: spec.isIntraday,
   };
 }
 
-export function shouldFallbackOnCustomError(): boolean {
+export function shouldFallbackOnCustomError(profileId?: string): boolean {
+  if (profileId) {
+    const target = readCustomApiStore().profiles.find((p) => p.id === profileId);
+    if (target) return target.fallbackToBuiltin !== false;
+  }
   return readCustomApiRecord().fallbackToBuiltin !== false;
 }
 
 export async function fetchCustomChart(
   stock: StockIdentifier,
   timeframe: Timeframe,
-  override?: CustomStockApiConfigInput
+  override?: CustomStockApiConfigInput,
+  profileId?: string
 ): Promise<StockChartResponse> {
-  const cfg = resolveRuntimeConfig(override);
+  const cfg = resolveRuntimeConfig(override, profileId);
 
   // Skip calling restricted history endpoints (e.g. Finnhub Free /stock/candle 403)
   // once quote-only capability has been auto-detected on the saved config.
   if (!override) {
-    const saved = readCustomApiRecord();
+    const savedSummary = profileId
+      ? readCustomApiStore().profiles.find((p) => p.id === profileId)
+      : readCustomApiRecord();
     const isMissingHttpChartTmpl =
       cfg.provider === 'custom-http' &&
       !cfg.chartUrlTemplate &&
       !cfg.baseUrl &&
       Boolean(cfg.quoteUrlTemplate);
 
-    if (saved.historyCapability === 'quote-only' || isMissingHttpChartTmpl) {
+    if (savedSummary?.historyCapability === 'quote-only' || isMissingHttpChartTmpl) {
       const liveQuote = await fetchCustomQuoteWithRuntime(stock, cfg);
       throw new HistoryUnsupportedError(
         cfg.provider,
@@ -1213,7 +1304,7 @@ async function fetchCustomQuoteWithRuntime(
     };
     const { url, headers } = applyTemplateUrl(cfg.quoteUrlTemplate, vars, cfg);
     const payload = await fetchJsonSafe<any>(url, headers, cfg.apiKey, 6000);
-    return parseGenericCustomQuoteJson(payload, stock, 'custom-http');
+    return parseGenericCustomQuoteJson(payload, stock, 'custom-http', cfg.profileName);
   }
 
   if (cfg.provider === 'finnhub') {
@@ -1228,7 +1319,7 @@ async function fetchCustomQuoteWithRuntime(
     );
     if (q?.error) throw new Error(sanitizeSecretError(q.error, apiKey));
     if (!toOptNum(q?.c)) throw new Error(`Finnhub quote unavailable for ${sym}`);
-    return parseGenericCustomQuoteJson(q, stock, 'finnhub');
+    return parseGenericCustomQuoteJson(q, stock, 'finnhub', cfg.profileName);
   }
 
   if (cfg.provider === 'twelvedata') {
@@ -1242,7 +1333,7 @@ async function fetchCustomQuoteWithRuntime(
       6000
     );
     if (q?.status === 'error') throw new Error(sanitizeSecretError(q.message, apiKey));
-    return parseGenericCustomQuoteJson(q, stock, 'twelvedata');
+    return parseGenericCustomQuoteJson(q, stock, 'twelvedata', cfg.profileName);
   }
 
   if (cfg.provider === 'alphavantage') {
@@ -1260,7 +1351,7 @@ async function fetchCustomQuoteWithRuntime(
         sanitizeSecretError(res['Error Message'] || res.Note || res.Information, apiKey)
       );
     }
-    return parseGenericCustomQuoteJson(res, stock, 'alphavantage');
+    return parseGenericCustomQuoteJson(res, stock, 'alphavantage', cfg.profileName);
   }
 
   if (cfg.provider === 'polygon') {
@@ -1274,14 +1365,16 @@ async function fetchCustomQuoteWithRuntime(
 
 export async function fetchCustomQuote(
   stock: StockIdentifier,
-  override?: CustomStockApiConfigInput
+  override?: CustomStockApiConfigInput,
+  profileId?: string
 ): Promise<StockQuote> {
-  return fetchCustomQuoteWithRuntime(stock, resolveRuntimeConfig(override));
+  return fetchCustomQuoteWithRuntime(stock, resolveRuntimeConfig(override, profileId));
 }
 
 export async function fetchCustomBatchQuotes(
   stocks: StockIdentifier[],
-  override?: CustomStockApiConfigInput
+  override?: CustomStockApiConfigInput,
+  profileId?: string
 ): Promise<Record<string, StockQuote>> {
   const quotes: Record<string, StockQuote> = {};
   if (stocks.length === 0) return quotes;
@@ -1294,7 +1387,7 @@ export async function fetchCustomBatchQuotes(
     await Promise.allSettled(
       chunk.map(async (st) => {
         try {
-          quotes[st.id] = await fetchCustomQuote(st, override);
+          quotes[st.id] = await fetchCustomQuote(st, override, profileId);
         } catch (err) {
           const kind = classifyProviderError(err);
           if (kind === 'rate-limit' || kind === 'auth') {
@@ -1309,11 +1402,12 @@ export async function fetchCustomBatchQuotes(
 
 export async function searchCustomStocks(
   query: string,
-  override?: CustomStockApiConfigInput
+  override?: CustomStockApiConfigInput,
+  profileId?: string
 ): Promise<StockIdentifier[]> {
   const trimmed = query.trim();
   if (!trimmed) return POPULAR_STOCKS;
-  const cfg = resolveRuntimeConfig(override);
+  const cfg = resolveRuntimeConfig(override, profileId);
 
   if (cfg.provider === 'twelvedata') {
     const apiKey = requireKey(cfg);
@@ -1419,13 +1513,63 @@ export async function searchCustomStocks(
   return [];
 }
 
-export function saveCustomApiSettings(input: CustomStockApiConfigInput): CustomStockApiConfigSummary {
-  const existing = readCustomApiRecord();
-  const prevDecrypted = readCustomApiDecrypted().apiKey;
+function generateCustomApiProfileId(existingIds: Set<string>, isEmptyStore: boolean): string {
+  if (isEmptyStore && !existingIds.has('capi_default')) {
+    return 'capi_default';
+  }
+  for (let i = 0; i < 12; i++) {
+    const candidate = `capi_${crypto.randomBytes(4).toString('hex')}`;
+    if (!existingIds.has(candidate)) return candidate;
+  }
+  return `capi_${Date.now().toString(36)}`;
+}
 
-  let encryptedApiKeyBase64 = existing.encryptedApiKeyBase64;
-  let maskedApiKey = existing.maskedApiKey || '';
-  let hasApiKey = Boolean(existing.hasApiKey && existing.encryptedApiKeyBase64);
+function buildUniqueProfileName(
+  provider: CustomStockApiProvider,
+  requestedName: string | undefined,
+  existingProfiles: StoredCustomApiRecord[],
+  excludeId?: string
+): string {
+  const trimmed = requestedName?.trim();
+  if (trimmed) return trimmed.slice(0, 48);
+  const base = getDefaultCustomApiProfileName(provider);
+  const used = new Set(
+    existingProfiles.filter((p) => p.id !== excludeId).map((p) => p.name.trim().toLowerCase())
+  );
+  if (!used.has(base.toLowerCase())) return base;
+  for (let n = 2; n <= 99; n++) {
+    const candidate = `${base} #${n}`;
+    if (!used.has(candidate.toLowerCase())) return candidate;
+  }
+  return `${base} #${Date.now() % 1000}`;
+}
+
+export function listCustomApiProfiles(): CustomStockApiCollection {
+  return readCustomApiCollection();
+}
+
+export function saveCustomApiProfile(input: CustomStockApiConfigInput): CustomStockApiCollection {
+  const store = readCustomApiStore();
+  const requestedId = input.id?.trim() || '';
+  const existingIdx = requestedId ? store.profiles.findIndex((p) => p.id === requestedId) : -1;
+  const existing = existingIdx >= 0 ? store.profiles[existingIdx] : undefined;
+
+  if (!existing && store.profiles.length >= MAX_CUSTOM_API_PROFILES) {
+    throw new Error(`Maximum ${MAX_CUSTOM_API_PROFILES} custom API profiles allowed.`);
+  }
+
+  const existingIds = new Set(store.profiles.map((p) => p.id));
+  const targetId = existing
+    ? existing.id
+    : requestedId || generateCustomApiProfileId(existingIds, store.profiles.length === 0);
+
+  const prevDecrypted = existing
+    ? (readCustomApiProfileDecryptedById(existing.id)?.apiKey ?? '')
+    : '';
+
+  let encryptedApiKeyBase64 = existing?.encryptedApiKeyBase64;
+  let maskedApiKey = existing?.maskedApiKey || '';
+  let hasApiKey = Boolean(existing?.hasApiKey && existing?.encryptedApiKeyBase64);
   let nextPlainKey = prevDecrypted;
   let keyChanged = false;
 
@@ -1434,7 +1578,7 @@ export function saveCustomApiSettings(input: CustomStockApiConfigInput): CustomS
     maskedApiKey = '';
     hasApiKey = false;
     nextPlainKey = '';
-    keyChanged = Boolean(prevDecrypted || existing.hasApiKey);
+    keyChanged = Boolean(prevDecrypted || existing?.hasApiKey);
   } else if (input.apiKey !== undefined && input.apiKey.trim() !== '') {
     const cleanKey = input.apiKey.trim();
     keyChanged = cleanKey !== prevDecrypted;
@@ -1449,12 +1593,14 @@ export function saveCustomApiSettings(input: CustomStockApiConfigInput): CustomS
   const nextChartUrl = input.chartUrlTemplate?.trim() || '';
   const nextSearchUrl = input.searchUrlTemplate?.trim() || '';
 
-  const endpointChanged =
-    existing.provider !== input.provider ||
-    keyChanged ||
-    Boolean(input.clearApiKey) ||
-    (existing.baseUrl || '') !== nextBaseUrl ||
-    (existing.chartUrlTemplate || '') !== nextChartUrl;
+  const endpointChanged = existing
+    ? existing.provider !== input.provider ||
+      keyChanged ||
+      Boolean(input.clearApiKey) ||
+      (existing.baseUrl || '') !== nextBaseUrl ||
+      (existing.chartUrlTemplate || '') !== nextChartUrl ||
+      (existing.quoteUrlTemplate || '') !== nextQuoteUrl
+    : true;
 
   const fp = getProbeFingerprint({
     provider: input.provider,
@@ -1464,8 +1610,7 @@ export function saveCustomApiSettings(input: CustomStockApiConfigInput): CustomS
     quoteUrlTemplate: nextQuoteUrl,
   });
 
-  let historyCapability: CustomApiHistoryCapability =
-    existing.historyCapability ?? 'unknown';
+  let historyCapability: CustomApiHistoryCapability = existing?.historyCapability ?? 'unknown';
   if (input.provider === 'custom-http' && !nextChartUrl && !nextBaseUrl && Boolean(nextQuoteUrl)) {
     historyCapability = 'quote-only';
   } else if (recentProbedCapabilities.has(fp)) {
@@ -1474,34 +1619,117 @@ export function saveCustomApiSettings(input: CustomStockApiConfigInput): CustomS
     historyCapability = 'unknown';
   }
 
-  resetProviderHealth(input.provider);
-  if (existing.provider !== input.provider) {
-    resetProviderHealth(existing.provider);
+  resetProviderHealth(getCustomProfileHealthKey({ id: targetId, provider: input.provider }));
+  if (existing) {
+    resetProviderHealth(getCustomProfileHealthKey(existing));
   }
 
   const nextRecord: StoredCustomApiRecord = {
+    id: targetId,
+    name: buildUniqueProfileName(input.provider, input.name, store.profiles, existing?.id),
+    enabled: input.enabled !== undefined ? input.enabled : (existing?.enabled ?? true),
     provider: input.provider,
     baseUrl: nextBaseUrl,
     quoteUrlTemplate: nextQuoteUrl,
     chartUrlTemplate: nextChartUrl,
     searchUrlTemplate: nextSearchUrl,
-    authMode: input.authMode ?? existing.authMode ?? 'query',
-    authHeaderName: input.authHeaderName?.trim() || existing.authHeaderName || 'X-API-Key',
-    authQueryParam: input.authQueryParam?.trim() || existing.authQueryParam || 'apikey',
+    authMode: input.authMode ?? existing?.authMode ?? 'query',
+    authHeaderName: input.authHeaderName?.trim() || existing?.authHeaderName || 'X-API-Key',
+    authQueryParam: input.authQueryParam?.trim() || existing?.authQueryParam || 'apikey',
     fallbackToBuiltin:
       input.fallbackToBuiltin !== undefined
         ? input.fallbackToBuiltin
-        : existing.fallbackToBuiltin ?? true,
+        : (existing?.fallbackToBuiltin ?? true),
     hasApiKey,
     maskedApiKey,
     encryptedApiKeyBase64,
     historyCapability,
-    lastTestedAt: endpointChanged ? undefined : existing.lastTestedAt,
-    lastTestOk: endpointChanged ? undefined : existing.lastTestOk,
-    lastTestMessage: endpointChanged ? undefined : existing.lastTestMessage,
+    lastTestedAt: endpointChanged ? undefined : existing?.lastTestedAt,
+    lastTestOk: endpointChanged ? undefined : existing?.lastTestOk,
+    lastTestMessage: endpointChanged ? undefined : existing?.lastTestMessage,
   };
 
-  return writeCustomApiRecord(nextRecord);
+  const profiles =
+    existingIdx >= 0
+      ? store.profiles.map((p, idx) => (idx === existingIdx ? nextRecord : p))
+      : [...store.profiles, nextRecord];
+  const activeProfileId =
+    store.activeProfileId && profiles.some((p) => p.id === store.activeProfileId)
+      ? store.activeProfileId
+      : nextRecord.id;
+
+  return writeCustomApiStore({
+    schemaVersion: 2,
+    activeProfileId,
+    profiles,
+  });
+}
+
+export function saveCustomApiSettings(input: CustomStockApiConfigInput): CustomStockApiConfigSummary {
+  const store = readCustomApiStore();
+  const targetId = input.id?.trim() || store.activeProfileId || store.profiles[0]?.id;
+  const collection = saveCustomApiProfile(targetId ? { ...input, id: targetId } : input);
+  return (
+    collection.profiles.find((p) =>
+      targetId ? p.id === targetId : p.id === collection.activeProfileId
+    ) ??
+    collection.profiles[0] ??
+    getDefaultCustomApiSummary()
+  );
+}
+
+export function deleteCustomApiProfile(id: string): CustomStockApiCollection {
+  const store = readCustomApiStore();
+  const removed = store.profiles.find((p) => p.id === id);
+  if (!removed) {
+    return readCustomApiCollection();
+  }
+  resetProviderHealth(getCustomProfileHealthKey(removed));
+  const profiles = store.profiles.filter((p) => p.id !== id);
+  const activeProfileId =
+    store.activeProfileId === id
+      ? (profiles[0]?.id ?? null)
+      : profiles.some((p) => p.id === store.activeProfileId)
+      ? store.activeProfileId
+      : (profiles[0]?.id ?? null);
+  return writeCustomApiStore({
+    schemaVersion: 2,
+    activeProfileId,
+    profiles,
+  });
+}
+
+export function setActiveCustomApiProfile(id: string): CustomStockApiCollection {
+  const store = readCustomApiStore();
+  if (!store.profiles.some((p) => p.id === id)) {
+    throw new Error(`Custom API profile not found: ${id}`);
+  }
+  return writeCustomApiStore({
+    schemaVersion: 2,
+    activeProfileId: id,
+    profiles: store.profiles,
+  });
+}
+
+export function reorderCustomApiProfiles(orderedIds: string[]): CustomStockApiCollection {
+  const store = readCustomApiStore();
+  const byId = new Map(store.profiles.map((p) => [p.id, p]));
+  const reordered: StoredCustomApiRecord[] = [];
+  for (const id of orderedIds) {
+    const found = byId.get(id);
+    if (found) {
+      reordered.push(found);
+      byId.delete(id);
+    }
+  }
+  for (const rest of byId.values()) {
+    reordered.push(rest);
+  }
+  return writeCustomApiStore({
+    schemaVersion: 2,
+    activeProfileId: reordered[0]?.id ?? null,
+    profiles: reordered,
+  });
 }
 
 export async function testCustomApiConnection(
@@ -1521,20 +1749,40 @@ export async function testCustomApiConnection(
       currency: 'USD',
     };
 
-  const saved = readCustomApiDecrypted();
+  const saved = input.id ? readCustomApiProfileDecryptedById(input.id) : null;
   const resolved = resolveRuntimeConfig(input);
-  const isSavedConfigMatch =
-    saved.summary.provider === input.provider &&
-    resolved.apiKey === saved.apiKey &&
-    (saved.summary.baseUrl || '') === (resolved.baseUrl || '') &&
-    (saved.summary.chartUrlTemplate || '') === (resolved.chartUrlTemplate || '') &&
-    (saved.summary.quoteUrlTemplate || '') === (resolved.quoteUrlTemplate || '');
+  const isSavedConfigMatch = Boolean(
+    saved &&
+      saved.summary.provider === input.provider &&
+      resolved.apiKey === saved.apiKey &&
+      (saved.summary.baseUrl || '') === (resolved.baseUrl || '') &&
+      (saved.summary.chartUrlTemplate || '') === (resolved.chartUrlTemplate || '') &&
+      (saved.summary.quoteUrlTemplate || '') === (resolved.quoteUrlTemplate || '')
+  );
 
-  if (isSavedConfigMatch) {
-    resetProviderHealth(input.provider);
+  const savedHealthKey =
+    isSavedConfigMatch && saved ? getCustomProfileHealthKey(saved.summary) : undefined;
+  if (savedHealthKey) {
+    resetProviderHealth(savedHealthKey);
   }
   const fp = getProbeFingerprint(resolved);
   const startedAt = Date.now();
+
+  const updateSavedProfileTestStatus = (patch: {
+    historyCapability?: CustomApiHistoryCapability;
+    lastTestedAt: number;
+    lastTestOk: boolean;
+    lastTestMessage: string;
+  }) => {
+    if (!isSavedConfigMatch || !saved) return;
+    const store = readCustomApiStore();
+    const idx = store.profiles.findIndex(
+      (p) => p.id === saved.summary.id && p.provider === input.provider
+    );
+    if (idx < 0) return;
+    const profiles = store.profiles.map((p, i) => (i === idx ? { ...p, ...patch } : p));
+    writeCustomApiStore({ ...store, profiles });
+  };
 
   try {
     const chart = await fetchCustomChart(stock, '1M', input);
@@ -1542,18 +1790,14 @@ export async function testCustomApiConnection(
     const message = `${stock.symbol}: ${chart.quote.price} (${chart.candles.length} bars, ${latencyMs}ms)`;
 
     recentProbedCapabilities.set(fp, 'full');
-    if (isSavedConfigMatch) {
-      recordProviderSuccess(input.provider, latencyMs);
-      const existing = readCustomApiRecord();
-      if (existing.provider === input.provider) {
-        writeCustomApiRecord({
-          ...existing,
-          historyCapability: 'full',
-          lastTestedAt: Date.now(),
-          lastTestOk: true,
-          lastTestMessage: message,
-        });
-      }
+    if (savedHealthKey) {
+      recordProviderSuccess(savedHealthKey, latencyMs);
+      updateSavedProfileTestStatus({
+        historyCapability: 'full',
+        lastTestedAt: Date.now(),
+        lastTestOk: true,
+        lastTestMessage: message,
+      });
     }
 
     return {
@@ -1578,18 +1822,14 @@ export async function testCustomApiConnection(
           const message = `${stock.symbol}: ${liveQuote.price} (${latencyMs}ms · quote-only API, history auto-filled)`;
 
           recentProbedCapabilities.set(fp, 'quote-only');
-          if (isSavedConfigMatch) {
-            recordProviderSuccess(input.provider, latencyMs);
-            const existing = readCustomApiRecord();
-            if (existing.provider === input.provider) {
-              writeCustomApiRecord({
-                ...existing,
-                historyCapability: 'quote-only',
-                lastTestedAt: Date.now(),
-                lastTestOk: true,
-                lastTestMessage: message,
-              });
-            }
+          if (savedHealthKey) {
+            recordProviderSuccess(savedHealthKey, latencyMs);
+            updateSavedProfileTestStatus({
+              historyCapability: 'quote-only',
+              lastTestedAt: Date.now(),
+              lastTestOk: true,
+              lastTestMessage: message,
+            });
           }
 
           return {
@@ -1612,17 +1852,13 @@ export async function testCustomApiConnection(
     const message = sanitizeSecretError(err, input.apiKey || resolved.apiKey);
     logWarn('customApi', `Test connection failed for ${input.provider} (${stock.symbol})`, message);
 
-    if (isSavedConfigMatch) {
-      recordProviderFailure(input.provider, err);
-      const existing = readCustomApiRecord();
-      if (existing.provider === input.provider) {
-        writeCustomApiRecord({
-          ...existing,
-          lastTestedAt: Date.now(),
-          lastTestOk: false,
-          lastTestMessage: message,
-        });
-      }
+    if (savedHealthKey) {
+      recordProviderFailure(savedHealthKey, err);
+      updateSavedProfileTestStatus({
+        lastTestedAt: Date.now(),
+        lastTestOk: false,
+        lastTestMessage: message,
+      });
     }
 
     return {

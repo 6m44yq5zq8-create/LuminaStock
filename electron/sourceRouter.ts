@@ -19,7 +19,7 @@ interface ProviderHealthState {
   lastErrorKind?: ProviderErrorKind;
 }
 
-const healthMap = new Map<MarketDataProviderId, ProviderHealthState>();
+const healthMap = new Map<string, ProviderHealthState>();
 
 function extractErrorMessage(err: unknown): string {
   if (err instanceof Error) return err.message || err.name || 'Request failed';
@@ -67,16 +67,16 @@ export function classifyProviderError(err: unknown): ProviderErrorKind {
 }
 
 export function recordProviderSuccess(
-  provider: MarketDataProviderId,
+  providerOrKey: string,
   latencyMs: number,
   now = Date.now()
 ): void {
-  const prev = healthMap.get(provider);
+  const prev = healthMap.get(providerOrKey);
   const clamped = Math.max(1, Math.round(latencyMs));
   const emaLatencyMs =
     prev?.emaLatencyMs !== undefined ? Math.round(prev.emaLatencyMs * 0.7 + clamped * 0.3) : clamped;
 
-  healthMap.set(provider, {
+  healthMap.set(providerOrKey, {
     emaLatencyMs,
     consecutiveFailures: 0,
     cooldownUntil: 0,
@@ -88,18 +88,18 @@ export function recordProviderSuccess(
 }
 
 export function recordProviderFailure(
-  provider: MarketDataProviderId,
+  providerOrKey: string,
   err: unknown,
   now = Date.now()
 ): ProviderErrorKind {
   const kind = classifyProviderError(err);
-  const prev = healthMap.get(provider);
+  const prev = healthMap.get(providerOrKey);
 
   // Entitlement limits apply to specific endpoints (e.g. Finnhub /stock/candle 403)
   // while /quote and /search remain healthy — never cool down the whole provider for it.
   if (kind === 'entitlement') {
     if (!prev) {
-      healthMap.set(provider, {
+      healthMap.set(providerOrKey, {
         consecutiveFailures: 0,
         cooldownUntil: 0,
         lastErrorKind: 'entitlement',
@@ -126,7 +126,7 @@ export function recordProviderFailure(
   }
 
   const msg = extractErrorMessage(err).replace(/\s+/g, ' ').trim().slice(0, 120);
-  healthMap.set(provider, {
+  healthMap.set(providerOrKey, {
     emaLatencyMs: prev?.emaLatencyMs,
     consecutiveFailures,
     cooldownUntil: cooldownMs > 0 ? now + cooldownMs : 0,
@@ -139,18 +139,18 @@ export function recordProviderFailure(
   return kind;
 }
 
-export function isProviderInCooldown(provider: MarketDataProviderId, now = Date.now()): boolean {
-  const state = healthMap.get(provider);
+export function isProviderInCooldown(providerOrKey: string, now = Date.now()): boolean {
+  const state = healthMap.get(providerOrKey);
   return Boolean(state && state.cooldownUntil > now);
 }
 
-export function getProviderEmaLatency(provider: MarketDataProviderId): number | undefined {
-  return healthMap.get(provider)?.emaLatencyMs;
+export function getProviderEmaLatency(providerOrKey: string): number | undefined {
+  return healthMap.get(providerOrKey)?.emaLatencyMs;
 }
 
-export function resetProviderHealth(provider?: MarketDataProviderId): void {
-  if (provider) {
-    healthMap.delete(provider);
+export function resetProviderHealth(providerOrKey?: string): void {
+  if (providerOrKey) {
+    healthMap.delete(providerOrKey);
   } else {
     healthMap.clear();
   }
@@ -166,6 +166,33 @@ export function isCustomApiConfigured(summary?: CustomStockApiConfigSummary | nu
     );
   }
   return Boolean(summary.hasApiKey);
+}
+
+export function getCustomProfileHealthKey(
+  profile: Pick<CustomStockApiConfigSummary, 'id' | 'provider'>
+): string {
+  return `custom:${profile.id}`;
+}
+
+export function isCustomProfileInCooldown(
+  profile: Pick<CustomStockApiConfigSummary, 'id' | 'provider'>,
+  now = Date.now()
+): boolean {
+  return (
+    isProviderInCooldown(getCustomProfileHealthKey(profile), now) ||
+    isProviderInCooldown(profile.provider, now)
+  );
+}
+
+export function isCustomProfileUsable(summary?: CustomStockApiConfigSummary | null): boolean {
+  return Boolean(summary && summary.enabled !== false && isCustomApiConfigured(summary));
+}
+
+function normalizeCustomProfilesInput(
+  customInput?: CustomStockApiConfigSummary | CustomStockApiConfigSummary[] | null
+): CustomStockApiConfigSummary[] {
+  if (!customInput) return [];
+  return Array.isArray(customInput) ? customInput : [customInput];
 }
 
 export function customProviderSupportsMarket(
@@ -215,7 +242,10 @@ function supportsTencentMarket(stock: StockIdentifier): boolean {
   );
 }
 
-function buildOrderedBuiltins(stock: StockIdentifier, now: number): MarketDataProviderId[] {
+function buildOrderedBuiltins(
+  stock: StockIdentifier,
+  now: number
+): Array<'eastmoney' | 'tencent' | 'yahoo'> {
   const isCnHk =
     stock.market === 'SH' ||
     stock.market === 'SZ' ||
@@ -252,7 +282,7 @@ function buildOrderedBuiltins(stock: StockIdentifier, now: number): MarketDataPr
     ordered = ['yahoo'];
   }
 
-  return partitionByHealth(ordered, now);
+  return partitionByHealth(ordered, now) as Array<'eastmoney' | 'tencent' | 'yahoo'>;
 }
 
 function isCustomEligibleForAuto(
@@ -260,8 +290,8 @@ function isCustomEligibleForAuto(
   customSummary?: CustomStockApiConfigSummary | null,
   now = Date.now()
 ): customSummary is CustomStockApiConfigSummary {
-  if (!customSummary || !isCustomApiConfigured(customSummary)) return false;
-  if (isProviderInCooldown(customSummary.provider, now)) return false;
+  if (!customSummary || !isCustomProfileUsable(customSummary)) return false;
+  if (isCustomProfileInCooldown(customSummary, now)) return false;
   if (!customProviderSupportsMarket(customSummary.provider, stock.market)) return false;
 
   const isCnHk =
@@ -276,44 +306,98 @@ function isCustomEligibleForAuto(
   return true;
 }
 
+export type ChartRouteStep =
+  | { kind: 'custom'; profile: CustomStockApiConfigSummary }
+  | { kind: 'builtin'; provider: 'eastmoney' | 'tencent' | 'yahoo' };
+
 export interface AutoChartPlan {
   chartCandidates: MarketDataProviderId[];
+  steps: ChartRouteStep[];
+  customChartProfiles: CustomStockApiConfigSummary[];
   enrichQuoteWithCustom: boolean;
   customProvider?: CustomStockApiProvider;
+  customQuoteProfile?: CustomStockApiConfigSummary;
+  quoteOnlyProfiles: CustomStockApiConfigSummary[];
 }
 
 /**
- * Builds an ordered execution plan for Smart Auto chart loading:
+ * Builds an ordered execution plan for Smart Auto chart loading across up to 3 custom profiles:
  * - Selects fastest healthy built-in source by market affinity & measured latency
- * - Integrates a configured, healthy Custom Stock API for supported markets
- * - Automatically switches to Hybrid Fusion when the custom API is quote-only (e.g. Finnhub Free)
+ * - Integrates enabled, healthy Custom Stock API profiles for supported markets in priority order
+ * - Automatically switches to Hybrid Fusion when eligible custom profiles are quote-only (e.g. Finnhub Free)
  */
 export function buildAutoChartPlan(
   stock: StockIdentifier,
-  customSummary?: CustomStockApiConfigSummary | null,
+  customInput?: CustomStockApiConfigSummary | CustomStockApiConfigSummary[] | null,
   now = Date.now()
 ): AutoChartPlan {
   const builtins = buildOrderedBuiltins(stock, now);
-  if (!isCustomEligibleForAuto(stock, customSummary, now)) {
+  const eligible = normalizeCustomProfilesInput(customInput).filter((p) =>
+    isCustomEligibleForAuto(stock, p, now)
+  );
+
+  if (eligible.length === 0) {
     return {
       chartCandidates: builtins,
+      steps: builtins.map((provider) => ({ kind: 'builtin' as const, provider })),
+      customChartProfiles: [],
       enrichQuoteWithCustom: false,
+      quoteOnlyProfiles: [],
     };
   }
 
-  if (customSummary.historyCapability === 'quote-only') {
+  const customChartProfiles = eligible.filter((p) => p.historyCapability !== 'quote-only');
+  const quoteOnlyProfiles = eligible.filter((p) => p.historyCapability === 'quote-only');
+
+  if (customChartProfiles.length === 0) {
     return {
       chartCandidates: builtins,
+      steps: builtins.map((provider) => ({ kind: 'builtin' as const, provider })),
+      customChartProfiles: [],
       enrichQuoteWithCustom: true,
-      customProvider: customSummary.provider,
+      customProvider: quoteOnlyProfiles[0].provider,
+      customQuoteProfile: quoteOnlyProfiles[0],
+      quoteOnlyProfiles,
     };
   }
+
+  const steps: ChartRouteStep[] = [
+    ...customChartProfiles.map((profile) => ({ kind: 'custom' as const, profile })),
+    ...builtins.map((provider) => ({ kind: 'builtin' as const, provider })),
+  ];
+
+  const chartCandidates = partitionByHealth(
+    [...customChartProfiles.map((p) => p.provider), ...builtins],
+    now
+  );
 
   return {
-    chartCandidates: partitionByHealth([customSummary.provider, ...builtins], now),
-    enrichQuoteWithCustom: false,
-    customProvider: customSummary.provider,
+    chartCandidates,
+    steps,
+    customChartProfiles,
+    enrichQuoteWithCustom: quoteOnlyProfiles.length > 0,
+    customProvider: customChartProfiles[0].provider,
+    customQuoteProfile: quoteOnlyProfiles[0],
+    quoteOnlyProfiles,
   };
+}
+
+/**
+ * Builds ordered quote execution steps (healthy eligible custom profiles first, then built-ins).
+ */
+export function buildAutoQuoteProfilePlan(
+  stock: StockIdentifier,
+  customInput?: CustomStockApiConfigSummary | CustomStockApiConfigSummary[] | null,
+  now = Date.now()
+): ChartRouteStep[] {
+  const builtins = buildOrderedBuiltins(stock, now);
+  const eligible = normalizeCustomProfilesInput(customInput).filter((p) =>
+    isCustomEligibleForAuto(stock, p, now)
+  );
+  return [
+    ...eligible.map((profile) => ({ kind: 'custom' as const, profile })),
+    ...builtins.map((provider) => ({ kind: 'builtin' as const, provider })),
+  ];
 }
 
 /**
@@ -321,36 +405,33 @@ export function buildAutoChartPlan(
  */
 export function buildAutoQuotePlan(
   stock: StockIdentifier,
-  customSummary?: CustomStockApiConfigSummary | null,
+  customInput?: CustomStockApiConfigSummary | CustomStockApiConfigSummary[] | null,
   now = Date.now()
 ): MarketDataProviderId[] {
   const builtins = buildOrderedBuiltins(stock, now);
-  if (!isCustomEligibleForAuto(stock, customSummary, now)) {
+  const eligible = normalizeCustomProfilesInput(customInput).filter((p) =>
+    isCustomEligibleForAuto(stock, p, now)
+  );
+  if (eligible.length === 0) {
     return builtins;
   }
-  return partitionByHealth([customSummary.provider, ...builtins], now);
+  return partitionByHealth([...eligible.map((p) => p.provider), ...builtins], now);
 }
 
 /**
- * Returns live health/cooldown/latency snapshots for built-in and configured custom providers.
+ * Returns live health/cooldown/latency snapshots for built-in and usable custom profiles.
  */
 export function getDataSourceHealthSnapshot(
-  customSummary?: CustomStockApiConfigSummary | null,
+  customInput?: CustomStockApiConfigSummary | CustomStockApiConfigSummary[] | null,
   now = Date.now()
 ): DataSourceHealthEntry[] {
-  const providers: MarketDataProviderId[] = ['eastmoney', 'tencent', 'yahoo'];
-  if (customSummary && isCustomApiConfigured(customSummary)) {
-    providers.push(customSummary.provider);
-  }
-
-  return providers.map((provider) => {
+  const builtins: Array<'eastmoney' | 'tencent' | 'yahoo'> = ['eastmoney', 'tencent', 'yahoo'];
+  const entries: DataSourceHealthEntry[] = builtins.map((provider) => {
     const state = healthMap.get(provider);
     const inCooldown = Boolean(state && state.cooldownUntil > now);
     const cooldownRemainingSec = inCooldown
       ? Math.max(1, Math.ceil((state!.cooldownUntil - now) / 1000))
       : 0;
-    const isCustom = provider !== 'eastmoney' && provider !== 'yahoo' && provider !== 'tencent';
-
     return {
       provider,
       healthy: !inCooldown,
@@ -358,11 +439,35 @@ export function getDataSourceHealthSnapshot(
       cooldownRemainingSec,
       emaLatencyMs: state?.emaLatencyMs,
       consecutiveFailures: state?.consecutiveFailures ?? 0,
-      capability:
-        isCustom && customSummary?.provider === provider
-          ? customSummary.historyCapability ?? 'unknown'
-          : undefined,
       lastError: inCooldown ? state?.lastError : undefined,
     };
   });
+
+  const usableCustom = normalizeCustomProfilesInput(customInput).filter((p) =>
+    isCustomProfileUsable(p)
+  );
+
+  for (const profile of usableCustom) {
+    const state =
+      healthMap.get(getCustomProfileHealthKey(profile)) ?? healthMap.get(profile.provider);
+    const inCooldown = Boolean(state && state.cooldownUntil > now);
+    const cooldownRemainingSec = inCooldown
+      ? Math.max(1, Math.ceil((state!.cooldownUntil - now) / 1000))
+      : 0;
+
+    entries.push({
+      id: profile.id,
+      label: profile.name,
+      provider: profile.provider,
+      healthy: !inCooldown,
+      inCooldown,
+      cooldownRemainingSec,
+      emaLatencyMs: state?.emaLatencyMs,
+      consecutiveFailures: state?.consecutiveFailures ?? 0,
+      capability: profile.historyCapability ?? 'unknown',
+      lastError: inCooldown ? state?.lastError : undefined,
+    });
+  }
+
+  return entries;
 }

@@ -71,6 +71,14 @@ const stockAPI: ElectronStockAPI = {
   getCustomApiConfig: () => ipcRenderer.invoke('customApi:getConfig'),
   saveCustomApiConfig: (input: CustomStockApiConfigInput) =>
     ipcRenderer.invoke('customApi:saveConfig', input),
+  listCustomApiProfiles: () => ipcRenderer.invoke('customApi:listProfiles'),
+  saveCustomApiProfile: (input: CustomStockApiConfigInput) =>
+    ipcRenderer.invoke('customApi:saveProfile', input),
+  deleteCustomApiProfile: (id: string) => ipcRenderer.invoke('customApi:deleteProfile', id),
+  setActiveCustomApiProfile: (id: string) =>
+    ipcRenderer.invoke('customApi:setActiveProfile', id),
+  reorderCustomApiProfiles: (orderedIds: string[]) =>
+    ipcRenderer.invoke('customApi:reorderProfiles', orderedIds),
   testCustomApiConfig: (input: CustomStockApiConfigInput, symbol?: string) =>
     ipcRenderer.invoke('customApi:testConfig', input, symbol),
   getHistoryCacheStats: () => ipcRenderer.invoke('cache:getStats'),
