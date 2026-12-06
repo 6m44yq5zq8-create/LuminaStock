@@ -1,0 +1,1064 @@
+import type {
+  CandlePoint,
+  DataSourceMode,
+  LanguageCode,
+  MarketCode,
+  StockChartResponse,
+  StockIdentifier,
+  StockNewsItem,
+  StockQuote,
+  Timeframe,
+} from '../shared/types';
+
+const USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+const EASTMONEY_UT = 'fa5fd1943c7b386f172d6893dbfba10b';
+const EASTMONEY_SEARCH_TOKEN = 'D43BF722C8E33BDC906FB84D85E326E8';
+
+import { MARKET_INDICES, POPULAR_STOCKS } from './catalog';
+export { MARKET_INDICES, POPULAR_STOCKS };
+
+async function platformFetch(url: string, init: RequestInit): Promise<Response> {
+  try {
+    // Use Electron's native Chromium net.fetch when inside Electron main process
+    // so Windows system proxy, VPN, PAC scripts, and corporate proxies work automatically!
+    const electronMod = require('electron');
+    if (electronMod?.net?.fetch) {
+      return (await electronMod.net.fetch(url, init as any)) as unknown as Response;
+    }
+  } catch {
+    // Standalone Node.js environment fallback
+  }
+  return fetch(url, init);
+}
+
+async function fetchJson<T>(url: string, timeoutMs = 8000, extraHeaders?: Record<string, string>): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await platformFetch(url, {
+      headers: {
+        'User-Agent': USER_AGENT,
+        Accept: 'application/json, text/plain, */*',
+        ...extraHeaders,
+      },
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status} for ${url}`);
+    }
+    return (await res.json()) as T;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function toNum(v: unknown, fallback = 0): number {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  if (typeof v === 'string') {
+    const n = Number(v);
+    if (Number.isFinite(n)) return n;
+  }
+  return fallback;
+}
+
+function toOptionalNum(v: unknown): number | undefined {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  if (typeof v === 'string' && v.trim() !== '' && v.trim() !== '-') {
+    const n = Number(v);
+    if (Number.isFinite(n)) return n;
+  }
+  return undefined;
+}
+
+function normalizeEastmoneyItem(item: Record<string, any>): StockIdentifier | null {
+  const code = String(item.Code || '').trim();
+  const name = String(item.Name || '').trim();
+  const mktNum = String(item.MktNum || '').trim();
+  const quoteId = String(item.QuoteID || `${mktNum}.${code}`).trim();
+  const classify = String(item.Classify || '');
+  const securityTypeName = String(item.SecurityTypeName || '');
+
+  if (!code || !name) return null;
+  // Filter out corporate bonds / options / odd notes unless explicitly needed
+  if (classify === 'Bond' || securityTypeName.includes('债')) return null;
+
+  let market: MarketCode = 'GLOBAL';
+  let exchange = String(item.JYS || securityTypeName || 'GLOBAL');
+  let yahooSymbol = code;
+  let currency = 'USD';
+
+  if (mktNum === '1') {
+    market = 'SH';
+    exchange = 'SSE';
+    yahooSymbol = `${code}.SS`;
+    currency = 'CNY';
+  } else if (mktNum === '0') {
+    if (code.startsWith('4') || code.startsWith('8') || code.startsWith('92')) {
+      market = 'BJ';
+      exchange = 'BSE';
+      yahooSymbol = `${code}.BJ`;
+    } else {
+      market = 'SZ';
+      exchange = 'SZSE';
+      yahooSymbol = `${code}.SZ`;
+    }
+    currency = 'CNY';
+  } else if (mktNum === '116' || mktNum === '128') {
+    market = 'HK';
+    exchange = 'HKEX';
+    // Yahoo uses 4-digit HK symbols when leading zero can be dropped (e.g. 00700 -> 0700.HK, 09988 -> 9988.HK)
+    const numeric = code.replace(/^0+/, '');
+    yahooSymbol = `${numeric.padStart(4, '0')}.HK`;
+    currency = 'HKD';
+  } else if (mktNum === '105' || mktNum === '106' || mktNum === '107') {
+    market = 'US';
+    exchange = mktNum === '105' ? 'NASDAQ' : mktNum === '106' ? 'NYSE' : 'AMEX';
+    yahooSymbol = code.replace('_', '-');
+    currency = 'USD';
+  } else if (mktNum === '100') {
+    market = 'GLOBAL';
+    exchange = 'INDEX';
+    yahooSymbol = code;
+    currency = 'USD';
+  } else {
+    return null;
+  }
+
+  return {
+    id: `${market}:${code}`,
+    symbol: code,
+    yahooSymbol,
+    eastmoneySecid: quoteId,
+    name,
+    market,
+    exchange,
+    currency,
+    assetType: classify || 'EQUITY',
+  };
+}
+
+function normalizeYahooSearchItem(item: Record<string, any>): StockIdentifier | null {
+  const symbol = String(item.symbol || '').trim();
+  const quoteType = String(item.quoteType || 'EQUITY');
+  if (!symbol) return null;
+  if (!['EQUITY', 'ETF', 'INDEX', 'CRYPTOCURRENCY', 'MUTUALFUND', 'FUTURE'].includes(quoteType)) {
+    return null;
+  }
+
+  const name = String(item.shortname || item.longname || symbol).trim();
+  const exch = String(item.exchDisp || item.exchange || 'GLOBAL');
+
+  let market: MarketCode = 'GLOBAL';
+  let cleanSymbol = symbol;
+  let eastmoneySecid: string | undefined;
+  let currency = 'USD';
+
+  if (symbol.endsWith('.SS')) {
+    market = 'SH';
+    cleanSymbol = symbol.replace(/\.SS$/, '');
+    eastmoneySecid = `1.${cleanSymbol}`;
+    currency = 'CNY';
+  } else if (symbol.endsWith('.SZ')) {
+    market = 'SZ';
+    cleanSymbol = symbol.replace(/\.SZ$/, '');
+    eastmoneySecid = `0.${cleanSymbol}`;
+    currency = 'CNY';
+  } else if (symbol.endsWith('.HK')) {
+    market = 'HK';
+    const raw = symbol.replace(/\.HK$/, '');
+    cleanSymbol = raw.padStart(5, '0');
+    eastmoneySecid = `116.${cleanSymbol}`;
+    currency = 'HKD';
+  } else if (
+    ['NASDAQ', 'NYSE', 'AMEX', 'NMS', 'NYQ', 'NGM', 'NCM', 'PCX', 'BTS', 'ASE'].includes(
+      exch.toUpperCase()
+    ) ||
+    (!symbol.includes('.') && !symbol.startsWith('^') && !symbol.includes('-'))
+  ) {
+    market = 'US';
+    currency = 'USD';
+    if (['NASDAQ', 'NMS', 'NGM', 'NCM'].includes(exch.toUpperCase())) {
+      eastmoneySecid = `105.${symbol}`;
+    } else if (['NYSE', 'NYQ'].includes(exch.toUpperCase())) {
+      eastmoneySecid = `106.${symbol}`;
+    } else if (['AMEX', 'ASE', 'PCX', 'BTS'].includes(exch.toUpperCase())) {
+      eastmoneySecid = `107.${symbol}`;
+    }
+  } else if (symbol.endsWith('.T')) {
+    market = 'JP';
+    currency = 'JPY';
+  } else if (symbol.endsWith('.KS') || symbol.endsWith('.KQ')) {
+    market = 'KR';
+    currency = 'KRW';
+  } else if (symbol.endsWith('.TW') || symbol.endsWith('.TWO')) {
+    market = 'TW';
+    currency = 'TWD';
+  } else if (symbol.endsWith('.L')) {
+    market = 'UK';
+    currency = 'GBp';
+  } else if (
+    symbol.endsWith('.PA') ||
+    symbol.endsWith('.DE') ||
+    symbol.endsWith('.AS') ||
+    symbol.endsWith('.MI') ||
+    symbol.endsWith('.MC') ||
+    symbol.endsWith('.SW')
+  ) {
+    market = 'EU';
+    currency = symbol.endsWith('.SW') ? 'CHF' : 'EUR';
+  }
+
+  return {
+    id: `${market}:${cleanSymbol}`,
+    symbol: cleanSymbol,
+    yahooSymbol: symbol,
+    eastmoneySecid,
+    name,
+    market,
+    exchange: exch,
+    currency,
+    assetType: quoteType,
+  };
+}
+
+async function searchEastmoney(query: string): Promise<StockIdentifier[]> {
+  const url = `https://searchapi.eastmoney.com/api/suggest/get?input=${encodeURIComponent(
+    query
+  )}&type=14&token=${EASTMONEY_SEARCH_TOKEN}&count=15`;
+  const data = await fetchJson<any>(url, 6000);
+  const rows: any[] = data?.QuotationCodeTable?.Data || [];
+  const results: StockIdentifier[] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const norm = normalizeEastmoneyItem(row);
+    if (norm && !seen.has(norm.id)) {
+      seen.add(norm.id);
+      results.push(norm);
+    }
+  }
+  return results;
+}
+
+async function searchYahoo(query: string): Promise<StockIdentifier[]> {
+  const hosts = ['query1.finance.yahoo.com', 'query2.finance.yahoo.com'];
+  let lastErr: unknown;
+  for (const host of hosts) {
+    try {
+      const url = `https://${host}/v1/finance/search?q=${encodeURIComponent(
+        query
+      )}&quotesCount=14&newsCount=0&enableFuzzyQuery=true`;
+      const data = await fetchJson<any>(url, 6000);
+      const quotes: any[] = data?.quotes || [];
+      const results: StockIdentifier[] = [];
+      const seen = new Set<string>();
+      for (const q of quotes) {
+        const norm = normalizeYahooSearchItem(q);
+        if (norm && !seen.has(norm.id)) {
+          seen.add(norm.id);
+          results.push(norm);
+        }
+      }
+      return results;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr;
+}
+
+export async function searchStocks(
+  query: string,
+  source: DataSourceMode = 'auto'
+): Promise<StockIdentifier[]> {
+  const trimmed = query.trim();
+  if (!trimmed) return POPULAR_STOCKS;
+
+  const hasCJK = /[\u4e00-\u9fff]/.test(trimmed);
+
+  if (source === 'eastmoney') {
+    return searchEastmoney(trimmed);
+  }
+  if (source === 'yahoo') {
+    return searchYahoo(trimmed);
+  }
+
+  // Auto mode: query both in parallel & intelligently merge so users find CN/HK/US/Global seamlessly!
+  const [emRes, yhRes] = await Promise.allSettled([searchEastmoney(trimmed), searchYahoo(trimmed)]);
+  const emList = emRes.status === 'fulfilled' ? emRes.value : [];
+  const yhList = yhRes.status === 'fulfilled' ? yhRes.value : [];
+
+  const merged: StockIdentifier[] = [];
+  const mapById = new Map<string, StockIdentifier>();
+
+  // Prioritize Eastmoney first if Chinese characters or 6-digit A-share / 5-digit HK code
+  const primary = hasCJK || /^\d{5,6}$/.test(trimmed) ? [emList, yhList] : [yhList, emList];
+
+  for (const list of primary) {
+    for (const item of list) {
+      const existing = mapById.get(item.id);
+      if (!existing) {
+        mapById.set(item.id, item);
+        merged.push(item);
+      } else {
+        // Enrich missing secid or currency from secondary provider
+        if (!existing.eastmoneySecid && item.eastmoneySecid) {
+          existing.eastmoneySecid = item.eastmoneySecid;
+        }
+      }
+    }
+  }
+
+  return merged.slice(0, 18);
+}
+
+/** Parse Eastmoney date/time string like "2026-12-04" or "2026-12-04 09:30" into unix seconds */
+function parseEastmoneyTimestamp(raw: string): number {
+  const trimmed = raw.trim();
+  if (trimmed.includes(' ')) {
+    const [datePart, timePart] = trimmed.split(' ');
+    const [y, m, d] = datePart.split('-').map(Number);
+    const [hh, mm] = timePart.split(':').map(Number);
+    // Use local/UTC consistent unix timestamp (Lightweight Charts displays UTC time nicely when shifted or local)
+    return Math.floor(Date.UTC(y, m - 1, d, hh, mm, 0) / 1000);
+  }
+  const [y, m, d] = trimmed.split('-').map(Number);
+  return Math.floor(Date.UTC(y, m - 1, d, 0, 0, 0) / 1000);
+}
+
+async function getEastmoneyQuote(stock: StockIdentifier): Promise<StockQuote> {
+  if (!stock.eastmoneySecid) {
+    throw new Error(`No Eastmoney secid for ${stock.id}`);
+  }
+  const fields =
+    'f43,f44,f45,f46,f47,f48,f57,f58,f59,f60,f116,f162,f167,f168,f169,f170,f171';
+  const url = `https://push2.eastmoney.com/api/qt/stock/get?ut=${EASTMONEY_UT}&fltt=2&invt=2&secid=${encodeURIComponent(
+    stock.eastmoneySecid
+  )}&fields=${fields}`;
+  const res = await fetchJson<any>(url, 6000);
+  const d = res?.data;
+  if (!d || (d.f43 === '-' && d.f60 === '-')) {
+    throw new Error(`Eastmoney quote empty for ${stock.eastmoneySecid}`);
+  }
+  const prevClose = toNum(d.f60);
+  const price = toOptionalNum(d.f43) ?? prevClose;
+  const open = toOptionalNum(d.f46) ?? price;
+  const high = toOptionalNum(d.f44) ?? price;
+  const low = toOptionalNum(d.f45) ?? price;
+  const change = toOptionalNum(d.f169) ?? Number((price - prevClose).toFixed(4));
+  const changePercent =
+    toOptionalNum(d.f170) ?? (prevClose > 0 ? Number(((change / prevClose) * 100).toFixed(2)) : 0);
+
+  return {
+    ...stock,
+    name: stock.name || String(d.f58 || stock.symbol),
+    price,
+    prevClose,
+    open,
+    high,
+    low,
+    change,
+    changePercent,
+    volume: toNum(d.f47),
+    amount: toOptionalNum(d.f48),
+    marketCap: toOptionalNum(d.f116),
+    peRatio: toOptionalNum(d.f162),
+    pbRatio: toOptionalNum(d.f167),
+    turnoverRate: toOptionalNum(d.f168),
+    timestamp: Date.now(),
+    provider: 'eastmoney',
+  };
+}
+
+function getYahooRangeAndInterval(timeframe: Timeframe): {
+  range: string;
+  interval: string;
+  isIntraday: boolean;
+} {
+  switch (timeframe) {
+    case '1D':
+      return { range: '1d', interval: '2m', isIntraday: true };
+    case '5D':
+      return { range: '5d', interval: '15m', isIntraday: true };
+    case '15m':
+      return { range: '5d', interval: '15m', isIntraday: true };
+    case '1H':
+      return { range: '1mo', interval: '60m', isIntraday: true };
+    case '1M':
+      return { range: '1mo', interval: '1d', isIntraday: false };
+    case '3M':
+      return { range: '3mo', interval: '1d', isIntraday: false };
+    case '6M':
+      return { range: '6mo', interval: '1d', isIntraday: false };
+    case 'YTD':
+      return { range: 'ytd', interval: '1d', isIntraday: false };
+    case '1Y':
+      return { range: '1y', interval: '1d', isIntraday: false };
+    case '5Y':
+      return { range: '5y', interval: '1wk', isIntraday: false };
+    case 'MAX':
+      return { range: 'max', interval: '1mo', isIntraday: false };
+  }
+}
+
+async function fetchYahooChartRaw(
+  yahooSymbol: string,
+  range: string,
+  interval: string
+): Promise<any> {
+  const hosts = ['query1.finance.yahoo.com', 'query2.finance.yahoo.com'];
+  let lastErr: unknown;
+  for (const host of hosts) {
+    try {
+      const url = `https://${host}/v8/finance/chart/${encodeURIComponent(
+        yahooSymbol
+      )}?range=${range}&interval=${interval}&includePrePost=false`;
+      const data = await fetchJson<any>(url, 8000);
+      const result = data?.chart?.result?.[0];
+      if (!result) {
+        throw new Error(data?.chart?.error?.description || 'Empty Yahoo Finance chart response');
+      }
+      return result;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr;
+}
+
+function parseYahooResult(
+  stock: StockIdentifier,
+  result: any,
+  timeframe: Timeframe,
+  isIntraday: boolean
+): StockChartResponse {
+  const meta = result.meta || {};
+  const timestamps: number[] = result.timestamp || [];
+  const q = result.indicators?.quote?.[0] || {};
+  const opens: Array<number | null> = q.open || [];
+  const highs: Array<number | null> = q.high || [];
+  const lows: Array<number | null> = q.low || [];
+  const closes: Array<number | null> = q.close || [];
+  const volumes: Array<number | null> = q.volume || [];
+
+  const gmtoffset = typeof meta.gmtoffset === 'number' ? meta.gmtoffset : 0;
+  const candles: CandlePoint[] = [];
+  let lastTime = -1;
+
+  for (let i = 0; i < timestamps.length; i++) {
+    const close = closes[i];
+    if (close === null || close === undefined || !Number.isFinite(close)) continue;
+    const open = opens[i] ?? close;
+    const high = highs[i] ?? Math.max(open, close);
+    const low = lows[i] ?? Math.min(open, close);
+    const volume = volumes[i] ?? 0;
+
+    // Shift intraday timestamps by exchange timezone offset so Lightweight Charts UTC axis shows local exchange clock!
+    const rawTs = timestamps[i];
+    const ts = isIntraday ? rawTs + gmtoffset : Math.floor((rawTs + gmtoffset) / 86400) * 86400;
+    if (ts <= lastTime) continue;
+    lastTime = ts;
+
+    candles.push({
+      time: ts,
+      open: Number(open.toFixed(4)),
+      high: Number(Math.max(high, open, close).toFixed(4)),
+      low: Number(Math.min(low, open, close).toFixed(4)),
+      close: Number(close.toFixed(4)),
+      volume: Math.max(0, Math.round(volume)),
+    });
+  }
+
+  const lastCandle = candles[candles.length - 1];
+  const price = toOptionalNum(meta.regularMarketPrice) ?? lastCandle?.close ?? 0;
+
+  // Yahoo v8 meta.chartPreviousClose is the close BEFORE the requested chart range (e.g. 3 months ago),
+  // NOT yesterday's daily close! Derive accurate daily prevClose & daily change:
+  const metaPct = toOptionalNum(meta.regularMarketChangePercent);
+  let prevClose = toOptionalNum(meta.regularMarketPreviousClose) ?? toOptionalNum(meta.previousClose);
+  if (prevClose === undefined) {
+    if (isIntraday) {
+      prevClose = toOptionalNum(meta.chartPreviousClose);
+    } else if (metaPct !== undefined && Math.abs(1 + metaPct / 100) > 1e-6) {
+      prevClose = Number((price / (1 + metaPct / 100)).toFixed(4));
+    } else if (candles.length >= 2) {
+      prevClose = candles[candles.length - 2].close;
+    } else {
+      prevClose = toOptionalNum(meta.chartPreviousClose) ?? price;
+    }
+  }
+  const safePrevClose = prevClose ?? price;
+  const change = Number((price - safePrevClose).toFixed(4));
+  const changePercent =
+    metaPct !== undefined
+      ? Number(metaPct.toFixed(2))
+      : safePrevClose > 0
+      ? Number(((change / safePrevClose) * 100).toFixed(2))
+      : 0;
+
+  const quote: StockQuote = {
+    ...stock,
+    name: stock.name || meta.shortName || meta.longName || stock.symbol,
+    currency: stock.currency || meta.currency || 'USD',
+    exchange: stock.exchange || meta.fullExchangeName || meta.exchangeName || stock.market,
+    price,
+    prevClose: safePrevClose,
+    open: toOptionalNum(meta.regularMarketOpen) ?? lastCandle?.open ?? price,
+    high: toOptionalNum(meta.regularMarketDayHigh) ?? lastCandle?.high ?? price,
+    low: toOptionalNum(meta.regularMarketDayLow) ?? lastCandle?.low ?? price,
+    change,
+    changePercent,
+    volume: toOptionalNum(meta.regularMarketVolume) ?? lastCandle?.volume ?? 0,
+    fiftyTwoWeekHigh: toOptionalNum(meta.fiftyTwoWeekHigh),
+    fiftyTwoWeekLow: toOptionalNum(meta.fiftyTwoWeekLow),
+    timestamp: Date.now(),
+    provider: 'yahoo',
+    sparkline: candles.slice(-30).map((c) => c.close),
+  };
+
+  return {
+    stock: { ...stock, currency: quote.currency, name: quote.name },
+    quote,
+    timeframe,
+    candles,
+    provider: 'yahoo',
+    isIntraday,
+  };
+}
+
+async function getEastmoneyChart(
+  stock: StockIdentifier,
+  timeframe: Timeframe
+): Promise<StockChartResponse> {
+  if (!stock.eastmoneySecid) {
+    throw new Error(`No Eastmoney secid for ${stock.id}`);
+  }
+
+  const quotePromise = getEastmoneyQuote(stock);
+
+  if (timeframe === '1D' || timeframe === '5D') {
+    const ndays = timeframe === '1D' ? 1 : 5;
+    const url = `https://push2his.eastmoney.com/api/qt/stock/trends2/get?fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&fields2=f51,f52,f53,f54,f55,f56,f57,f58&ut=${EASTMONEY_UT}&ndays=${ndays}&secid=${encodeURIComponent(
+      stock.eastmoneySecid
+    )}`;
+    const [res, quote] = await Promise.all([fetchJson<any>(url, 7000), quotePromise]);
+    const trends: string[] = res?.data?.trends || [];
+    const candles: CandlePoint[] = [];
+    let lastTs = -1;
+
+    for (const row of trends) {
+      const parts = row.split(',');
+      if (parts.length < 6) continue;
+      const ts = parseEastmoneyTimestamp(parts[0]);
+      if (ts <= lastTs) continue;
+      lastTs = ts;
+      const open = toNum(parts[1]);
+      const close = toNum(parts[2]);
+      const high = toNum(parts[3], Math.max(open, close));
+      const low = toNum(parts[4], Math.min(open, close));
+      const volume = toNum(parts[5]);
+      const avg = toOptionalNum(parts[7]);
+      if (close <= 0) continue;
+      candles.push({ time: ts, open, high, low, close, volume, avg });
+    }
+
+    if (candles.length === 0) {
+      throw new Error(`Empty Eastmoney trends for ${stock.eastmoneySecid}`);
+    }
+
+    quote.sparkline = candles.slice(-30).map((c) => c.close);
+    return {
+      stock,
+      quote,
+      timeframe,
+      candles,
+      provider: 'eastmoney',
+      isIntraday: true,
+    };
+  }
+
+  // Historical K-line via HTTP (verified working 200 OK!)
+  let klt = '101'; // daily
+  let lmt = 120;
+  let isIntraday = false;
+
+  switch (timeframe) {
+    case '15m':
+      klt = '15';
+      lmt = 180;
+      isIntraday = true;
+      break;
+    case '1H':
+      klt = '60';
+      lmt = 180;
+      isIntraday = true;
+      break;
+    case '1M':
+      klt = '101';
+      lmt = 25;
+      break;
+    case '3M':
+      klt = '101';
+      lmt = 66;
+      break;
+    case '6M':
+      klt = '101';
+      lmt = 132;
+      break;
+    case 'YTD': {
+      klt = '101';
+      const now = new Date();
+      const start = new Date(now.getFullYear(), 0, 1);
+      lmt = Math.max(15, Math.ceil((now.getTime() - start.getTime()) / (86400 * 1000)));
+      break;
+    }
+    case '1Y':
+      klt = '101';
+      lmt = 252;
+      break;
+    case '5Y':
+      klt = '102'; // weekly
+      lmt = 265;
+      break;
+    case 'MAX':
+      klt = '103'; // monthly
+      lmt = 400;
+      break;
+  }
+
+  const klineUrl = `http://push2his.eastmoney.com/api/qt/stock/kline/get?secid=${encodeURIComponent(
+    stock.eastmoneySecid
+  )}&ut=${EASTMONEY_UT}&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61&klt=${klt}&fqt=1&end=20500101&lmt=${lmt}`;
+
+  const [res, quote] = await Promise.all([
+    fetchJson<any>(klineUrl, 7000, { Referer: 'https://quote.eastmoney.com/' }),
+    quotePromise,
+  ]);
+
+  const klines: string[] = res?.data?.klines || [];
+  const candles: CandlePoint[] = [];
+  let lastTs = -1;
+
+  for (const row of klines) {
+    const parts = row.split(',');
+    if (parts.length < 6) continue;
+    const ts = parseEastmoneyTimestamp(parts[0]);
+    if (ts <= lastTs) continue;
+    lastTs = ts;
+    // Eastmoney order: date, open, close, high, low, volume
+    const open = toNum(parts[1]);
+    const close = toNum(parts[2]);
+    const high = toNum(parts[3]);
+    const low = toNum(parts[4]);
+    const volume = toNum(parts[5]);
+    if (close <= 0) continue;
+    candles.push({
+      time: ts,
+      open,
+      high: Math.max(high, open, close),
+      low: Math.min(low, open, close),
+      close,
+      volume,
+    });
+  }
+
+  if (candles.length === 0) {
+    throw new Error(`Empty Eastmoney klines for ${stock.eastmoneySecid}`);
+  }
+
+  quote.sparkline = candles.slice(-30).map((c) => c.close);
+  return {
+    stock,
+    quote,
+    timeframe,
+    candles,
+    provider: 'eastmoney',
+    isIntraday,
+  };
+}
+
+export async function getChartData(
+  stock: StockIdentifier,
+  timeframe: Timeframe,
+  source: DataSourceMode = 'auto'
+): Promise<StockChartResponse> {
+  const tryEastmoney = async () => getEastmoneyChart(stock, timeframe);
+  const tryYahoo = async () => {
+    const { range, interval, isIntraday } = getYahooRangeAndInterval(timeframe);
+    const result = await fetchYahooChartRaw(stock.yahooSymbol, range, interval);
+    const parsed = parseYahooResult(stock, result, timeframe, isIntraday);
+    // Enrich with Eastmoney fundamentals (PE/PB/MarketCap/TurnoverRate) in background if available
+    if (stock.eastmoneySecid && source === 'auto') {
+      try {
+        const emQuote = await getEastmoneyQuote(stock);
+        if (emQuote.prevClose > 0) {
+          parsed.quote.prevClose = emQuote.prevClose;
+          parsed.quote.change = emQuote.change;
+          parsed.quote.changePercent = emQuote.changePercent;
+        }
+        parsed.quote.marketCap = parsed.quote.marketCap ?? emQuote.marketCap;
+        parsed.quote.peRatio = parsed.quote.peRatio ?? emQuote.peRatio;
+        parsed.quote.pbRatio = parsed.quote.pbRatio ?? emQuote.pbRatio;
+        parsed.quote.turnoverRate = parsed.quote.turnoverRate ?? emQuote.turnoverRate;
+        parsed.quote.amount = parsed.quote.amount ?? emQuote.amount;
+      } catch {
+        // Optional enrichment failure is fine
+      }
+    }
+    return parsed;
+  };
+
+  if (source === 'eastmoney') {
+    try {
+      return await tryEastmoney();
+    } catch {
+      return await tryYahoo();
+    }
+  }
+  if (source === 'yahoo') {
+    try {
+      return await tryYahoo();
+    } catch {
+      return await tryEastmoney();
+    }
+  }
+
+  // Smart Auto Routing:
+  // For CN A-shares & HK stocks with Eastmoney secid, try Eastmoney first (faster + richer fundamentals + 1m intraday), fallback to Yahoo.
+  // For US & Global stocks, try Yahoo first (includes 52W range, exact US session), fallback to Eastmoney!
+  const preferEastmoney =
+    Boolean(stock.eastmoneySecid) &&
+    (stock.market === 'SH' || stock.market === 'SZ' || stock.market === 'BJ' || stock.market === 'HK');
+
+  if (preferEastmoney) {
+    try {
+      return await tryEastmoney();
+    } catch {
+      return await tryYahoo();
+    }
+  } else {
+    try {
+      return await tryYahoo();
+    } catch {
+      if (stock.eastmoneySecid) {
+        return await tryEastmoney();
+      }
+      throw new Error(`Failed to fetch chart data for ${stock.symbol}`);
+    }
+  }
+}
+
+export async function getQuote(
+  stock: StockIdentifier,
+  source: DataSourceMode = 'auto'
+): Promise<StockQuote> {
+  if (source === 'eastmoney' && stock.eastmoneySecid) {
+    try {
+      return await getEastmoneyQuote(stock);
+    } catch {
+      // fallback below
+    }
+  }
+  if (source !== 'yahoo' && stock.eastmoneySecid) {
+    try {
+      return await getEastmoneyQuote(stock);
+    } catch {
+      // fallback below
+    }
+  }
+  const result = await fetchYahooChartRaw(stock.yahooSymbol, '5d', '1d');
+  return parseYahooResult(stock, result, '5D', false).quote;
+}
+
+export async function getBatchQuotes(
+  stocks: StockIdentifier[],
+  source: DataSourceMode = 'auto',
+  includeSparkline = true
+): Promise<Record<string, StockQuote>> {
+  const quotes: Record<string, StockQuote> = {};
+  if (stocks.length === 0) return quotes;
+
+  const withEm = source !== 'yahoo' ? stocks.filter((s) => Boolean(s.eastmoneySecid)) : [];
+  const remaining: StockIdentifier[] = [];
+
+  // 1. Ultra-fast single-request batch quote via Eastmoney ulist.np
+  if (withEm.length > 0) {
+    try {
+      const secids = withEm.map((s) => s.eastmoneySecid!).join(',');
+      const url = `https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&invt=2&fields=f2,f3,f4,f5,f6,f12,f13,f14,f15,f16,f17,f18&secids=${encodeURIComponent(
+        secids
+      )}`;
+      const res = await fetchJson<any>(url, 6000);
+      const diff: any[] = res?.data?.diff || [];
+      const bySecid = new Map<string, any>();
+      for (const item of diff) {
+        const key = `${item.f13}.${item.f12}`;
+        bySecid.set(key, item);
+      }
+
+      for (const s of withEm) {
+        const d = bySecid.get(s.eastmoneySecid!);
+        if (d && (toOptionalNum(d.f2) !== undefined || toOptionalNum(d.f18) !== undefined)) {
+          const prevClose = toNum(d.f18);
+          const price = toOptionalNum(d.f2) ?? prevClose;
+          const change = toOptionalNum(d.f4) ?? Number((price - prevClose).toFixed(4));
+          const changePercent =
+            toOptionalNum(d.f3) ?? (prevClose > 0 ? Number(((change / prevClose) * 100).toFixed(2)) : 0);
+          quotes[s.id] = {
+            ...s,
+            price,
+            prevClose,
+            open: toOptionalNum(d.f17) ?? price,
+            high: toOptionalNum(d.f15) ?? price,
+            low: toOptionalNum(d.f16) ?? price,
+            change,
+            changePercent,
+            volume: toNum(d.f5),
+            amount: toOptionalNum(d.f6),
+            timestamp: Date.now(),
+            provider: 'eastmoney',
+          };
+        } else {
+          remaining.push(s);
+        }
+      }
+    } catch {
+      remaining.push(...withEm);
+    }
+  }
+
+  for (const s of stocks) {
+    if (!quotes[s.id] && !remaining.some((r) => r.id === s.id)) {
+      remaining.push(s);
+    }
+  }
+
+  // 2. Fallback / Yahoo stocks fetched concurrently (also gives sparklines!)
+  if (remaining.length > 0) {
+    await Promise.allSettled(
+      remaining.map(async (s) => {
+        try {
+          const result = await fetchYahooChartRaw(s.yahooSymbol, '5d', '1h');
+          quotes[s.id] = parseYahooResult(s, result, '5D', true).quote;
+        } catch {
+          // ignore individual failure
+        }
+      })
+    );
+  }
+
+  // 3. Lightweight sparkline hydration for stocks missing sparkline (best effort, bounded concurrency)
+  if (includeSparkline) {
+    const needSpark = stocks.filter((s) => quotes[s.id] && !quotes[s.id].sparkline?.length).slice(0, 12);
+    await Promise.allSettled(
+      needSpark.map(async (s) => {
+        try {
+          const result = await fetchYahooChartRaw(s.yahooSymbol, '5d', '60m');
+          const closes: Array<number | null> = result.indicators?.quote?.[0]?.close || [];
+          const valid = closes.filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+          if (valid.length >= 2) {
+            quotes[s.id].sparkline = valid.slice(-24);
+          }
+        } catch {
+          // Optional sparkline
+        }
+      })
+    );
+  }
+
+  return quotes;
+}
+
+export async function getMarketIndices(source: DataSourceMode = 'auto'): Promise<StockQuote[]> {
+  const map = await getBatchQuotes(MARKET_INDICES, source, false);
+  return MARKET_INDICES.map((idx) => map[idx.id]).filter((q): q is StockQuote => Boolean(q));
+}
+
+async function fetchYahooNews(query: string): Promise<StockNewsItem[]> {
+  const url = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(
+    query
+  )}&quotesCount=1&newsCount=12`;
+  const data = await fetchJson<any>(url, 6500);
+  const items: any[] = data?.news || [];
+  return items
+    .filter((n) => n && n.title && n.link)
+    .map((n) => ({
+      id: String(n.uuid || n.link),
+      title: String(n.title).trim(),
+      publisher: String(n.publisher || 'Yahoo Finance').trim(),
+      link: String(n.link).trim(),
+      publishedAt:
+        typeof n.providerPublishTime === 'number' ? n.providerPublishTime * 1000 : Date.now(),
+    }));
+}
+
+async function fetchEastmoneyNews(keyword: string): Promise<StockNewsItem[]> {
+  const payload = {
+    uid: '',
+    keyword,
+    type: ['cmsArticleWebOld'],
+    client: 'web',
+    clientType: 'web',
+    clientVersion: 'curr',
+    param: {
+      cmsArticleWebOld: {
+        searchScope: 'default',
+        sort: 'default',
+        pageIndex: 1,
+        pageSize: 12,
+        preTag: '',
+        postTag: '',
+      },
+    },
+  };
+  const url = `https://search-api-web.eastmoney.com/search/jsonp?cb=j&param=${encodeURIComponent(
+    JSON.stringify(payload)
+  )}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6500);
+  try {
+    const res = await platformFetch(url, {
+      headers: {
+        'User-Agent': USER_AGENT,
+        Referer: 'https://so.eastmoney.com/',
+      },
+      signal: controller.signal,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const text = await res.text();
+    const jsonStr = text.replace(/^[^(]*\(/, '').replace(/\)\s*;?\s*$/, '');
+    const parsed = JSON.parse(jsonStr);
+    const list: any[] = parsed?.result?.cmsArticleWebOld || [];
+    return list
+      .filter((item) => item && item.title && item.url)
+      .map((item) => {
+        const cleanTitle = String(item.title).replace(/<[^>]+>/g, '').trim();
+        const cleanSummary = item.content
+          ? String(item.content).replace(/<[^>]+>/g, '').trim().slice(0, 140)
+          : undefined;
+        const parsedTime = item.date ? Date.parse(String(item.date).replace(' ', 'T') + '+08:00') : Date.now();
+        return {
+          id: String(item.code || item.url),
+          title: cleanTitle,
+          publisher: String(item.mediaName || 'Eastmoney').trim(),
+          link: String(item.url).trim(),
+          publishedAt: Number.isFinite(parsedTime) ? parsedTime : Date.now(),
+          summary: cleanSummary,
+        };
+      });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function getStockNews(
+  stock: StockIdentifier,
+  lang: LanguageCode = 'en'
+): Promise<StockNewsItem[]> {
+  const isCNStock = stock.market === 'SH' || stock.market === 'SZ' || stock.market === 'BJ';
+  const preferChinese = lang === 'zh-CN' || lang === 'zh-TW';
+
+  // For CN A-shares or Chinese-locale CN/HK stocks, try Eastmoney news first
+  if (isCNStock || (preferChinese && stock.market === 'HK')) {
+    try {
+      const em = await fetchEastmoneyNews(stock.symbol);
+      if (em.length > 0) return em;
+    } catch {
+      // fall through to Yahoo
+    }
+  }
+
+  // Try Yahoo News by clean ticker (without exchange suffix for non-US stocks) or company name
+  const candidates: string[] = [];
+  if (stock.market === 'US' && !stock.symbol.startsWith('^')) {
+    candidates.push(stock.symbol);
+  }
+  const cleanName = stock.name
+    .replace(/\b(Inc\.?|Corp\.?|Corporation|Ltd\.?|Limited|plc|SE|Holding|Holdings)\b/gi, '')
+    .trim();
+  if (cleanName && !candidates.includes(cleanName)) {
+    candidates.push(cleanName);
+  }
+  const baseTicker = stock.symbol.split('.')[0].replace(/^\^/, '');
+  if (baseTicker && !candidates.includes(baseTicker)) {
+    candidates.push(baseTicker);
+  }
+
+  for (const q of candidates) {
+    try {
+      const news = await fetchYahooNews(q);
+      if (news.length > 0) return news;
+    } catch {
+      // try next candidate
+    }
+  }
+
+  // Last resort for Chinese UI on global stocks: Eastmoney news by symbol
+  if (preferChinese) {
+    try {
+      return await fetchEastmoneyNews(baseTicker || stock.name);
+    } catch {
+      return [];
+    }
+  }
+
+  return [];
+}
+
+/**
+ * Returns live exchange rates expressed as units of 1 USD -> target currency
+ * (e.g., { USD: 1, CNY: 7.2, JPY: 155, EUR: 0.92, GBP: 0.78, HKD: 7.8, TWD: 32.5, KRW: 1380, CHF: 0.88 })
+ */
+let cachedFx: { ts: number; rates: Record<string, number> } | null = null;
+
+export async function getFxRatesToUSD(): Promise<Record<string, number>> {
+  if (cachedFx && Date.now() - cachedFx.ts < 5 * 60 * 1000) {
+    return cachedFx.rates;
+  }
+
+  const fallback: Record<string, number> = {
+    USD: 1,
+    CNY: 7.15,
+    HKD: 7.8,
+    EUR: 0.92,
+    GBP: 0.78,
+    GBp: 78.0,
+    JPY: 154.0,
+    TWD: 32.5,
+    KRW: 1380.0,
+    CHF: 0.88,
+  };
+
+  const pairs: Array<{ sym: string; code: string; invert?: boolean }> = [
+    { sym: 'USDCNY=X', code: 'CNY' },
+    { sym: 'USDHKD=X', code: 'HKD' },
+    { sym: 'USDJPY=X', code: 'JPY' },
+    { sym: 'USDTWD=X', code: 'TWD' },
+    { sym: 'USDKRW=X', code: 'KRW' },
+    { sym: 'USDCHF=X', code: 'CHF' },
+    { sym: 'EURUSD=X', code: 'EUR', invert: true },
+    { sym: 'GBPUSD=X', code: 'GBP', invert: true },
+  ];
+
+  const rates: Record<string, number> = { ...fallback };
+
+  await Promise.allSettled(
+    pairs.map(async (p) => {
+      try {
+        const res = await fetchYahooChartRaw(p.sym, '1d', '1d');
+        const price = toOptionalNum(res?.meta?.regularMarketPrice);
+        if (price && price > 0) {
+          rates[p.code] = p.invert ? 1 / price : price;
+        }
+      } catch {
+        // retain fallback rate
+      }
+    })
+  );
+
+  rates.GBp = rates.GBP * 100;
+  rates.RMB = rates.CNY;
+  cachedFx = { ts: Date.now(), rates };
+  return rates;
+}

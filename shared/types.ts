@@ -1,0 +1,415 @@
+export type MarketCode =
+  | 'US'
+  | 'UK'
+  | 'EU'
+  | 'JP'
+  | 'KR'
+  | 'TW'
+  | 'HK'
+  | 'SH'
+  | 'SZ'
+  | 'BJ'
+  | 'GLOBAL';
+
+export type DataSourceMode = 'auto' | 'eastmoney' | 'yahoo';
+
+export type LanguageCode =
+  | 'en'
+  | 'zh-CN'
+  | 'zh-TW'
+  | 'ja'
+  | 'ko'
+  | 'de'
+  | 'fr'
+  | 'es'
+  | 'pt'
+  | 'ru';
+
+export type ColorScheme = 'cn' | 'us';
+
+export type AppearanceMode = 'system' | 'light' | 'dark';
+export type ResolvedAppearance = 'light' | 'dark';
+
+export type PortfolioCurrency = 'USD' | 'CNY' | 'EUR' | 'JPY' | 'HKD' | 'GBP';
+
+export type GlassTheme =
+  | 'minimal-slate'
+  | 'system-graphite'
+  | 'system-nordic'
+  | 'system-paper'
+  | 'system-sage'
+  | 'system-midnight'
+  | 'vivid-prism'
+  | 'vivid-aurora'
+  | 'vivid-glacier'
+  | 'vivid-champagne';
+
+export type GlassMaterial = 'clear' | 'balanced' | 'frosted';
+
+export type AccentPreset = 'auto' | 'blue' | 'emerald' | 'amber' | 'violet' | 'rose' | 'slate';
+
+export type ChartStyle =
+  | 'candlestick'
+  | 'hollow-candlestick'
+  | 'heikin-ashi'
+  | 'bar'
+  | 'hlc-ribbon'
+  | 'line'
+  | 'curved-line'
+  | 'area'
+  | 'baseline'
+  | 'step-line'
+  | 'histogram';
+
+export type Timeframe =
+  | '1D'
+  | '5D'
+  | '15m'
+  | '1H'
+  | '1M'
+  | '3M'
+  | '6M'
+  | 'YTD'
+  | '1Y'
+  | '5Y'
+  | 'MAX';
+
+export type OverlayIndicator = 'MA' | 'EMA' | 'BOLL' | 'VWAP';
+
+export type SubIndicator = 'VOL' | 'MACD' | 'RSI' | 'KDJ';
+
+export interface StockIdentifier {
+  id: string;
+  symbol: string;
+  yahooSymbol: string;
+  eastmoneySecid?: string;
+  name: string;
+  i18nKey?: string;
+  market: MarketCode;
+  exchange: string;
+  currency?: string;
+  assetType?: string;
+}
+
+export interface StockQuote extends StockIdentifier {
+  price: number;
+  prevClose: number;
+  open: number;
+  high: number;
+  low: number;
+  change: number;
+  changePercent: number;
+  volume: number;
+  amount?: number;
+  marketCap?: number;
+  peRatio?: number;
+  pbRatio?: number;
+  turnoverRate?: number;
+  fiftyTwoWeekHigh?: number;
+  fiftyTwoWeekLow?: number;
+  timestamp: number;
+  provider: 'eastmoney' | 'yahoo' | 'tencent';
+  sparkline?: number[];
+}
+
+export interface CandlePoint {
+  time: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  avg?: number;
+}
+
+export interface StockChartResponse {
+  stock: StockIdentifier;
+  quote: StockQuote;
+  timeframe: Timeframe;
+  candles: CandlePoint[];
+  provider: 'eastmoney' | 'yahoo';
+  isIntraday: boolean;
+}
+
+export interface StockNewsItem {
+  id: string;
+  title: string;
+  publisher: string;
+  link: string;
+  publishedAt: number;
+  summary?: string;
+}
+
+export interface WatchlistGroup {
+  id: string;
+  name: string;
+  createdAt: number;
+}
+
+export interface FavoriteStock extends StockIdentifier {
+  addedAt: number;
+  pinned?: boolean;
+  note?: string;
+  groupIds?: string[];
+}
+
+export interface PriceAlert {
+  id: string;
+  stockId: string;
+  symbol: string;
+  name: string;
+  currency?: string;
+  condition: 'above' | 'below';
+  targetPrice: number;
+  enabled: boolean;
+  triggered: boolean;
+  triggeredAt?: number;
+  createdAt: number;
+}
+
+export interface StockPosition {
+  stockId: string;
+  shares: number;
+  avgCost: number;
+  updatedAt: number;
+  accountId?: string;
+  accountName?: string;
+  source?: 'manual' | 'alpaca' | 'ibkr-flex' | 'local-bridge' | 'csv';
+  stockSnapshot?: StockIdentifier;
+}
+
+export type BrokerProvider = 'alpaca' | 'ibkr-flex' | 'local-bridge';
+
+export interface BrokerConnectionSummary {
+  id: string;
+  provider: BrokerProvider;
+  accountName: string;
+  paper?: boolean;
+  maskedCredential: string;
+  queryId?: string;
+  bridgeUrl?: string;
+  lastSyncedAt?: number;
+  lastSyncCount?: number;
+  lastError?: string;
+  createdAt: number;
+}
+
+export interface BrokerConnectionInput {
+  id?: string;
+  provider: BrokerProvider;
+  accountName: string;
+  apiKey?: string;
+  apiSecret?: string;
+  paper?: boolean;
+  flexToken?: string;
+  queryId?: string;
+  bridgeUrl?: string;
+  bridgeToken?: string;
+}
+
+export interface BrokerSyncResult {
+  ok: boolean;
+  connection: BrokerConnectionSummary;
+  importedCount: number;
+  positions: StockPosition[];
+  stocks: StockIdentifier[];
+  error?: string;
+}
+
+export interface JournalEntry {
+  id: string;
+  stockId: string;
+  symbol: string;
+  action: 'buy' | 'sell' | 'note';
+  price?: number;
+  shares?: number;
+  note: string;
+  createdAt: number;
+}
+
+export interface CustomPriceLine {
+  id: string;
+  stockId: string;
+  price: number;
+  label?: string;
+  color: string;
+  createdAt: number;
+}
+
+export interface WindowBoundsState {
+  x?: number;
+  y?: number;
+  width: number;
+  height: number;
+  isMaximized?: boolean;
+}
+
+export type WorkspaceViewMode = 'chart' | 'split-2' | 'split-4' | 'grid' | 'heatmap' | 'portfolio';
+
+export interface CompareSeriesData {
+  stock: StockIdentifier;
+  color: string;
+  candles: CandlePoint[];
+  periodChangePct: number;
+}
+
+export interface AppSettings {
+  language: LanguageCode;
+  appearance: AppearanceMode;
+  theme: GlassTheme;
+  glassMaterial?: GlassMaterial;
+  accentPreset?: AccentPreset;
+  colorScheme: ColorScheme;
+  dataSource: DataSourceMode;
+  refreshIntervalSec: number;
+  defaultChartStyle: ChartStyle;
+  defaultTimeframe: Timeframe;
+  // Companion desktop & portfolio features
+  closeToTray: boolean;
+  launchAtLogin: boolean;
+  startMinimized: boolean;
+  globalHotkeyEnabled: boolean;
+  baseCurrency: PortfolioCurrency;
+  privacyMode: boolean;
+  autoCheckUpdates?: boolean;
+  githubUpdateRepo?: string;
+  onboardingCompleted?: boolean;
+}
+
+export interface StorageLocationInfo {
+  currentPath: string;
+  defaultPath: string;
+  isCustom: boolean;
+}
+
+export type UpdateStage =
+  | 'idle'
+  | 'checking'
+  | 'available'
+  | 'up-to-date'
+  | 'downloading'
+  | 'downloaded'
+  | 'error'
+  | 'unconfigured';
+
+export interface UpdateStatus {
+  stage: UpdateStage;
+  currentVersion: string;
+  latestVersion?: string;
+  releaseName?: string;
+  releaseNotes?: string;
+  releaseUrl?: string;
+  publishedAt?: string;
+  assetName?: string;
+  assetSize?: number;
+  downloadUrl?: string;
+  expectedSha512?: string;
+  sha512Verified?: boolean;
+  downloadedFilePath?: string;
+  progressPercent?: number;
+  transferredBytes?: number;
+  totalBytes?: number;
+  bytesPerSecond?: number;
+  repo?: string;
+  checkedAt?: number;
+  error?: string;
+}
+
+export interface BackupPayload {
+  version: number;
+  exportedAt: number;
+  favorites: FavoriteStock[];
+  groups: WatchlistGroup[];
+  positions: Record<string, StockPosition>;
+  alerts: PriceAlert[];
+  journal?: JournalEntry[];
+  settings?: Partial<AppSettings>;
+}
+
+export interface ElectronStockAPI {
+  searchStocks: (query: string, source?: DataSourceMode) => Promise<StockIdentifier[]>;
+  getQuote: (stock: StockIdentifier, source?: DataSourceMode) => Promise<StockQuote>;
+  getBatchQuotes: (stocks: StockIdentifier[], source?: DataSourceMode) => Promise<Record<string, StockQuote>>;
+  getChartData: (
+    stock: StockIdentifier,
+    timeframe: Timeframe,
+    source?: DataSourceMode
+  ) => Promise<StockChartResponse>;
+  getStockNews: (stock: StockIdentifier, lang: LanguageCode) => Promise<StockNewsItem[]>;
+  getFxRatesToUSD: () => Promise<Record<string, number>>;
+  getPopularStocks: () => Promise<StockIdentifier[]>;
+  getMarketIndices: (source?: DataSourceMode) => Promise<StockQuote[]>;
+
+  getFavorites: () => Promise<FavoriteStock[]>;
+  saveFavorites: (favorites: FavoriteStock[]) => Promise<void>;
+  getGroups: () => Promise<WatchlistGroup[]>;
+  saveGroups: (groups: WatchlistGroup[]) => Promise<void>;
+  getAlerts: () => Promise<PriceAlert[]>;
+  saveAlerts: (alerts: PriceAlert[]) => Promise<void>;
+  getPositions: () => Promise<Record<string, StockPosition>>;
+  savePositions: (positions: Record<string, StockPosition>) => Promise<void>;
+  getDrawings: () => Promise<Record<string, CustomPriceLine[]>>;
+  saveDrawings: (drawings: Record<string, CustomPriceLine[]>) => Promise<void>;
+  getJournal: () => Promise<JournalEntry[]>;
+  saveJournal: (entries: JournalEntry[]) => Promise<void>;
+  getRecentStocks: () => Promise<StockIdentifier[]>;
+  saveRecentStocks: (stocks: StockIdentifier[]) => Promise<void>;
+
+  // Read-only broker sync & statement import
+  listBrokerConnections: () => Promise<BrokerConnectionSummary[]>;
+  saveBrokerConnection: (input: BrokerConnectionInput) => Promise<BrokerConnectionSummary>;
+  deleteBrokerConnection: (id: string) => Promise<void>;
+  syncBrokerConnection: (id: string) => Promise<BrokerSyncResult>;
+  importStatementFile: () => Promise<{ loaded: boolean; filename?: string; content?: string }>;
+
+  // Relocatable user data storage directory
+  getStorageLocation: () => Promise<StorageLocationInfo>;
+  openStorageFolder: () => Promise<boolean>;
+  changeStorageLocation: () => Promise<{
+    changed: boolean;
+    info: StorageLocationInfo;
+    error?: string;
+  }>;
+  resetStorageLocation: () => Promise<StorageLocationInfo>;
+
+  getSettings: () => Promise<AppSettings>;
+  saveSettings: (settings: AppSettings) => Promise<void>;
+  getSystemAppearance: () => Promise<ResolvedAppearance>;
+  onSystemAppearanceChange: (callback: (mode: ResolvedAppearance) => void) => () => void;
+
+  // Live background sync events (between main process monitor, main window, and mini-widget)
+  onBackgroundQuotes: (callback: (quotes: Record<string, StockQuote>) => void) => () => void;
+  onAlertsUpdated: (callback: (alerts: PriceAlert[]) => void) => () => void;
+  onSettingsUpdated: (callback: (settings: AppSettings) => void) => () => void;
+  onSelectStockFromSystem: (callback: (stock: StockIdentifier) => void) => () => void;
+
+  // Mini floating desktop widget controls
+  toggleMiniWidget: () => Promise<boolean>;
+  isMiniWidgetOpen: () => Promise<boolean>;
+  resizeMiniWidget: (width: number, height: number) => Promise<void>;
+  setMiniWidgetOpacity: (opacity: number) => Promise<void>;
+  openStockInMain: (stock: StockIdentifier) => Promise<void>;
+
+  notifyDesktop: (title: string, body: string) => Promise<void>;
+  openExternalUrl: (url: string) => Promise<void>;
+  exportCsvFile: (csvContent: string, defaultName: string) => Promise<{ saved: boolean; filePath?: string }>;
+  exportBackupJson: (jsonContent: string) => Promise<{ saved: boolean; filePath?: string }>;
+  importBackupJson: () => Promise<{ loaded: boolean; content?: string }>;
+
+  // GitHub Releases Auto-Updater
+  getUpdateStatus: () => Promise<UpdateStatus>;
+  checkForUpdates: (repoOverride?: string) => Promise<UpdateStatus>;
+  downloadUpdate: () => Promise<UpdateStatus>;
+  cancelUpdateDownload: () => Promise<void>;
+  installUpdateAndRestart: () => Promise<boolean>;
+  onUpdateStatus: (callback: (status: UpdateStatus) => void) => () => void;
+
+  windowMinimize: () => Promise<void>;
+  windowMaximizeToggle: () => Promise<boolean>;
+  windowClose: () => Promise<void>;
+  windowQuitApp: () => Promise<void>;
+  windowIsMaximized: () => Promise<boolean>;
+  windowSetAlwaysOnTop: (flag: boolean) => Promise<boolean>;
+  onWindowStateChange: (callback: (isMaximized: boolean) => void) => () => void;
+  saveChartImage: (dataUrl: string, defaultName: string) => Promise<{ saved: boolean; filePath?: string }>;
+}

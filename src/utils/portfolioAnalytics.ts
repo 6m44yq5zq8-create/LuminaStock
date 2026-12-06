@@ -1,0 +1,566 @@
+import type {
+  CandlePoint,
+  MarketCode,
+  PortfolioCurrency,
+  StockIdentifier,
+  StockPosition,
+  StockQuote,
+} from '../../shared/types';
+import { normalizeBrokerSymbol } from '../../shared/symbolNormalizer';
+
+export interface HoldingAnalyticsRow {
+  stock: StockIdentifier;
+  position: StockPosition;
+  accountName: string;
+  price: number;
+  prevClose: number;
+  currency: string;
+  fxFactor: number;
+  marketValueBase: number;
+  costValueBase: number;
+  totalPnlBase: number;
+  totalPnlPct: number;
+  todayPnlBase: number;
+  weightPct: number;
+}
+
+export interface AllocationSlice {
+  key: string;
+  label: string;
+  valueBase: number;
+  weightPct: number;
+  color: string;
+  stock?: StockIdentifier;
+}
+
+export interface PortfolioSummary {
+  rows: HoldingAnalyticsRow[];
+  accounts: string[];
+  totalValueBase: number;
+  totalCostBase: number;
+  totalPnlBase: number;
+  totalPnlPct: number;
+  todayPnlBase: number;
+  hhiIndex: number;
+  concentrationRating: 'low' | 'moderate' | 'high';
+  top3WeightPct: number;
+  byHolding: AllocationSlice[];
+  byMarket: AllocationSlice[];
+  byCurrency: AllocationSlice[];
+}
+
+export interface EquityCurvePoint {
+  time: number;
+  value: number;
+}
+
+export interface EquityCurveResult {
+  portfolioSeries: EquityCurvePoint[];
+  benchmarkSeries: EquityCurvePoint[];
+  portfolioReturnPct: number | null;
+  benchmarkReturnPct: number | null;
+  alphaPct: number | null;
+  annualizedVolPct: number | null;
+  maxDrawdownPct: number;
+  returnVolRatio: number | null;
+}
+
+export interface CorrelationMatrixResult {
+  symbols: string[];
+  stockIds: string[];
+  matrix: Array<Array<number | null>>;
+  avgPairwiseCorr: number | null;
+}
+
+export interface RebalanceRow {
+  row: HoldingAnalyticsRow;
+  targetWeightPct: number;
+  targetValueBase: number;
+  deltaValueBase: number;
+  deltaShares: number;
+  action: 'buy' | 'sell' | 'hold';
+}
+
+const SLICE_PALETTE = [
+  '#0071e3',
+  '#10b981',
+  '#f59e0b',
+  '#8b5cf6',
+  '#ec4899',
+  '#06b6d4',
+  '#6366f1',
+  '#f97316',
+  '#14b8a6',
+  '#64748b',
+];
+
+function getFxFactor(
+  fromCurrency: string,
+  baseCurrency: PortfolioCurrency,
+  fxRates: Record<string, number>
+): number {
+  const fromRate = fxRates[fromCurrency] || 1;
+  const toRate = fxRates[baseCurrency] || 1;
+  return toRate / fromRate;
+}
+
+function resolveStockMeta(
+  stockId: string,
+  position: StockPosition,
+  stocksMap: Map<string, StockIdentifier>,
+  quote?: StockQuote
+): StockIdentifier {
+  if (quote) return quote;
+  const known = stocksMap.get(stockId);
+  if (known) return known;
+  if (position.stockSnapshot) return position.stockSnapshot;
+  const colonIdx = stockId.indexOf(':');
+  const hintMarket = colonIdx > 0 ? (stockId.slice(0, colonIdx) as MarketCode) : undefined;
+  const rawSym = colonIdx > 0 ? stockId.slice(colonIdx + 1) : stockId;
+  return normalizeBrokerSymbol(rawSym, hintMarket);
+}
+
+/**
+ * Computes institutional portfolio KPIs, HHI concentration, and allocations in baseCurrency.
+ */
+export function computePortfolioSummary(
+  positions: Record<string, StockPosition>,
+  stocksMap: Map<string, StockIdentifier>,
+  quotes: Record<string, StockQuote>,
+  fxRates: Record<string, number>,
+  baseCurrency: PortfolioCurrency,
+  accountFilter = 'all'
+): PortfolioSummary {
+  const allValid = Object.values(positions).filter(
+    (p) => p && Number.isFinite(p.shares) && p.shares > 0 && Number.isFinite(p.avgCost) && p.avgCost > 0
+  );
+
+  const accountsSet = new Set<string>();
+  for (const p of allValid) {
+    accountsSet.add(p.accountName?.trim() || 'Manual');
+  }
+
+  const filtered =
+    accountFilter === 'all'
+      ? allValid
+      : allValid.filter((p) => (p.accountName?.trim() || 'Manual') === accountFilter);
+
+  const preliminary: Omit<HoldingAnalyticsRow, 'weightPct'>[] = [];
+  let totalValueBase = 0;
+  let totalCostBase = 0;
+  let todayPnlBase = 0;
+
+  for (const pos of filtered) {
+    const q = quotes[pos.stockId];
+    const stock = resolveStockMeta(pos.stockId, pos, stocksMap, q);
+    const currency = q?.currency || stock.currency || 'USD';
+    const fxFactor = getFxFactor(currency, baseCurrency, fxRates);
+
+    const price = q && Number.isFinite(q.price) && q.price > 0 ? q.price : pos.avgCost;
+    const prevClose = q && Number.isFinite(q.prevClose) && q.prevClose > 0 ? q.prevClose : price;
+    const marketValueBase = pos.shares * price * fxFactor;
+    const costValueBase = pos.shares * pos.avgCost * fxFactor;
+    const totalPnlBase = marketValueBase - costValueBase;
+    const totalPnlPct = costValueBase > 0 ? (totalPnlBase / costValueBase) * 100 : 0;
+    const todayDeltaBase = q ? pos.shares * q.change * fxFactor : 0;
+
+    totalValueBase += marketValueBase;
+    totalCostBase += costValueBase;
+    todayPnlBase += todayDeltaBase;
+
+    preliminary.push({
+      stock,
+      position: pos,
+      accountName: pos.accountName?.trim() || 'Manual',
+      price,
+      prevClose,
+      currency,
+      fxFactor,
+      marketValueBase,
+      costValueBase,
+      totalPnlBase,
+      totalPnlPct,
+      todayPnlBase: todayDeltaBase,
+    });
+  }
+
+  preliminary.sort((a, b) => b.marketValueBase - a.marketValueBase);
+
+  const rows: HoldingAnalyticsRow[] = preliminary.map((item) => ({
+    ...item,
+    weightPct: totalValueBase > 0 ? (item.marketValueBase / totalValueBase) * 100 : 0,
+  }));
+
+  // Herfindahl-Hirschman Index (0..10000) & Top-3 Concentration
+  let hhiIndex = 0;
+  let top3WeightPct = 0;
+  rows.forEach((r, idx) => {
+    hhiIndex += r.weightPct * r.weightPct;
+    if (idx < 3) top3WeightPct += r.weightPct;
+  });
+  hhiIndex = Math.round(hhiIndex);
+  const concentrationRating =
+    hhiIndex >= 3200 ? 'high' : hhiIndex >= 1800 ? 'moderate' : 'low';
+
+  const byHolding: AllocationSlice[] = rows.slice(0, 9).map((r, i) => ({
+    key: r.stock.id,
+    label: r.stock.symbol,
+    valueBase: r.marketValueBase,
+    weightPct: r.weightPct,
+    color: SLICE_PALETTE[i % SLICE_PALETTE.length],
+    stock: r.stock,
+  }));
+  if (rows.length > 9) {
+    const restVal = rows.slice(9).reduce((acc, r) => acc + r.marketValueBase, 0);
+    const restPct = rows.slice(9).reduce((acc, r) => acc + r.weightPct, 0);
+    byHolding.push({
+      key: 'others',
+      label: 'Others',
+      valueBase: restVal,
+      weightPct: restPct,
+      color: '#94a3b8',
+    });
+  }
+
+  const marketAgg = new Map<string, number>();
+  const currencyAgg = new Map<string, number>();
+  for (const r of rows) {
+    marketAgg.set(r.stock.market, (marketAgg.get(r.stock.market) || 0) + r.marketValueBase);
+    const ccyLabel = r.currency === 'GBp' ? 'GBP' : r.currency;
+    currencyAgg.set(ccyLabel, (currencyAgg.get(ccyLabel) || 0) + r.marketValueBase);
+  }
+
+  const toSlices = (m: Map<string, number>): AllocationSlice[] =>
+    [...m.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .map(([key, val], idx) => ({
+        key,
+        label: key,
+        valueBase: val,
+        weightPct: totalValueBase > 0 ? (val / totalValueBase) * 100 : 0,
+        color: SLICE_PALETTE[idx % SLICE_PALETTE.length],
+      }));
+
+  const totalPnlBase = totalValueBase - totalCostBase;
+  const totalPnlPct = totalCostBase > 0 ? (totalPnlBase / totalCostBase) * 100 : 0;
+
+  return {
+    rows,
+    accounts: [...accountsSet].sort(),
+    totalValueBase,
+    totalCostBase,
+    totalPnlBase,
+    totalPnlPct,
+    todayPnlBase,
+    hhiIndex,
+    concentrationRating,
+    top3WeightPct,
+    byHolding,
+    byMarket: toSlices(marketAgg),
+    byCurrency: toSlices(currencyAgg),
+  };
+}
+
+function toUtcDateKey(tsSec: number): string {
+  const d = new Date(tsSec * 1000);
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function buildDailyCloseMap(candles: CandlePoint[]): Map<string, number> {
+  const map = new Map<string, number>();
+  for (const c of candles) {
+    if (Number.isFinite(c.close) && c.close > 0) {
+      map.set(toUtcDateKey(c.time), c.close);
+    }
+  }
+  return map;
+}
+
+/**
+ * Aligns daily global exchange candles by UTC calendar date (forward-filling cross-market holidays)
+ * to compute portfolio cumulative % return vs benchmark, Alpha, Volatility, and Max Drawdown.
+ */
+export function computeEquityCurveAndRisk(
+  rows: HoldingAnalyticsRow[],
+  candlesByStockId: Record<string, CandlePoint[]>,
+  benchmarkCandles: CandlePoint[],
+  fxRates: Record<string, number>,
+  baseCurrency: PortfolioCurrency
+): EquityCurveResult {
+  const activeHoldings = rows.filter((r) => (candlesByStockId[r.stock.id]?.length || 0) >= 2);
+  if (activeHoldings.length === 0) {
+    return {
+      portfolioSeries: [],
+      benchmarkSeries: [],
+      portfolioReturnPct: null,
+      benchmarkReturnPct: null,
+      alphaPct: null,
+      annualizedVolPct: null,
+      maxDrawdownPct: 0,
+      returnVolRatio: null,
+    };
+  }
+
+  const holdingMaps = activeHoldings.map((h) => ({
+    holding: h,
+    fxFactor: getFxFactor(h.currency, baseCurrency, fxRates),
+    daily: buildDailyCloseMap(candlesByStockId[h.stock.id]),
+  }));
+
+  const benchMap = buildDailyCloseMap(benchmarkCandles);
+  const dateSet = new Set<string>();
+  const benchTimeByDate = new Map<string, number>();
+
+  if (benchmarkCandles.length >= 2) {
+    for (const c of benchmarkCandles) {
+      const k = toUtcDateKey(c.time);
+      dateSet.add(k);
+      benchTimeByDate.set(k, c.time);
+    }
+  } else {
+    for (const h of holdingMaps) {
+      for (const c of candlesByStockId[h.holding.stock.id]) {
+        const k = toUtcDateKey(c.time);
+        dateSet.add(k);
+        if (!benchTimeByDate.has(k)) benchTimeByDate.set(k, c.time);
+      }
+    }
+  }
+
+  const sortedDates = [...dateSet].sort();
+  if (sortedDates.length < 2) {
+    return {
+      portfolioSeries: [],
+      benchmarkSeries: [],
+      portfolioReturnPct: null,
+      benchmarkReturnPct: null,
+      alphaPct: null,
+      annualizedVolPct: null,
+      maxDrawdownPct: 0,
+      returnVolRatio: null,
+    };
+  }
+
+  // Forward-fill last known price per holding across global market holidays;
+  // backfill initial value from first available bar so start-of-period comparisons remain clean.
+  const firstKnownPrice = holdingMaps.map((hm) => {
+    const src = candlesByStockId[hm.holding.stock.id];
+    return src[0]?.close || hm.holding.price;
+  });
+  const lastPrice = [...firstKnownPrice];
+  let lastBench = benchmarkCandles[0]?.close || 0;
+
+  const equityValues: Array<{ time: number; portVal: number; benchVal: number }> = [];
+
+  for (const dateKey of sortedDates) {
+    let totalPortVal = 0;
+    holdingMaps.forEach((hm, idx) => {
+      const px = hm.daily.get(dateKey);
+      if (px !== undefined && px > 0) lastPrice[idx] = px;
+      totalPortVal += hm.holding.position.shares * lastPrice[idx] * hm.fxFactor;
+    });
+
+    const bpx = benchMap.get(dateKey);
+    if (bpx !== undefined && bpx > 0) lastBench = bpx;
+
+    const timeSec =
+      benchTimeByDate.get(dateKey) ?? Math.floor(Date.parse(`${dateKey}T00:00:00Z`) / 1000);
+    if (totalPortVal > 0) {
+      equityValues.push({ time: timeSec, portVal: totalPortVal, benchVal: lastBench });
+    }
+  }
+
+  if (equityValues.length < 2) {
+    return {
+      portfolioSeries: [],
+      benchmarkSeries: [],
+      portfolioReturnPct: null,
+      benchmarkReturnPct: null,
+      alphaPct: null,
+      annualizedVolPct: null,
+      maxDrawdownPct: 0,
+      returnVolRatio: null,
+    };
+  }
+
+  const startPort = equityValues[0].portVal;
+  const startBench = equityValues[0].benchVal;
+
+  const portfolioSeries: EquityCurvePoint[] = [];
+  const benchmarkSeries: EquityCurvePoint[] = [];
+  const dailyReturns: number[] = [];
+
+  let peak = equityValues[0].portVal;
+  let maxDd = 0;
+
+  for (let i = 0; i < equityValues.length; i++) {
+    const pt = equityValues[i];
+    const portPct = ((pt.portVal - startPort) / startPort) * 100;
+    portfolioSeries.push({ time: pt.time, value: Number(portPct.toFixed(2)) });
+
+    if (startBench > 0 && pt.benchVal > 0) {
+      const bPct = ((pt.benchVal - startBench) / startBench) * 100;
+      benchmarkSeries.push({ time: pt.time, value: Number(bPct.toFixed(2)) });
+    }
+
+    if (pt.portVal > peak) peak = pt.portVal;
+    const dd = peak > 0 ? ((peak - pt.portVal) / peak) * 100 : 0;
+    if (dd > maxDd) maxDd = dd;
+
+    if (i > 0 && equityValues[i - 1].portVal > 0) {
+      dailyReturns.push((pt.portVal - equityValues[i - 1].portVal) / equityValues[i - 1].portVal);
+    }
+  }
+
+  let annualizedVolPct: number | null = null;
+  let returnVolRatio: number | null = null;
+  if (dailyReturns.length >= 10) {
+    const mean = dailyReturns.reduce((a, b) => a + b, 0) / dailyReturns.length;
+    const variance =
+      dailyReturns.reduce((acc, r) => acc + (r - mean) * (r - mean), 0) /
+      (dailyReturns.length - 1);
+    const annVol = Math.sqrt(variance) * Math.sqrt(252);
+    annualizedVolPct = Number((annVol * 100).toFixed(2));
+    if (annVol > 0) {
+      returnVolRatio = Number(((mean * 252) / annVol).toFixed(2));
+    }
+  }
+
+  const portfolioReturnPct = portfolioSeries[portfolioSeries.length - 1]?.value ?? null;
+  const benchmarkReturnPct =
+    benchmarkSeries.length > 0 ? benchmarkSeries[benchmarkSeries.length - 1].value : null;
+  const alphaPct =
+    portfolioReturnPct !== null && benchmarkReturnPct !== null
+      ? Number((portfolioReturnPct - benchmarkReturnPct).toFixed(2))
+      : null;
+
+  return {
+    portfolioSeries,
+    benchmarkSeries,
+    portfolioReturnPct,
+    benchmarkReturnPct,
+    alphaPct,
+    annualizedVolPct,
+    maxDrawdownPct: Number(maxDd.toFixed(2)),
+    returnVolRatio,
+  };
+}
+
+/**
+ * Pairwise Pearson correlation matrix over overlapping daily returns for top holdings.
+ */
+export function computeCorrelationMatrix(
+  rows: HoldingAnalyticsRow[],
+  candlesByStockId: Record<string, CandlePoint[]>,
+  maxAssets = 8
+): CorrelationMatrixResult {
+  const topRows = rows
+    .filter((r) => (candlesByStockId[r.stock.id]?.length || 0) >= 12)
+    .slice(0, maxAssets);
+
+  const returnMaps = topRows.map((r) => {
+    const src = candlesByStockId[r.stock.id] || [];
+    const m = new Map<string, number>();
+    for (let i = 1; i < src.length; i++) {
+      if (src[i - 1].close > 0 && src[i].close > 0) {
+        m.set(toUtcDateKey(src[i].time), (src[i].close - src[i - 1].close) / src[i - 1].close);
+      }
+    }
+    return m;
+  });
+
+  const n = topRows.length;
+  const matrix: Array<Array<number | null>> = Array.from({ length: n }, () =>
+    Array.from({ length: n }, () => null)
+  );
+
+  let corrSum = 0;
+  let corrPairs = 0;
+
+  for (let i = 0; i < n; i++) {
+    matrix[i][i] = 1;
+    for (let j = i + 1; j < n; j++) {
+      const mapA = returnMaps[i];
+      const mapB = returnMaps[j];
+      const xs: number[] = [];
+      const ys: number[] = [];
+      for (const [k, vx] of mapA.entries()) {
+        const vy = mapB.get(k);
+        if (vy !== undefined) {
+          xs.push(vx);
+          ys.push(vy);
+        }
+      }
+      if (xs.length < 10) {
+        matrix[i][j] = null;
+        matrix[j][i] = null;
+        continue;
+      }
+      const len = xs.length;
+      const mx = xs.reduce((a, b) => a + b, 0) / len;
+      const my = ys.reduce((a, b) => a + b, 0) / len;
+      let num = 0;
+      let dx2 = 0;
+      let dy2 = 0;
+      for (let k = 0; k < len; k++) {
+        const dx = xs[k] - mx;
+        const dy = ys[k] - my;
+        num += dx * dy;
+        dx2 += dx * dx;
+        dy2 += dy * dy;
+      }
+      const denom = Math.sqrt(dx2 * dy2);
+      const r = denom > 0 ? Number(Math.max(-1, Math.min(1, num / denom)).toFixed(2)) : 0;
+      matrix[i][j] = r;
+      matrix[j][i] = r;
+      corrSum += r;
+      corrPairs++;
+    }
+  }
+
+  return {
+    symbols: topRows.map((r) => r.stock.symbol),
+    stockIds: topRows.map((r) => r.stock.id),
+    matrix,
+    avgPairwiseCorr: corrPairs > 0 ? Number((corrSum / corrPairs).toFixed(2)) : null,
+  };
+}
+
+/**
+ * Computes target rebalance deltas & Buy/Sell share orders per holding.
+ */
+export function computeRebalancePlan(
+  rows: HoldingAnalyticsRow[],
+  targetWeightsPct: Record<string, number>
+): RebalanceRow[] {
+  const totalValue = rows.reduce((acc, r) => acc + r.marketValueBase, 0);
+  if (totalValue <= 0) return [];
+
+  return rows.map((row) => {
+    const targetPct = Math.max(0, targetWeightsPct[row.stock.id] ?? row.weightPct);
+    const targetValueBase = (totalValue * targetPct) / 100;
+    const deltaValueBase = targetValueBase - row.marketValueBase;
+    const sharePriceBase = row.price * row.fxFactor;
+    const rawDeltaShares = sharePriceBase > 0 ? deltaValueBase / sharePriceBase : 0;
+    const deltaShares = Math.round(rawDeltaShares);
+    const driftRatio = Math.abs(deltaValueBase) / totalValue;
+    const action: 'buy' | 'sell' | 'hold' =
+      driftRatio <= 0.005 || deltaShares === 0
+        ? 'hold'
+        : deltaValueBase > 0
+        ? 'buy'
+        : 'sell';
+
+    return {
+      row,
+      targetWeightPct: targetPct,
+      targetValueBase,
+      deltaValueBase,
+      deltaShares,
+      action,
+    };
+  });
+}

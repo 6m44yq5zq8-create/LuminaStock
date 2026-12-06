@@ -1,0 +1,918 @@
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  globalShortcut,
+  ipcMain,
+  Menu,
+  nativeImage,
+  nativeTheme,
+  Notification,
+  screen,
+  shell,
+  Tray,
+} from 'electron';
+import fs from 'node:fs';
+import path from 'node:path';
+import type {
+  AppSettings,
+  BrokerConnectionInput,
+  CustomPriceLine,
+  DataSourceMode,
+  FavoriteStock,
+  JournalEntry,
+  LanguageCode,
+  PriceAlert,
+  ResolvedAppearance,
+  StockIdentifier,
+  StockPosition,
+  StockQuote,
+  Timeframe,
+  WatchlistGroup,
+} from '../shared/types';
+import {
+  deleteBrokerConnection,
+  listBrokerConnections,
+  saveBrokerConnection,
+  syncBrokerById,
+} from './brokerService';
+import {
+  cancelUpdateDownload,
+  checkForUpdates,
+  downloadUpdate,
+  getUpdateStatus,
+  installUpdateAndRestart,
+  resolveConfiguredGithubRepo,
+  subscribeUpdateStatus,
+} from './updaterService';
+import {
+  getBatchQuotes,
+  getChartData,
+  getFxRatesToUSD,
+  getMarketIndices,
+  getQuote,
+  getStockNews,
+  POPULAR_STOCKS,
+  searchStocks,
+} from './stockService';
+import {
+  changeStorageDirectory,
+  getStorageLocationInfo,
+  readAlerts,
+  readDrawings,
+  readFavorites,
+  readGroups,
+  readJournal,
+  readPositions,
+  readRecentStocks,
+  readSettings,
+  readWindowState,
+  resetStorageDirectory,
+  writeAlerts,
+  writeDrawings,
+  writeFavorites,
+  writeGroups,
+  writeJournal,
+  writePositions,
+  writeRecentStocks,
+  writeSettings,
+  writeWindowState,
+} from './storage';
+
+let mainWindow: BrowserWindow | null = null;
+let widgetWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let isQuitting = false;
+let hasShownTrayHint = false;
+let bgMonitorTimer: NodeJS.Timeout | null = null;
+let latestQuotesCache: Record<string, StockQuote> = {};
+
+// Single-instance lock so re-opening exe restores existing silent background process
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    showMainWindow();
+  });
+}
+
+function resolveIconPath(): string | undefined {
+  const candidates = [
+    path.join(process.resourcesPath, 'icon.ico'),
+    path.join(__dirname, '..', 'build', 'icon.ico'),
+    path.join(__dirname, '..', 'build', 'icon.png'),
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  return undefined;
+}
+
+function getTrayLabels(lang: LanguageCode) {
+  if (lang === 'zh-CN') {
+    return {
+      openMain: '打开主界面 (Alt+Shift+S)',
+      toggleWidget: '桌面悬浮看盘小窗 (Alt+Shift+M)',
+      privacyMode: '隐私隐藏金额',
+      quit: '彻底退出 LuminaStock',
+      silentTitle: 'LuminaStock 已最小化到系统托盘',
+      silentBody: '后台将继续静默监控您的价格预警与悬浮小窗行情。',
+      alertTitle: '价格预警触发',
+    };
+  }
+  if (lang === 'zh-TW') {
+    return {
+      openMain: '開啟主視窗 (Alt+Shift+S)',
+      toggleWidget: '桌面懸浮看盤小窗 (Alt+Shift+M)',
+      privacyMode: '隱私隱藏金額',
+      quit: '完全結束 LuminaStock',
+      silentTitle: 'LuminaStock 已縮小至系統匣',
+      silentBody: '背景將持續靜默監控您的價格警示與懸浮小窗行情。',
+      alertTitle: '價格警示觸發',
+    };
+  }
+  if (lang === 'ja') {
+    return {
+      openMain: 'メイン画面を開く (Alt+Shift+S)',
+      toggleWidget: 'ミニウィジェット (Alt+Shift+M)',
+      privacyMode: '金額を隠す',
+      quit: 'LuminaStock を終了',
+      silentTitle: 'バックグラウンドで実行中',
+      silentBody: 'トレイに常駐し、価格アラートの監視を継続します。',
+      alertTitle: '価格アラート到達',
+    };
+  }
+  return {
+    openMain: 'Show LuminaStock (Alt+Shift+S)',
+    toggleWidget: 'Floating Mini Widget (Alt+Shift+M)',
+    privacyMode: 'Privacy Blur Mode',
+    quit: 'Quit LuminaStock',
+    silentTitle: 'LuminaStock is running in background',
+    silentBody: 'Price alerts and mini-widget continue updating silently in the system tray.',
+    alertTitle: 'Price Alert Triggered',
+  };
+}
+
+function getResolvedSystemAppearance(): ResolvedAppearance {
+  return nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
+}
+
+function broadcastToAllWindows(channel: string, payload: unknown): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(channel, payload);
+  }
+  if (widgetWindow && !widgetWindow.isDestroyed()) {
+    widgetWindow.webContents.send(channel, payload);
+  }
+}
+
+function showMainWindow(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createMainWindow(false);
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function toggleMainWindowVisibility(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createMainWindow(false);
+    return;
+  }
+  if (mainWindow.isVisible() && mainWindow.isFocused()) {
+    mainWindow.hide();
+  } else {
+    showMainWindow();
+  }
+}
+
+function createMiniWidgetWindow(): void {
+  if (widgetWindow && !widgetWindow.isDestroyed()) {
+    if (widgetWindow.isVisible()) {
+      widgetWindow.hide();
+    } else {
+      widgetWindow.show();
+    }
+    updateTrayMenu();
+    return;
+  }
+
+  const primaryDisplay = screen.getPrimaryDisplay();
+  const { width: sw } = primaryDisplay.workAreaSize;
+  const iconPath = resolveIconPath();
+
+  widgetWindow = new BrowserWindow({
+    width: 300,
+    height: 238,
+    minWidth: 236,
+    minHeight: 68,
+    x: Math.max(40, sw - 340),
+    y: 72,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: true,
+    hasShadow: true,
+    icon: iconPath ? nativeImage.createFromPath(iconPath) : undefined,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  widgetWindow.setAlwaysOnTop(true, 'floating');
+
+  widgetWindow.on('closed', () => {
+    widgetWindow = null;
+    updateTrayMenu();
+  });
+
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) {
+    widgetWindow.loadURL(`${devUrl}?window=widget`);
+  } else {
+    widgetWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'), {
+      query: { window: 'widget' },
+    });
+  }
+
+  updateTrayMenu();
+}
+
+function updateTrayMenu(): void {
+  if (!tray) return;
+  const settings = readSettings();
+  const favorites = readFavorites();
+  const labels = getTrayLabels(settings.language);
+
+  const topFavs = [...favorites]
+    .sort((a, b) => (Boolean(a.pinned) === Boolean(b.pinned) ? 0 : a.pinned ? -1 : 1))
+    .slice(0, 5);
+
+  const tooltipLines = ['LuminaStock'];
+  const stockMenuItems: Electron.MenuItemConstructorOptions[] = topFavs.map((f) => {
+    const q = latestQuotesCache[f.id];
+    const sign = q && q.changePercent > 0 ? '+' : '';
+    const quoteStr = q ? `${q.price.toFixed(2)} (${sign}${q.changePercent.toFixed(2)}%)` : '—';
+    if (q) tooltipLines.push(`${f.symbol}: ${quoteStr}`);
+    return {
+      label: `${f.symbol.padEnd(8)} ${quoteStr}`,
+      click: () => {
+        showMainWindow();
+        setTimeout(() => {
+          mainWindow?.webContents.send('stock:selectFromSystem', f);
+        }, 180);
+      },
+    };
+  });
+
+  tray.setToolTip(tooltipLines.join('\n'));
+
+  const contextMenu = Menu.buildFromTemplate([
+    {
+      label: labels.openMain,
+      click: () => showMainWindow(),
+    },
+    {
+      label: labels.toggleWidget,
+      type: 'checkbox',
+      checked: Boolean(widgetWindow && !widgetWindow.isDestroyed() && widgetWindow.isVisible()),
+      click: () => createMiniWidgetWindow(),
+    },
+    {
+      label: labels.privacyMode,
+      type: 'checkbox',
+      checked: Boolean(settings.privacyMode),
+      click: () => {
+        const cur = readSettings();
+        const next = { ...cur, privacyMode: !cur.privacyMode };
+        writeSettings(next);
+        broadcastToAllWindows('settings:updated', next);
+        updateTrayMenu();
+      },
+    },
+    ...(stockMenuItems.length > 0
+      ? ([{ type: 'separator' }, ...stockMenuItems] as Electron.MenuItemConstructorOptions[])
+      : []),
+    { type: 'separator' },
+    {
+      label: labels.quit,
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      },
+    },
+  ]);
+
+  tray.setContextMenu(contextMenu);
+}
+
+function setupTray(): void {
+  if (tray) return;
+  const iconPath = resolveIconPath();
+  const image = iconPath
+    ? nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 })
+    : nativeImage.createEmpty();
+
+  tray = new Tray(image);
+  tray.on('click', () => {
+    showMainWindow();
+  });
+  tray.on('double-click', () => {
+    showMainWindow();
+  });
+  updateTrayMenu();
+}
+
+function applySystemIntegrationSettings(settings: AppSettings): void {
+  nativeTheme.themeSource = settings.appearance || 'system';
+
+  // Configure OS Launch at Login
+  try {
+    if (app.isPackaged) {
+      app.setLoginItemSettings({
+        openAtLogin: Boolean(settings.launchAtLogin),
+        args: settings.startMinimized ? ['--hidden'] : [],
+      });
+    }
+  } catch {
+    // ignore in restricted sandbox dev environments
+  }
+
+  // Configure Global Shortcuts
+  try {
+    globalShortcut.unregisterAll();
+    if (settings.globalHotkeyEnabled) {
+      globalShortcut.register('Alt+Shift+S', () => {
+        toggleMainWindowVisibility();
+      });
+      globalShortcut.register('Alt+Shift+M', () => {
+        createMiniWidgetWindow();
+      });
+    }
+  } catch {
+    // ignore shortcut conflicts
+  }
+
+  restartBackgroundMonitor(settings);
+  updateTrayMenu();
+}
+
+async function runBackgroundMonitorTick(): Promise<void> {
+  try {
+    const settings = readSettings();
+    const favorites = readFavorites();
+    const alerts = readAlerts();
+    const activeAlerts = alerts.filter((a) => a.enabled && !a.triggered);
+
+    const targetsMap = new Map<string, StockIdentifier>();
+    for (const f of favorites.slice(0, 12)) targetsMap.set(f.id, f);
+    for (const p of POPULAR_STOCKS) {
+      if (activeAlerts.some((a) => a.stockId === p.id)) targetsMap.set(p.id, p);
+    }
+
+    const targets = [...targetsMap.values()];
+    if (targets.length === 0) return;
+
+    const quotes = await getBatchQuotes(targets, settings.dataSource, true);
+    latestQuotesCache = { ...latestQuotesCache, ...quotes };
+    broadcastToAllWindows('quotes:updated', quotes);
+
+    // Evaluate price alerts directly in main process so alerts fire even when window is closed to tray!
+    if (activeAlerts.length > 0) {
+      let alertsChanged = false;
+      const labels = getTrayLabels(settings.language);
+      const updatedAlerts = alerts.map((al) => {
+        if (!al.enabled || al.triggered) return al;
+        const q = quotes[al.stockId];
+        if (!q || !Number.isFinite(q.price)) return al;
+        const hit =
+          (al.condition === 'above' && q.price >= al.targetPrice) ||
+          (al.condition === 'below' && q.price <= al.targetPrice);
+        if (hit) {
+          alertsChanged = true;
+          const condSym = al.condition === 'above' ? '≥' : '≤';
+          const body = `${al.symbol}: ${q.price.toFixed(2)} (${condSym} ${al.targetPrice.toFixed(2)})`;
+          showDesktopNotification(labels.alertTitle, body, q);
+          return { ...al, triggered: true, triggeredAt: Date.now() };
+        }
+        return al;
+      });
+
+      if (alertsChanged) {
+        writeAlerts(updatedAlerts);
+        broadcastToAllWindows('alerts:updated', updatedAlerts);
+      }
+    }
+
+    updateTrayMenu();
+  } catch {
+    // silent retry on next tick
+  }
+}
+
+function restartBackgroundMonitor(settings: AppSettings): void {
+  if (bgMonitorTimer) {
+    clearInterval(bgMonitorTimer);
+    bgMonitorTimer = null;
+  }
+  const intervalSec = settings.refreshIntervalSec > 0 ? Math.max(15, settings.refreshIntervalSec) : 30;
+  bgMonitorTimer = setInterval(() => {
+    runBackgroundMonitorTick();
+  }, intervalSec * 1000);
+}
+
+function showDesktopNotification(title: string, body: string, stockToOpen?: StockIdentifier): void {
+  if (!Notification.isSupported()) return;
+  const n = new Notification({
+    title,
+    body,
+    icon: resolveIconPath(),
+  });
+  n.on('click', () => {
+    showMainWindow();
+    if (stockToOpen) {
+      setTimeout(() => {
+        mainWindow?.webContents.send('stock:selectFromSystem', stockToOpen);
+      }, 200);
+    }
+  });
+  n.show();
+}
+
+function resolveSafeWindowBounds(): { x?: number; y?: number; width: number; height: number; isMaximized: boolean } {
+  const workArea = screen.getPrimaryDisplay().workArea;
+  const defaultW = Math.max(760, Math.min(1440, workArea.width - 36));
+  const defaultH = Math.max(540, Math.min(900, workArea.height - 36));
+  const saved = readWindowState();
+  if (!saved) {
+    return { width: defaultW, height: defaultH, isMaximized: false };
+  }
+
+  const width = Math.max(760, Math.min(saved.width, workArea.width));
+  const height = Math.max(540, Math.min(saved.height, workArea.height));
+
+  if (typeof saved.x === 'number' && typeof saved.y === 'number') {
+    const displays = screen.getAllDisplays();
+    const visible = displays.some((d) => {
+      const b = d.workArea;
+      return (
+        saved.x! < b.x + b.width - 80 &&
+        saved.x! + width > b.x + 80 &&
+        saved.y! < b.y + b.height - 60 &&
+        saved.y! + height > b.y + 40
+      );
+    });
+    if (visible) {
+      return { x: saved.x, y: saved.y, width, height, isMaximized: Boolean(saved.isMaximized) };
+    }
+  }
+
+  return { width, height, isMaximized: Boolean(saved.isMaximized) };
+}
+
+function createMainWindow(startHidden = false): void {
+  const iconPath = resolveIconPath();
+  const initialSettings = readSettings();
+  nativeTheme.themeSource = initialSettings.appearance || 'system';
+  const isDark = nativeTheme.shouldUseDarkColors;
+  const bounds = resolveSafeWindowBounds();
+
+  mainWindow = new BrowserWindow({
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: bounds.height,
+    minWidth: 760,
+    minHeight: 540,
+    frame: false,
+    backgroundColor: isDark ? '#0d1117' : '#edf1f6',
+    title: 'LuminaStock',
+    icon: iconPath ? nativeImage.createFromPath(iconPath) : undefined,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  mainWindow.once('ready-to-show', () => {
+    if (bounds.isMaximized) {
+      mainWindow?.maximize();
+    }
+    if (!startHidden) {
+      mainWindow?.show();
+    }
+  });
+
+  let saveBoundsTimer: NodeJS.Timeout | null = null;
+  const scheduleSaveBounds = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (saveBoundsTimer) clearTimeout(saveBoundsTimer);
+    saveBoundsTimer = setTimeout(() => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      const isMax = mainWindow.isMaximized();
+      const b = isMax ? mainWindow.getNormalBounds() : mainWindow.getBounds();
+      writeWindowState({
+        x: b.x,
+        y: b.y,
+        width: b.width,
+        height: b.height,
+        isMaximized: isMax,
+      });
+    }, 300);
+  };
+
+  mainWindow.on('resize', scheduleSaveBounds);
+  mainWindow.on('move', scheduleSaveBounds);
+
+  // Intercept close button when Close-to-Tray silent mode is enabled
+  mainWindow.on('close', (e) => {
+    scheduleSaveBounds();
+    if (isQuitting) return;
+    const curSettings = readSettings();
+    if (curSettings.closeToTray) {
+      e.preventDefault();
+      mainWindow?.hide();
+      if (!hasShownTrayHint) {
+        hasShownTrayHint = true;
+        const labels = getTrayLabels(curSettings.language);
+        showDesktopNotification(labels.silentTitle, labels.silentBody);
+      }
+    }
+  });
+
+  mainWindow.on('maximize', () => {
+    scheduleSaveBounds();
+    mainWindow?.webContents.send('window:stateChanged', true);
+  });
+
+  mainWindow.on('unmaximize', () => {
+    scheduleSaveBounds();
+    mainWindow?.webContents.send('window:stateChanged', false);
+  });
+
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) {
+    mainWindow.loadURL(devUrl);
+  } else {
+    mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+  }
+}
+
+function registerIpcHandlers(): void {
+  ipcMain.handle('stock:search', async (_e, query: string, source?: DataSourceMode) => {
+    return searchStocks(query, source);
+  });
+
+  ipcMain.handle('stock:quote', async (_e, stock: StockIdentifier, source?: DataSourceMode) => {
+    return getQuote(stock, source);
+  });
+
+  ipcMain.handle(
+    'stock:batchQuotes',
+    async (_e, stocks: StockIdentifier[], source?: DataSourceMode) => {
+      const q = await getBatchQuotes(stocks, source);
+      latestQuotesCache = { ...latestQuotesCache, ...q };
+      updateTrayMenu();
+      return q;
+    }
+  );
+
+  ipcMain.handle(
+    'stock:chart',
+    async (_e, stock: StockIdentifier, timeframe: Timeframe, source?: DataSourceMode) => {
+      const res = await getChartData(stock, timeframe, source);
+      latestQuotesCache[stock.id] = res.quote;
+      updateTrayMenu();
+      return res;
+    }
+  );
+
+  ipcMain.handle('stock:news', async (_e, stock: StockIdentifier, lang: LanguageCode) => {
+    return getStockNews(stock, lang);
+  });
+
+  ipcMain.handle('stock:fxRates', async () => getFxRatesToUSD());
+
+  ipcMain.handle('stock:popular', async () => POPULAR_STOCKS);
+
+  ipcMain.handle('stock:indices', async (_e, source?: DataSourceMode) => {
+    return getMarketIndices(source);
+  });
+
+  ipcMain.handle('store:getFavorites', async () => readFavorites());
+  ipcMain.handle('store:saveFavorites', async (_e, favorites: FavoriteStock[]) => {
+    writeFavorites(favorites);
+    updateTrayMenu();
+  });
+
+  ipcMain.handle('store:getGroups', async () => readGroups());
+  ipcMain.handle('store:saveGroups', async (_e, groups: WatchlistGroup[]) => {
+    writeGroups(groups);
+  });
+
+  ipcMain.handle('store:getAlerts', async () => readAlerts());
+  ipcMain.handle('store:saveAlerts', async (_e, alerts: PriceAlert[]) => {
+    writeAlerts(alerts);
+    broadcastToAllWindows('alerts:updated', alerts);
+  });
+
+  ipcMain.handle('store:getPositions', async () => readPositions());
+  ipcMain.handle('store:savePositions', async (_e, positions: Record<string, StockPosition>) => {
+    writePositions(positions);
+  });
+
+  ipcMain.handle('store:getDrawings', async () => readDrawings());
+  ipcMain.handle('store:saveDrawings', async (_e, drawings: Record<string, CustomPriceLine[]>) => {
+    writeDrawings(drawings);
+  });
+
+  ipcMain.handle('store:getJournal', async () => readJournal());
+  ipcMain.handle('store:saveJournal', async (_e, entries: JournalEntry[]) => {
+    writeJournal(entries);
+  });
+
+  // Read-only broker sync & statement import handlers
+  ipcMain.handle('broker:listConnections', async () => listBrokerConnections());
+  ipcMain.handle('broker:saveConnection', async (_e, input: BrokerConnectionInput) =>
+    saveBrokerConnection(input)
+  );
+  ipcMain.handle('broker:deleteConnection', async (_e, id: string) => {
+    deleteBrokerConnection(id);
+  });
+  ipcMain.handle('broker:syncConnection', async (_e, id: string) => syncBrokerById(id));
+
+  ipcMain.handle('file:importStatement', async () => {
+    if (!mainWindow) return { loaded: false };
+    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+      title: 'Import Brokerage Statement (CSV / TSV / TXT / XLS)',
+      properties: ['openFile'],
+      filters: [{ name: 'Statement / CSV / XLS / TXT', extensions: ['csv', 'tsv', 'txt', 'xls', 'html', 'htm'] }],
+    });
+    if (canceled || !filePaths?.[0]) return { loaded: false };
+    const buf = fs.readFileSync(filePaths[0]);
+    let content: string;
+    try {
+      content = new TextDecoder('utf-8', { fatal: true }).decode(buf);
+    } catch {
+      try {
+        content = new TextDecoder('gb18030').decode(buf);
+      } catch {
+        content = buf.toString('utf-8');
+      }
+    }
+    return {
+      loaded: true,
+      filename: path.basename(filePaths[0]),
+      content,
+    };
+  });
+
+  ipcMain.handle('store:getRecent', async () => readRecentStocks());
+  ipcMain.handle('store:saveRecent', async (_e, stocks: StockIdentifier[]) => {
+    writeRecentStocks(stocks);
+  });
+
+  // GitHub Releases Auto-Updater IPC
+  ipcMain.handle('updater:getStatus', async () => getUpdateStatus());
+  ipcMain.handle('updater:check', async (_e, repoOverride?: string) => checkForUpdates(repoOverride));
+  ipcMain.handle('updater:download', async () => downloadUpdate());
+  ipcMain.handle('updater:cancel', async () => {
+    cancelUpdateDownload();
+  });
+  ipcMain.handle('updater:install', async () =>
+    installUpdateAndRestart(() => {
+      isQuitting = true;
+    })
+  );
+
+  ipcMain.handle('store:getSettings', async () => {
+    const s = readSettings();
+    nativeTheme.themeSource = s.appearance || 'system';
+    return s;
+  });
+
+  ipcMain.handle('store:saveSettings', async (_e, settings: AppSettings) => {
+    writeSettings(settings);
+    applySystemIntegrationSettings(settings);
+    broadcastToAllWindows('settings:updated', settings);
+  });
+
+  ipcMain.handle('theme:getSystemAppearance', async () => getResolvedSystemAppearance());
+
+  nativeTheme.on('updated', () => {
+    broadcastToAllWindows('theme:systemChanged', getResolvedSystemAppearance());
+  });
+
+  // Mini Floating Widget IPC
+  ipcMain.handle('widget:toggle', () => {
+    createMiniWidgetWindow();
+    return Boolean(widgetWindow && !widgetWindow.isDestroyed() && widgetWindow.isVisible());
+  });
+
+  ipcMain.handle('widget:isOpen', () => {
+    return Boolean(widgetWindow && !widgetWindow.isDestroyed() && widgetWindow.isVisible());
+  });
+
+  ipcMain.handle('widget:resize', (_e, width: number, height: number) => {
+    if (widgetWindow && !widgetWindow.isDestroyed()) {
+      widgetWindow.setSize(Math.round(width), Math.round(height), true);
+    }
+  });
+
+  ipcMain.handle('widget:setOpacity', (_e, opacity: number) => {
+    if (widgetWindow && !widgetWindow.isDestroyed()) {
+      widgetWindow.setOpacity(Math.max(0.35, Math.min(1, opacity)));
+    }
+  });
+
+  ipcMain.handle('widget:openStockInMain', (_e, stock: StockIdentifier) => {
+    showMainWindow();
+    setTimeout(() => {
+      mainWindow?.webContents.send('stock:selectFromSystem', stock);
+    }, 150);
+  });
+
+  ipcMain.handle('system:notify', async (_e, title: string, body: string) => {
+    showDesktopNotification(title, body);
+  });
+
+  ipcMain.handle('system:openExternal', async (_e, url: string) => {
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        await shell.openExternal(parsed.toString());
+      }
+    } catch {
+      // ignore invalid URLs
+    }
+  });
+
+  ipcMain.handle('file:exportCsv', async (_e, csvContent: string, defaultName: string) => {
+    if (!mainWindow) return { saved: false };
+    const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+      title: 'Export CSV Data',
+      defaultPath: defaultName.endsWith('.csv') ? defaultName : `${defaultName}.csv`,
+      filters: [{ name: 'CSV Spreadsheet', extensions: ['csv'] }],
+    });
+    if (canceled || !filePath) return { saved: false };
+    fs.writeFileSync(filePath, '\uFEFF' + csvContent, 'utf-8');
+    return { saved: true, filePath };
+  });
+
+  ipcMain.handle('file:exportBackup', async (_e, jsonContent: string) => {
+    if (!mainWindow) return { saved: false };
+    const dateTag = new Date().toISOString().slice(0, 10);
+    const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+      title: 'Export Backup',
+      defaultPath: `LuminaStock-Backup-${dateTag}.json`,
+      filters: [{ name: 'JSON Backup', extensions: ['json'] }],
+    });
+    if (canceled || !filePath) return { saved: false };
+    fs.writeFileSync(filePath, jsonContent, 'utf-8');
+    return { saved: true, filePath };
+  });
+
+  ipcMain.handle('file:importBackup', async () => {
+    if (!mainWindow) return { loaded: false };
+    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+      title: 'Import Backup',
+      properties: ['openFile'],
+      filters: [{ name: 'JSON Backup', extensions: ['json'] }],
+    });
+    if (canceled || !filePaths?.[0]) return { loaded: false };
+    const content = fs.readFileSync(filePaths[0], 'utf-8');
+    return { loaded: true, content };
+  });
+
+  // Relocatable user data folder handlers
+  ipcMain.handle('storage:getInfo', async () => getStorageLocationInfo());
+  ipcMain.handle('storage:openDir', async () => {
+    const info = getStorageLocationInfo();
+    const err = await shell.openPath(info.currentPath);
+    return !err;
+  });
+  ipcMain.handle('storage:changeDir', async () => {
+    const cur = getStorageLocationInfo();
+    if (!mainWindow) return { changed: false, info: cur };
+    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+      title: 'Select User Data Folder',
+      defaultPath: cur.currentPath,
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (canceled || !filePaths?.[0]) return { changed: false, info: cur };
+    try {
+      const next = changeStorageDirectory(filePaths[0]);
+      applySystemIntegrationSettings(readSettings());
+      return { changed: true, info: next };
+    } catch (err: any) {
+      return {
+        changed: false,
+        info: getStorageLocationInfo(),
+        error: err?.message || 'Unable to write to the selected folder.',
+      };
+    }
+  });
+  ipcMain.handle('storage:resetDir', async () => {
+    const next = resetStorageDirectory();
+    applySystemIntegrationSettings(readSettings());
+    return next;
+  });
+
+  ipcMain.handle('window:minimize', () => {
+    mainWindow?.minimize();
+  });
+
+  ipcMain.handle('window:maximizeToggle', () => {
+    if (!mainWindow) return false;
+    if (mainWindow.isMaximized()) {
+      mainWindow.unmaximize();
+      return false;
+    } else {
+      mainWindow.maximize();
+      return true;
+    }
+  });
+
+  ipcMain.handle('window:close', () => {
+    mainWindow?.close();
+  });
+
+  ipcMain.handle('window:quitApp', () => {
+    isQuitting = true;
+    app.quit();
+  });
+
+  ipcMain.handle('window:isMaximized', () => {
+    return mainWindow?.isMaximized() ?? false;
+  });
+
+  ipcMain.handle('window:setAlwaysOnTop', (_e, flag: boolean) => {
+    if (!mainWindow) return false;
+    mainWindow.setAlwaysOnTop(Boolean(flag));
+    return mainWindow.isAlwaysOnTop();
+  });
+
+  ipcMain.handle('chart:saveImage', async (_e, dataUrl: string, defaultName: string) => {
+    if (!mainWindow) return { saved: false };
+    const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+      title: 'Export Chart Snapshot',
+      defaultPath: defaultName.endsWith('.png') ? defaultName : `${defaultName}.png`,
+      filters: [{ name: 'PNG Image', extensions: ['png'] }],
+    });
+    if (canceled || !filePath) return { saved: false };
+    const base64 = dataUrl.replace(/^data:image\/png;base64,/, '');
+    fs.writeFileSync(filePath, Buffer.from(base64, 'base64'));
+    return { saved: true, filePath };
+  });
+}
+
+app.on('before-quit', () => {
+  isQuitting = true;
+  globalShortcut.unregisterAll();
+  if (bgMonitorTimer) clearInterval(bgMonitorTimer);
+});
+
+app.whenReady().then(() => {
+  app.setAppUserModelId('com.luminastock.app');
+  const initialSettings = readSettings();
+  const startHidden = process.argv.includes('--hidden');
+
+  registerIpcHandlers();
+  subscribeUpdateStatus((status) => {
+    broadcastToAllWindows('updater:status', status);
+  });
+  setupTray();
+  createMainWindow(startHidden);
+  applySystemIntegrationSettings(initialSettings);
+  runBackgroundMonitorTick();
+
+  // Delayed non-blocking silent GitHub Release check on launch when configured
+  setTimeout(() => {
+    const latestSettings = readSettings();
+    if (latestSettings.autoCheckUpdates !== false && resolveConfiguredGithubRepo()) {
+      checkForUpdates().catch(() => {});
+    }
+  }, 8000);
+
+  app.on('activate', () => {
+    showMainWindow();
+  });
+});
+
+app.on('window-all-closed', () => {
+  const s = readSettings();
+  if (!s.closeToTray && process.platform !== 'darwin') {
+    app.quit();
+  }
+});

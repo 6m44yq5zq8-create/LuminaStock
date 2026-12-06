@@ -1,0 +1,308 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowDownRight, ArrowUpRight, Bell, Briefcase, Clock, Star } from 'lucide-react';
+import type {
+  ColorScheme,
+  LanguageCode,
+  ResolvedAppearance,
+  StockIdentifier,
+  StockPosition,
+  StockQuote,
+} from '../../shared/types';
+import type { FullTranslationDict } from '../i18n/extra';
+import {
+  formatCompactNumber,
+  formatPlainPrice,
+  formatPrice,
+  formatSigned,
+  formatTimeLabel,
+  getTrendPalette,
+} from '../utils/format';
+import { getMarketSessionStatus } from '../utils/marketHours';
+import { GlassCard, GlassPill } from './LiquidGlass';
+
+interface StockHeroHeaderProps {
+  stock: StockIdentifier;
+  quote: StockQuote | null;
+  position?: StockPosition;
+  stockAlertsCount: number;
+  isFavorite: boolean;
+  privacyMode: boolean;
+  colorScheme: ColorScheme;
+  resolvedMode: ResolvedAppearance;
+  language: LanguageCode;
+  t: FullTranslationDict;
+  onToggleFavorite: () => void;
+  onOpenPosition: () => void;
+  onOpenAlerts: () => void;
+}
+
+export const StockHeroHeader: React.FC<StockHeroHeaderProps> = ({
+  stock,
+  quote,
+  position,
+  stockAlertsCount,
+  isFavorite,
+  privacyMode,
+  colorScheme,
+  resolvedMode,
+  language,
+  t,
+  onToggleFavorite,
+  onOpenPosition,
+  onOpenAlerts,
+}) => {
+  const palette = useMemo(
+    () => getTrendPalette(colorScheme, resolvedMode),
+    [colorScheme, resolvedMode]
+  );
+  const isUp = (quote?.change ?? 0) >= 0;
+  const trendColor = quote ? (isUp ? palette.up : palette.down) : palette.flat;
+
+  const displayName = (stock.i18nKey && t.indices[stock.i18nKey]) || quote?.name || stock.name;
+  const session = getMarketSessionStatus(stock.market);
+
+  const prevTickRef = useRef<{ stockId: string; price: number } | null>(null);
+  const [tickClass, setTickClass] = useState<'animate-tick-up' | 'animate-tick-down' | ''>('');
+
+  useEffect(() => {
+    const curPrice = quote?.price;
+    if (curPrice === undefined || curPrice === null) return;
+    const prev = prevTickRef.current;
+    if (prev && prev.stockId === stock.id && prev.price !== curPrice) {
+      const upMove = curPrice > prev.price;
+      const cls =
+        colorScheme === 'cn'
+          ? upMove
+            ? 'animate-tick-down'
+            : 'animate-tick-up'
+          : upMove
+          ? 'animate-tick-up'
+          : 'animate-tick-down';
+      setTickClass(cls);
+      const timer = setTimeout(() => setTickClass(''), 660);
+      prevTickRef.current = { stockId: stock.id, price: curPrice };
+      return () => clearTimeout(timer);
+    }
+    prevTickRef.current = { stockId: stock.id, price: curPrice };
+  }, [stock.id, quote?.price, colorScheme]);
+
+  const metrics = useMemo(() => {
+    const items: Array<{ label: string; value: string; tone?: string }> = [
+      { label: t.open, value: quote ? formatPlainPrice(quote.open) : '—' },
+      { label: t.high, value: quote ? formatPlainPrice(quote.high) : '—', tone: palette.up },
+      { label: t.low, value: quote ? formatPlainPrice(quote.low) : '—', tone: palette.down },
+      { label: t.prevClose, value: quote ? formatPlainPrice(quote.prevClose) : '—' },
+      { label: t.volume, value: formatCompactNumber(quote?.volume, language) },
+    ];
+    if (quote?.amount) {
+      items.push({ label: t.turnover, value: formatCompactNumber(quote.amount, language) });
+    }
+    if (quote?.marketCap) {
+      items.push({ label: t.marketCap, value: formatCompactNumber(quote.marketCap, language) });
+    }
+    if (quote?.peRatio) {
+      items.push({ label: t.peRatio, value: quote.peRatio.toFixed(2) });
+    }
+    if (quote?.pbRatio) {
+      items.push({ label: t.pbRatio, value: quote.pbRatio.toFixed(2) });
+    }
+    if (quote?.turnoverRate !== undefined) {
+      items.push({ label: t.turnoverRate, value: `${quote.turnoverRate.toFixed(2)}%` });
+    }
+    if (quote?.fiftyTwoWeekLow && quote?.fiftyTwoWeekHigh) {
+      items.push({
+        label: t.week52Range,
+        value: `${formatPlainPrice(quote.fiftyTwoWeekLow)}–${formatPlainPrice(
+          quote.fiftyTwoWeekHigh
+        )}`,
+      });
+    }
+    return items;
+  }, [quote, t, language, palette.up, palette.down]);
+
+  const posSummary = useMemo(() => {
+    if (!position || position.shares <= 0 || position.avgCost <= 0 || !quote) return null;
+    const value = position.shares * quote.price;
+    const cost = position.shares * position.avgCost;
+    const totalPnl = value - cost;
+    const totalPnlPct = cost > 0 ? (totalPnl / cost) * 100 : 0;
+    const todayPnl = position.shares * quote.change;
+    return { value, totalPnl, totalPnlPct, todayPnl };
+  }, [position, quote]);
+
+  return (
+    <GlassCard elevated className="rounded-[20px] px-3.5 py-2.5 flex flex-col gap-2 shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 relative z-10">
+        {/* Left: Symbol + Name + Session + Price + Delta */}
+        <div
+          key={stock.id}
+          className="flex flex-wrap items-baseline gap-x-3 gap-y-1 min-w-0 animate-fade-scale"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <h1 className="font-num text-xl font-bold tracking-tight text-[var(--text-primary)]">
+              {stock.symbol}
+            </h1>
+            <span className="text-[13px] font-medium text-[var(--text-secondary)] truncate max-w-[180px] lg:max-w-[240px]">
+              {displayName}
+            </span>
+            <span className="hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-semibold glass-tile text-[var(--text-secondary)] shrink-0">
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  session.isOpen ? 'bg-emerald-500 animate-pulse-live' : 'bg-slate-400/60'
+                }`}
+              />
+              <span>
+                {t.markets[stock.market]} · {session.isOpen ? t.marketOpen : t.marketClosed}
+              </span>
+              <span className="font-num opacity-70">{session.localTime}</span>
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span
+              className={`font-num text-2xl leading-none font-bold tracking-tight text-[var(--text-primary)] px-1 -mx-1 transition-colors ${tickClass}`}
+            >
+              {quote ? formatPrice(quote.price, quote.currency || stock.currency) : '—'}
+            </span>
+            {quote && (
+              <span
+                className="inline-flex items-center gap-0.5 font-num text-[11.5px] font-semibold px-2 py-0.5 rounded-full border"
+                style={{
+                  color: trendColor,
+                  backgroundColor: isUp ? palette.upBg : palette.downBg,
+                  borderColor: isUp ? palette.upBorder : palette.downBorder,
+                }}
+              >
+                {isUp ? (
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                ) : (
+                  <ArrowDownRight className="w-3.5 h-3.5" />
+                )}
+                <span>{formatSigned(quote.change)}</span>
+                <span>({formatSigned(quote.changePercent, '%')})</span>
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Right: Feed Timestamp + Alert + Position + Watchlist */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {quote && (
+            <div className="hidden 2xl:flex items-center gap-1.5 text-[10.5px] text-[var(--text-muted)] px-2.5 py-1 rounded-full glass-tile mr-0.5">
+              <span className="uppercase font-medium">{quote.provider}</span>
+              <span>·</span>
+              <Clock className="w-3 h-3" />
+              <span className="font-num">{formatTimeLabel(quote.timestamp)}</span>
+            </div>
+          )}
+
+          <GlassPill
+            size="xs"
+            active={stockAlertsCount > 0}
+            onClick={onOpenAlerts}
+            title={t.alerts}
+            className="px-2.5 py-1"
+          >
+            <Bell className={`w-3.5 h-3.5 ${stockAlertsCount > 0 ? 'text-amber-500' : ''}`} />
+            <span className="hidden md:inline">{t.alerts}</span>
+            {stockAlertsCount > 0 && (
+              <span className="font-num text-[10px] font-bold text-amber-500">
+                {stockAlertsCount}
+              </span>
+            )}
+          </GlassPill>
+
+          <GlassPill
+            size="xs"
+            active={Boolean(position && position.shares > 0)}
+            onClick={onOpenPosition}
+            title={t.position}
+            className="px-2.5 py-1"
+          >
+            <Briefcase className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">{t.position}</span>
+          </GlassPill>
+
+          <GlassPill size="xs" active={isFavorite} onClick={onToggleFavorite} className="px-2.5 py-1">
+            <Star
+              key={isFavorite ? 'fav-on' : 'fav-off'}
+              className={`w-3.5 h-3.5 animate-star-pop ${
+                isFavorite ? 'text-amber-500' : 'text-[var(--text-muted)]'
+              }`}
+              fill={isFavorite ? 'currentColor' : 'none'}
+            />
+            <span className="hidden sm:inline">{isFavorite ? t.favorited : t.favorite}</span>
+          </GlassPill>
+        </div>
+      </div>
+
+      {/* Single-Row Scrollable Compact Telemetry Strip — preserves vertical chart height on 720p & high-DPI screens */}
+      <div className="flex items-stretch gap-1.5 overflow-x-auto no-scrollbar relative z-10">
+        {metrics.map((m) => (
+          <div
+            key={m.label}
+            className="shrink-0 min-w-[88px] flex-1 rounded-[11px] px-2.5 py-1 glass-tile flex flex-col justify-between"
+          >
+            <span className="text-[9.5px] text-[var(--text-muted)] whitespace-nowrap">{m.label}</span>
+            <span
+              className="font-num text-[11.5px] font-semibold text-[var(--text-primary)] whitespace-nowrap"
+              style={m.tone ? { color: m.tone } : undefined}
+            >
+              {m.value}
+            </span>
+          </div>
+        ))}
+      </div>
+
+      {/* Personal Holdings Inline Strip */}
+      {posSummary && position && (
+        <button
+          type="button"
+          onClick={onOpenPosition}
+          className="flex flex-wrap items-center justify-between gap-2 px-3 py-1 rounded-[11px] glass-tile hover:bg-[var(--glass-bg-hover)] transition-colors cursor-pointer text-[11px] relative z-10"
+        >
+          <div className="flex items-center gap-3 flex-wrap">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+              <Briefcase className="w-3 h-3 text-[var(--accent)]" />
+              {t.position}
+            </span>
+            <span className="text-[var(--text-secondary)]">
+              {t.shares}:{' '}
+              <b className="font-num text-[var(--text-primary)]">
+                {privacyMode ? '••••' : position.shares}
+              </b>
+            </span>
+            <span className="text-[var(--text-secondary)]">
+              {t.avgCost}:{' '}
+              <b className="font-num text-[var(--text-primary)]">
+                {privacyMode ? '••••' : formatPrice(position.avgCost, quote?.currency)}
+              </b>
+            </span>
+            <span className="text-[var(--text-secondary)] hidden sm:inline">
+              {t.marketValue}:{' '}
+              <b className="font-num text-[var(--text-primary)]">
+                {privacyMode ? '••••••' : formatPrice(posSummary.value, quote?.currency)}
+              </b>
+            </span>
+          </div>
+
+          <div className="flex items-center gap-3 font-num font-semibold">
+            <span className="text-[var(--text-muted)] font-sans font-normal hidden md:inline">
+              {t.todayPnl}:{' '}
+              <b
+                className="font-num"
+                style={{ color: posSummary.todayPnl >= 0 ? palette.up : palette.down }}
+              >
+                {privacyMode ? '••••' : formatSigned(posSummary.todayPnl)}
+              </b>
+            </span>
+            <span style={{ color: posSummary.totalPnl >= 0 ? palette.up : palette.down }}>
+              {t.totalPnl}: {privacyMode ? '••••' : formatSigned(posSummary.totalPnl)} (
+              {formatSigned(posSummary.totalPnlPct, '%')})
+            </span>
+          </div>
+        </button>
+      )}
+    </GlassCard>
+  );
+};

@@ -1,0 +1,147 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import type {
+  AppSettings,
+  BrokerConnectionInput,
+  CustomPriceLine,
+  DataSourceMode,
+  ElectronStockAPI,
+  FavoriteStock,
+  JournalEntry,
+  LanguageCode,
+  PriceAlert,
+  ResolvedAppearance,
+  StockIdentifier,
+  StockPosition,
+  StockQuote,
+  Timeframe,
+  UpdateStatus,
+  WatchlistGroup,
+} from '../shared/types';
+
+const stockAPI: ElectronStockAPI = {
+  searchStocks: (query: string, source?: DataSourceMode) =>
+    ipcRenderer.invoke('stock:search', query, source),
+  getQuote: (stock: StockIdentifier, source?: DataSourceMode) =>
+    ipcRenderer.invoke('stock:quote', stock, source),
+  getBatchQuotes: (stocks: StockIdentifier[], source?: DataSourceMode) =>
+    ipcRenderer.invoke('stock:batchQuotes', stocks, source),
+  getChartData: (stock: StockIdentifier, timeframe: Timeframe, source?: DataSourceMode) =>
+    ipcRenderer.invoke('stock:chart', stock, timeframe, source),
+  getStockNews: (stock: StockIdentifier, lang: LanguageCode) =>
+    ipcRenderer.invoke('stock:news', stock, lang),
+  getFxRatesToUSD: () => ipcRenderer.invoke('stock:fxRates'),
+  getPopularStocks: () => ipcRenderer.invoke('stock:popular'),
+  getMarketIndices: (source?: DataSourceMode) => ipcRenderer.invoke('stock:indices', source),
+
+  getFavorites: () => ipcRenderer.invoke('store:getFavorites'),
+  saveFavorites: (favorites: FavoriteStock[]) => ipcRenderer.invoke('store:saveFavorites', favorites),
+  getGroups: () => ipcRenderer.invoke('store:getGroups'),
+  saveGroups: (groups: WatchlistGroup[]) => ipcRenderer.invoke('store:saveGroups', groups),
+  getAlerts: () => ipcRenderer.invoke('store:getAlerts'),
+  saveAlerts: (alerts: PriceAlert[]) => ipcRenderer.invoke('store:saveAlerts', alerts),
+  getPositions: () => ipcRenderer.invoke('store:getPositions'),
+  savePositions: (positions: Record<string, StockPosition>) =>
+    ipcRenderer.invoke('store:savePositions', positions),
+  getDrawings: () => ipcRenderer.invoke('store:getDrawings'),
+  saveDrawings: (drawings: Record<string, CustomPriceLine[]>) =>
+    ipcRenderer.invoke('store:saveDrawings', drawings),
+  getJournal: () => ipcRenderer.invoke('store:getJournal'),
+  saveJournal: (entries: JournalEntry[]) => ipcRenderer.invoke('store:saveJournal', entries),
+  getRecentStocks: () => ipcRenderer.invoke('store:getRecent'),
+  saveRecentStocks: (stocks: StockIdentifier[]) => ipcRenderer.invoke('store:saveRecent', stocks),
+
+  listBrokerConnections: () => ipcRenderer.invoke('broker:listConnections'),
+  saveBrokerConnection: (input: BrokerConnectionInput) =>
+    ipcRenderer.invoke('broker:saveConnection', input),
+  deleteBrokerConnection: (id: string) => ipcRenderer.invoke('broker:deleteConnection', id),
+  syncBrokerConnection: (id: string) => ipcRenderer.invoke('broker:syncConnection', id),
+  importStatementFile: () => ipcRenderer.invoke('file:importStatement'),
+
+  getStorageLocation: () => ipcRenderer.invoke('storage:getInfo'),
+  openStorageFolder: () => ipcRenderer.invoke('storage:openDir'),
+  changeStorageLocation: () => ipcRenderer.invoke('storage:changeDir'),
+  resetStorageLocation: () => ipcRenderer.invoke('storage:resetDir'),
+
+  getSettings: () => ipcRenderer.invoke('store:getSettings'),
+  saveSettings: (settings: AppSettings) => ipcRenderer.invoke('store:saveSettings', settings),
+
+  getSystemAppearance: () => ipcRenderer.invoke('theme:getSystemAppearance'),
+  onSystemAppearanceChange: (callback: (mode: ResolvedAppearance) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, mode: ResolvedAppearance) => {
+      callback(mode);
+    };
+    ipcRenderer.on('theme:systemChanged', listener);
+    return () => ipcRenderer.removeListener('theme:systemChanged', listener);
+  },
+
+  onBackgroundQuotes: (callback: (quotes: Record<string, StockQuote>) => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, quotes: Record<string, StockQuote>) =>
+      callback(quotes);
+    ipcRenderer.on('quotes:updated', listener);
+    return () => ipcRenderer.removeListener('quotes:updated', listener);
+  },
+
+  onAlertsUpdated: (callback: (alerts: PriceAlert[]) => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, alerts: PriceAlert[]) => callback(alerts);
+    ipcRenderer.on('alerts:updated', listener);
+    return () => ipcRenderer.removeListener('alerts:updated', listener);
+  },
+
+  onSettingsUpdated: (callback: (settings: AppSettings) => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, settings: AppSettings) => callback(settings);
+    ipcRenderer.on('settings:updated', listener);
+    return () => ipcRenderer.removeListener('settings:updated', listener);
+  },
+
+  onSelectStockFromSystem: (callback: (stock: StockIdentifier) => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, stock: StockIdentifier) => callback(stock);
+    ipcRenderer.on('stock:selectFromSystem', listener);
+    return () => ipcRenderer.removeListener('stock:selectFromSystem', listener);
+  },
+
+  toggleMiniWidget: () => ipcRenderer.invoke('widget:toggle'),
+  isMiniWidgetOpen: () => ipcRenderer.invoke('widget:isOpen'),
+  resizeMiniWidget: (width: number, height: number) =>
+    ipcRenderer.invoke('widget:resize', width, height),
+  setMiniWidgetOpacity: (opacity: number) => ipcRenderer.invoke('widget:setOpacity', opacity),
+  openStockInMain: (stock: StockIdentifier) => ipcRenderer.invoke('widget:openStockInMain', stock),
+
+  notifyDesktop: (title: string, body: string) =>
+    ipcRenderer.invoke('system:notify', title, body),
+  openExternalUrl: (url: string) => ipcRenderer.invoke('system:openExternal', url),
+  exportCsvFile: (csvContent: string, defaultName: string) =>
+    ipcRenderer.invoke('file:exportCsv', csvContent, defaultName),
+  exportBackupJson: (jsonContent: string) =>
+    ipcRenderer.invoke('file:exportBackup', jsonContent),
+  importBackupJson: () => ipcRenderer.invoke('file:importBackup'),
+
+  getUpdateStatus: () => ipcRenderer.invoke('updater:getStatus'),
+  checkForUpdates: (repoOverride?: string) => ipcRenderer.invoke('updater:check', repoOverride),
+  downloadUpdate: () => ipcRenderer.invoke('updater:download'),
+  cancelUpdateDownload: () => ipcRenderer.invoke('updater:cancel'),
+  installUpdateAndRestart: () => ipcRenderer.invoke('updater:install'),
+  onUpdateStatus: (callback: (status: UpdateStatus) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, status: UpdateStatus) => callback(status);
+    ipcRenderer.on('updater:status', listener);
+    return () => ipcRenderer.removeListener('updater:status', listener);
+  },
+
+  windowMinimize: () => ipcRenderer.invoke('window:minimize'),
+  windowMaximizeToggle: () => ipcRenderer.invoke('window:maximizeToggle'),
+  windowClose: () => ipcRenderer.invoke('window:close'),
+  windowQuitApp: () => ipcRenderer.invoke('window:quitApp'),
+  windowIsMaximized: () => ipcRenderer.invoke('window:isMaximized'),
+  windowSetAlwaysOnTop: (flag: boolean) => ipcRenderer.invoke('window:setAlwaysOnTop', flag),
+  onWindowStateChange: (callback: (isMaximized: boolean) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, isMaximized: boolean) => {
+      callback(isMaximized);
+    };
+    ipcRenderer.on('window:stateChanged', listener);
+    return () => ipcRenderer.removeListener('window:stateChanged', listener);
+  },
+
+  saveChartImage: (dataUrl: string, defaultName: string) =>
+    ipcRenderer.invoke('chart:saveImage', dataUrl, defaultName),
+};
+
+contextBridge.exposeInMainWorld('stockAPI', stockAPI);

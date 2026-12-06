@@ -1,0 +1,415 @@
+import { app, safeStorage } from 'electron';
+import fs from 'node:fs';
+import path from 'node:path';
+import type {
+  AppSettings,
+  BrokerConnectionSummary,
+  CustomPriceLine,
+  FavoriteStock,
+  GlassTheme,
+  JournalEntry,
+  LanguageCode,
+  PortfolioCurrency,
+  PriceAlert,
+  StockIdentifier,
+  StockPosition,
+  StorageLocationInfo,
+  WatchlistGroup,
+  WindowBoundsState,
+} from '../shared/types';
+import { POPULAR_STOCKS } from './catalog';
+
+const USER_DATA_FILES = [
+  'favorites.json',
+  'groups.json',
+  'alerts.json',
+  'positions.json',
+  'drawings.json',
+  'journal.json',
+  'recent.json',
+  'settings.json',
+  'window-state.json',
+  'broker-connections.json',
+];
+
+export function getDefaultStoreDir(): string {
+  return path.join(app.getPath('userData'), 'luminastock-data');
+}
+
+function getPointerFilePath(): string {
+  return path.join(app.getPath('userData'), 'storage-location.json');
+}
+
+function readCustomStoreDir(): string | null {
+  try {
+    const pointerPath = getPointerFilePath();
+    if (!fs.existsSync(pointerPath)) return null;
+    const raw = fs.readFileSync(pointerPath, 'utf-8');
+    const parsed = JSON.parse(raw) as { customDataDir?: unknown };
+    if (typeof parsed.customDataDir === 'string' && parsed.customDataDir.trim()) {
+      return path.resolve(parsed.customDataDir.trim());
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function getStoreDir(): string {
+  const custom = readCustomStoreDir();
+  const dir = custom || getDefaultStoreDir();
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  } catch {
+    const fallback = getDefaultStoreDir();
+    fs.mkdirSync(fallback, { recursive: true });
+    return fallback;
+  }
+}
+
+export function getStorageLocationInfo(): StorageLocationInfo {
+  const defaultPath = path.resolve(getDefaultStoreDir());
+  const currentPath = path.resolve(getStoreDir());
+  return {
+    currentPath,
+    defaultPath,
+    isCustom: currentPath.toLowerCase() !== defaultPath.toLowerCase(),
+  };
+}
+
+function copyDataFiles(fromDir: string, toDir: string, overwriteExisting: boolean): void {
+  fs.mkdirSync(toDir, { recursive: true });
+  for (const filename of USER_DATA_FILES) {
+    const src = path.join(fromDir, filename);
+    const dest = path.join(toDir, filename);
+    if (!fs.existsSync(src)) continue;
+    if (!overwriteExisting && fs.existsSync(dest)) continue;
+    try {
+      fs.copyFileSync(src, dest);
+    } catch {
+      // ignore individual file lock/copy error
+    }
+  }
+}
+
+/**
+ * Relocates user data JSON storage to `targetDir`, validating writability and migrating files.
+ */
+export function changeStorageDirectory(targetDir: string): StorageLocationInfo {
+  const resolvedTarget = path.resolve(targetDir.trim());
+  const prevDir = path.resolve(getStoreDir());
+  const defaultPath = path.resolve(getDefaultStoreDir());
+
+  if (resolvedTarget.toLowerCase() === prevDir.toLowerCase()) {
+    return getStorageLocationInfo();
+  }
+
+  fs.mkdirSync(resolvedTarget, { recursive: true });
+  const probe = path.join(resolvedTarget, `.luminastock-write-test-${Date.now()}`);
+  fs.writeFileSync(probe, 'ok', 'utf-8');
+  fs.unlinkSync(probe);
+
+  copyDataFiles(prevDir, resolvedTarget, false);
+
+  const pointerPath = getPointerFilePath();
+  fs.mkdirSync(path.dirname(pointerPath), { recursive: true });
+  if (resolvedTarget.toLowerCase() === defaultPath.toLowerCase()) {
+    if (fs.existsSync(pointerPath)) fs.unlinkSync(pointerPath);
+  } else {
+    fs.writeFileSync(
+      pointerPath,
+      JSON.stringify({ customDataDir: resolvedTarget }, null, 2),
+      'utf-8'
+    );
+  }
+
+  return getStorageLocationInfo();
+}
+
+/**
+ * Restores default AppData storage location and copies current active files back safely.
+ */
+export function resetStorageDirectory(): StorageLocationInfo {
+  const prevDir = path.resolve(getStoreDir());
+  const defaultDir = path.resolve(getDefaultStoreDir());
+  if (prevDir.toLowerCase() !== defaultDir.toLowerCase()) {
+    copyDataFiles(prevDir, defaultDir, true);
+  }
+  const pointerPath = getPointerFilePath();
+  if (fs.existsSync(pointerPath)) {
+    fs.unlinkSync(pointerPath);
+  }
+  return getStorageLocationInfo();
+}
+
+function readJsonFile<T>(filename: string, fallback: () => T): T {
+  const filePath = path.join(getStoreDir(), filename);
+  try {
+    if (!fs.existsSync(filePath)) {
+      const init = fallback();
+      writeJsonFile(filename, init);
+      return init;
+    }
+    const raw = fs.readFileSync(filePath, 'utf-8');
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback();
+  }
+}
+
+function writeJsonFile<T>(filename: string, data: T): void {
+  const filePath = path.join(getStoreDir(), filename);
+  fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf-8');
+}
+
+function detectInitialLanguage(): LanguageCode {
+  try {
+    const locale = (app.getLocale() || 'en').toLowerCase();
+    if (locale.startsWith('zh-tw') || locale.startsWith('zh-hk') || locale.startsWith('zh-hant')) {
+      return 'zh-TW';
+    }
+    if (locale.startsWith('zh')) return 'zh-CN';
+    if (locale.startsWith('ja')) return 'ja';
+    if (locale.startsWith('ko')) return 'ko';
+    if (locale.startsWith('de')) return 'de';
+    if (locale.startsWith('fr')) return 'fr';
+    if (locale.startsWith('es')) return 'es';
+    if (locale.startsWith('pt')) return 'pt';
+    if (locale.startsWith('ru')) return 'ru';
+    return 'en';
+  } catch {
+    return 'en';
+  }
+}
+
+const LEGACY_THEME_MAP: Record<string, GlassTheme> = {
+  obsidian: 'vivid-prism',
+  aurora: 'vivid-aurora',
+  glacier: 'vivid-glacier',
+  champagne: 'vivid-champagne',
+};
+
+function detectDefaultCurrency(lang: LanguageCode): PortfolioCurrency {
+  if (lang === 'zh-CN') return 'CNY';
+  if (lang === 'zh-TW') return 'HKD';
+  if (lang === 'ja') return 'JPY';
+  if (lang === 'de' || lang === 'fr' || lang === 'es' || lang === 'pt') return 'EUR';
+  return 'USD';
+}
+
+export function getDefaultSettings(): AppSettings {
+  const lang = detectInitialLanguage();
+  return {
+    language: lang,
+    appearance: 'system',
+    theme: 'minimal-slate',
+    glassMaterial: 'balanced',
+    accentPreset: 'auto',
+    colorScheme: lang === 'zh-CN' || lang === 'zh-TW' || lang === 'ja' || lang === 'ko' ? 'cn' : 'us',
+    dataSource: 'auto',
+    refreshIntervalSec: 30,
+    defaultChartStyle: 'candlestick',
+    defaultTimeframe: '3M',
+    closeToTray: true,
+    launchAtLogin: false,
+    startMinimized: false,
+    globalHotkeyEnabled: true,
+    baseCurrency: detectDefaultCurrency(lang),
+    privacyMode: false,
+    autoCheckUpdates: true,
+    githubUpdateRepo: '',
+    onboardingCompleted: false,
+  };
+}
+
+export function getDefaultFavorites(): FavoriteStock[] {
+  const defaults = ['US:AAPL', 'US:MSFT', 'US:NVDA', 'EU:ASML.AS', 'JP:7203.T', 'SH:600519'];
+  const now = Date.now();
+  return defaults
+    .map((id, idx) => {
+      const found = POPULAR_STOCKS.find((s) => s.id === id);
+      if (!found) return null;
+      return {
+        ...found,
+        addedAt: now - idx * 1000,
+        pinned: idx === 0,
+      } as FavoriteStock;
+    })
+    .filter((x): x is FavoriteStock => Boolean(x));
+}
+
+export function readFavorites(): FavoriteStock[] {
+  const data = readJsonFile<FavoriteStock[]>('favorites.json', getDefaultFavorites);
+  return Array.isArray(data) ? data : getDefaultFavorites();
+}
+
+export function writeFavorites(favorites: FavoriteStock[]): void {
+  writeJsonFile('favorites.json', favorites);
+}
+
+export function readGroups(): WatchlistGroup[] {
+  const data = readJsonFile<WatchlistGroup[]>('groups.json', () => []);
+  return Array.isArray(data) ? data : [];
+}
+
+export function writeGroups(groups: WatchlistGroup[]): void {
+  writeJsonFile('groups.json', groups);
+}
+
+export function readAlerts(): PriceAlert[] {
+  const data = readJsonFile<PriceAlert[]>('alerts.json', () => []);
+  return Array.isArray(data) ? data : [];
+}
+
+export function writeAlerts(alerts: PriceAlert[]): void {
+  writeJsonFile('alerts.json', alerts);
+}
+
+export function readPositions(): Record<string, StockPosition> {
+  const data = readJsonFile<Record<string, StockPosition>>('positions.json', () => ({}));
+  return data && typeof data === 'object' ? data : {};
+}
+
+export function writePositions(positions: Record<string, StockPosition>): void {
+  writeJsonFile('positions.json', positions);
+}
+
+export function readDrawings(): Record<string, CustomPriceLine[]> {
+  const data = readJsonFile<Record<string, CustomPriceLine[]>>('drawings.json', () => ({}));
+  return data && typeof data === 'object' ? data : {};
+}
+
+export function writeDrawings(drawings: Record<string, CustomPriceLine[]>): void {
+  writeJsonFile('drawings.json', drawings);
+}
+
+export function readWindowState(): WindowBoundsState | null {
+  const filePath = path.join(getStoreDir(), 'window-state.json');
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    const raw = fs.readFileSync(filePath, 'utf-8');
+    const parsed = JSON.parse(raw) as WindowBoundsState;
+    if (parsed && typeof parsed.width === 'number' && typeof parsed.height === 'number') {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeWindowState(state: WindowBoundsState): void {
+  writeJsonFile('window-state.json', state);
+}
+
+export function readRecentStocks(): StockIdentifier[] {
+  const data = readJsonFile<StockIdentifier[]>('recent.json', () => []);
+  return Array.isArray(data) ? data : [];
+}
+
+export function writeRecentStocks(stocks: StockIdentifier[]): void {
+  writeJsonFile('recent.json', stocks.slice(0, 12));
+}
+
+export function readSettings(): AppSettings {
+  const defaults = getDefaultSettings();
+  const parsed = readJsonFile<Record<string, any>>('settings.json', () => defaults);
+  if (parsed && parsed.theme && LEGACY_THEME_MAP[parsed.theme]) {
+    parsed.theme = LEGACY_THEME_MAP[parsed.theme];
+  }
+  return { ...defaults, ...(parsed || {}) };
+}
+
+export function writeSettings(settings: AppSettings): void {
+  writeJsonFile('settings.json', settings);
+}
+
+export function readJournal(): JournalEntry[] {
+  const data = readJsonFile<JournalEntry[]>('journal.json', () => []);
+  return Array.isArray(data) ? data : [];
+}
+
+export function writeJournal(entries: JournalEntry[]): void {
+  writeJsonFile('journal.json', entries);
+}
+
+export interface StoredBrokerSecrets {
+  apiKey?: string;
+  apiSecret?: string;
+  flexToken?: string;
+  bridgeToken?: string;
+}
+
+export interface StoredBrokerRecord extends BrokerConnectionSummary {
+  encryptedSecretBase64: string;
+}
+
+function readRawBrokerRecords(): StoredBrokerRecord[] {
+  const data = readJsonFile<StoredBrokerRecord[]>('broker-connections.json', () => []);
+  return Array.isArray(data) ? data : [];
+}
+
+function writeRawBrokerRecords(records: StoredBrokerRecord[]): void {
+  writeJsonFile('broker-connections.json', records);
+}
+
+export function encryptBrokerSecrets(secrets: StoredBrokerSecrets): string {
+  if (!safeStorage.isEncryptionAvailable()) {
+    throw new Error('OS credential encryption (safeStorage) is unavailable in this environment.');
+  }
+  const buf = safeStorage.encryptString(JSON.stringify(secrets));
+  return buf.toString('base64');
+}
+
+export function decryptBrokerSecrets(encryptedSecretBase64: string): StoredBrokerSecrets {
+  if (!safeStorage.isEncryptionAvailable()) {
+    throw new Error('OS credential encryption (safeStorage) is unavailable in this environment.');
+  }
+  const plain = safeStorage.decryptString(Buffer.from(encryptedSecretBase64, 'base64'));
+  return JSON.parse(plain) as StoredBrokerSecrets;
+}
+
+export function readBrokerConnectionSummaries(): BrokerConnectionSummary[] {
+  return readRawBrokerRecords().map(({ encryptedSecretBase64: _ignored, ...summary }) => summary);
+}
+
+export function readBrokerConnectionDecrypted(
+  id: string
+): { summary: BrokerConnectionSummary; secrets: StoredBrokerSecrets } | null {
+  const found = readRawBrokerRecords().find((r) => r.id === id);
+  if (!found) return null;
+  const { encryptedSecretBase64, ...summary } = found;
+  return {
+    summary,
+    secrets: decryptBrokerSecrets(encryptedSecretBase64),
+  };
+}
+
+export function upsertBrokerConnection(record: StoredBrokerRecord): BrokerConnectionSummary {
+  const existing = readRawBrokerRecords();
+  const idx = existing.findIndex((r) => r.id === record.id);
+  const next = idx >= 0 ? existing.map((r, i) => (i === idx ? record : r)) : [record, ...existing];
+  writeRawBrokerRecords(next);
+  const { encryptedSecretBase64: _ignored, ...summary } = record;
+  return summary;
+}
+
+export function updateBrokerConnectionStatus(
+  id: string,
+  patch: Partial<Pick<BrokerConnectionSummary, 'lastSyncedAt' | 'lastSyncCount' | 'lastError'>>
+): BrokerConnectionSummary | null {
+  const existing = readRawBrokerRecords();
+  const idx = existing.findIndex((r) => r.id === id);
+  if (idx < 0) return null;
+  const updated: StoredBrokerRecord = { ...existing[idx], ...patch };
+  existing[idx] = updated;
+  writeRawBrokerRecords(existing);
+  const { encryptedSecretBase64: _ignored, ...summary } = updated;
+  return summary;
+}
+
+export function deleteBrokerConnectionRecord(id: string): void {
+  const existing = readRawBrokerRecords();
+  writeRawBrokerRecords(existing.filter((r) => r.id !== id));
+}
