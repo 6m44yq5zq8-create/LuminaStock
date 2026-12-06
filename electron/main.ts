@@ -82,6 +82,7 @@ import {
 } from './storage';
 import { saveCustomApiSettings, testCustomApiConnection } from './customApiService';
 import { clearHistoryCache, getHistoryCacheStats } from './historyCache';
+import { resolvePlatformIconCandidates, syncLinuxAutostartFile } from './platformUtils';
 import { getDataSourceHealthSnapshot } from './sourceRouter';
 
 let mainWindow: BrowserWindow | null = null;
@@ -103,12 +104,13 @@ if (!gotSingleInstanceLock) {
   });
 }
 
-function resolveIconPath(): string | undefined {
-  const candidates = [
-    path.join(process.resourcesPath, 'icon.ico'),
-    path.join(__dirname, '..', 'build', 'icon.ico'),
-    path.join(__dirname, '..', 'build', 'icon.png'),
-  ];
+function resolveIconPath(forTray = false): string | undefined {
+  const candidates = resolvePlatformIconCandidates({
+    platform: process.platform,
+    resourcesPath: process.resourcesPath,
+    baseDir: __dirname,
+    forTray,
+  });
   for (const p of candidates) {
     if (fs.existsSync(p)) return p;
   }
@@ -116,10 +118,14 @@ function resolveIconPath(): string | undefined {
 }
 
 function getTrayLabels(lang: LanguageCode) {
+  const isMac = process.platform === 'darwin';
+  const bossKey = isMac ? '⌥⇧S' : 'Alt+Shift+S';
+  const widgetKey = isMac ? '⌥⇧M' : 'Alt+Shift+M';
+
   if (lang === 'zh-CN') {
     return {
-      openMain: '打开主界面 (Alt+Shift+S)',
-      toggleWidget: '桌面悬浮看盘小窗 (Alt+Shift+M)',
+      openMain: `打开主界面 (${bossKey})`,
+      toggleWidget: `桌面悬浮看盘小窗 (${widgetKey})`,
       privacyMode: '隐私隐藏金额',
       quit: '彻底退出 LuminaStock',
       silentTitle: 'LuminaStock 已最小化到系统托盘',
@@ -129,8 +135,8 @@ function getTrayLabels(lang: LanguageCode) {
   }
   if (lang === 'zh-TW') {
     return {
-      openMain: '開啟主視窗 (Alt+Shift+S)',
-      toggleWidget: '桌面懸浮看盤小窗 (Alt+Shift+M)',
+      openMain: `開啟主視窗 (${bossKey})`,
+      toggleWidget: `桌面懸浮看盤小窗 (${widgetKey})`,
       privacyMode: '隱私隱藏金額',
       quit: '完全結束 LuminaStock',
       silentTitle: 'LuminaStock 已縮小至系統匣',
@@ -140,8 +146,8 @@ function getTrayLabels(lang: LanguageCode) {
   }
   if (lang === 'ja') {
     return {
-      openMain: 'メイン画面を開く (Alt+Shift+S)',
-      toggleWidget: 'ミニウィジェット (Alt+Shift+M)',
+      openMain: `メイン画面を開く (${bossKey})`,
+      toggleWidget: `ミニウィジェット (${widgetKey})`,
       privacyMode: '金額を隠す',
       quit: 'LuminaStock を終了',
       silentTitle: 'バックグラウンドで実行中',
@@ -150,8 +156,8 @@ function getTrayLabels(lang: LanguageCode) {
     };
   }
   return {
-    openMain: 'Show LuminaStock (Alt+Shift+S)',
-    toggleWidget: 'Floating Mini Widget (Alt+Shift+M)',
+    openMain: `Show LuminaStock (${bossKey})`,
+    toggleWidget: `Floating Mini Widget (${widgetKey})`,
     privacyMode: 'Privacy Blur Mode',
     quit: 'Quit LuminaStock',
     silentTitle: 'LuminaStock is running in background',
@@ -177,6 +183,9 @@ function showMainWindow(): void {
   if (!mainWindow || mainWindow.isDestroyed()) {
     createMainWindow(false);
     return;
+  }
+  if (process.platform === 'darwin') {
+    app.dock?.show?.();
   }
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
@@ -233,7 +242,14 @@ function createMiniWidgetWindow(): void {
     },
   });
 
-  widgetWindow.setAlwaysOnTop(true, 'floating');
+  if (process.platform === 'darwin') {
+    widgetWindow.setAlwaysOnTop(true, 'floating');
+    widgetWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  } else if (process.platform === 'win32') {
+    widgetWindow.setAlwaysOnTop(true, 'floating');
+  } else {
+    widgetWindow.setAlwaysOnTop(true);
+  }
 
   widgetWindow.on('closed', () => {
     widgetWindow = null;
@@ -320,33 +336,119 @@ function updateTrayMenu(): void {
   tray.setContextMenu(contextMenu);
 }
 
+function setupApplicationMenu(): void {
+  if (process.platform !== 'darwin') {
+    Menu.setApplicationMenu(null);
+    return;
+  }
+  const template: Electron.MenuItemConstructorOptions[] = [
+    {
+      label: 'LuminaStock',
+      submenu: [
+        { role: 'about' },
+        { type: 'separator' },
+        { role: 'services' },
+        { type: 'separator' },
+        { role: 'hide' },
+        { role: 'hideOthers' },
+        { role: 'unhide' },
+        { type: 'separator' },
+        {
+          label: 'Quit LuminaStock',
+          accelerator: 'CmdOrCtrl+Q',
+          click: () => {
+            isQuitting = true;
+            app.quit();
+          },
+        },
+      ],
+    },
+    {
+      label: 'Edit',
+      submenu: [
+        { role: 'undo' },
+        { role: 'redo' },
+        { type: 'separator' },
+        { role: 'cut' },
+        { role: 'copy' },
+        { role: 'paste' },
+        { role: 'selectAll' },
+      ],
+    },
+    {
+      label: 'View',
+      submenu: [
+        { role: 'reload' },
+        { role: 'forceReload' },
+        { type: 'separator' },
+        { role: 'togglefullscreen' },
+      ],
+    },
+    {
+      label: 'Window',
+      submenu: [
+        { role: 'minimize' },
+        { role: 'zoom' },
+        { type: 'separator' },
+        { role: 'front' },
+      ],
+    },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
 function setupTray(): void {
   if (tray) return;
-  const iconPath = resolveIconPath();
-  const image = iconPath
-    ? nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 })
-    : nativeImage.createEmpty();
+  try {
+    const iconPath = resolveIconPath(true);
+    let image = iconPath ? nativeImage.createFromPath(iconPath) : nativeImage.createEmpty();
+    if (process.platform === 'darwin') {
+      if (!image.isEmpty()) image.setTemplateImage(true);
+    } else if (process.platform === 'linux') {
+      if (!image.isEmpty()) image = image.resize({ width: 22, height: 22 });
+    } else {
+      if (!image.isEmpty()) image = image.resize({ width: 16, height: 16 });
+    }
 
-  tray = new Tray(image);
-  tray.on('click', () => {
-    showMainWindow();
-  });
-  tray.on('double-click', () => {
-    showMainWindow();
-  });
-  updateTrayMenu();
+    tray = new Tray(image);
+    if (process.platform !== 'darwin') {
+      tray.on('click', () => {
+        showMainWindow();
+      });
+      tray.on('double-click', () => {
+        showMainWindow();
+      });
+    }
+    updateTrayMenu();
+  } catch {
+    // Graceful degradation on minimal Linux window managers lacking system tray support
+    tray = null;
+  }
 }
 
 function applySystemIntegrationSettings(settings: AppSettings): void {
   nativeTheme.themeSource = settings.appearance || 'system';
 
-  // Configure OS Launch at Login
+  // Configure OS Launch at Login across Windows, macOS, and Linux XDG Autostart
   try {
     if (app.isPackaged) {
-      app.setLoginItemSettings({
-        openAtLogin: Boolean(settings.launchAtLogin),
-        args: settings.startMinimized ? ['--hidden'] : [],
-      });
+      if (process.platform === 'linux') {
+        syncLinuxAutostartFile({
+          enabled: Boolean(settings.launchAtLogin),
+          startMinimized: Boolean(settings.startMinimized),
+        });
+      } else if (process.platform === 'darwin') {
+        app.setLoginItemSettings({
+          openAtLogin: Boolean(settings.launchAtLogin),
+          openAsHidden: Boolean(settings.startMinimized),
+          args: settings.startMinimized ? ['--hidden'] : [],
+        });
+      } else {
+        app.setLoginItemSettings({
+          openAtLogin: Boolean(settings.launchAtLogin),
+          args: settings.startMinimized ? ['--hidden'] : [],
+        });
+      }
     }
   } catch {
     // ignore in restricted sandbox dev environments
@@ -485,11 +587,12 @@ function resolveSafeWindowBounds(): { x?: number; y?: number; width: number; hei
 }
 
 function createMainWindow(startHidden = false): void {
-  const iconPath = resolveIconPath();
+  const iconPath = resolveIconPath(false);
   const initialSettings = readSettings();
   nativeTheme.themeSource = initialSettings.appearance || 'system';
   const isDark = nativeTheme.shouldUseDarkColors;
   const bounds = resolveSafeWindowBounds();
+  const isMac = process.platform === 'darwin';
 
   mainWindow = new BrowserWindow({
     x: bounds.x,
@@ -498,7 +601,13 @@ function createMainWindow(startHidden = false): void {
     height: bounds.height,
     minWidth: 760,
     minHeight: 540,
-    frame: false,
+    frame: isMac,
+    ...(isMac
+      ? {
+          titleBarStyle: 'hiddenInset' as const,
+          trafficLightPosition: { x: 14, y: 15 },
+        }
+      : {}),
     backgroundColor: isDark ? '#0d1117' : '#edf1f6',
     title: 'LuminaStock',
     icon: iconPath ? nativeImage.createFromPath(iconPath) : undefined,
@@ -546,10 +655,11 @@ function createMainWindow(startHidden = false): void {
     scheduleSaveBounds();
     if (isQuitting) return;
     const curSettings = readSettings();
-    if (curSettings.closeToTray) {
+    const canHideToBackground = curSettings.closeToTray && (tray !== null || process.platform === 'darwin');
+    if (canHideToBackground) {
       e.preventDefault();
       mainWindow?.hide();
-      if (!hasShownTrayHint) {
+      if (process.platform !== 'darwin' && !hasShownTrayHint) {
         hasShownTrayHint = true;
         const labels = getTrayLabels(curSettings.language);
         showDesktopNotification(labels.silentTitle, labels.silentBody);
@@ -922,11 +1032,14 @@ app.on('before-quit', () => {
 });
 
 app.whenReady().then(() => {
-  app.setAppUserModelId('com.luminastock.app');
+  if (process.platform === 'win32') {
+    app.setAppUserModelId('com.luminastock.app');
+  }
   const initialSettings = readSettings();
   const startHidden = process.argv.includes('--hidden');
 
   registerIpcHandlers();
+  setupApplicationMenu();
   subscribeUpdateStatus((status) => {
     broadcastToAllWindows('updater:status', status);
   });
@@ -960,7 +1073,7 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', () => {
   const s = readSettings();
-  if (!s.closeToTray && process.platform !== 'darwin') {
+  if ((!s.closeToTray || !tray) && process.platform !== 'darwin') {
     app.quit();
   }
 });

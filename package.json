@@ -1,7 +1,7 @@
 {
   "name": "luminastock",
   "productName": "LuminaStock",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Global Stock Market Desktop App — Free Multi-Market Quotes, 11 Chart Styles, Watchlist & Multi-Language",
   "author": "LuminaStock",
   "homepage": "https://github.com/6m44yq5zq8-create/LuminaStock#readme",
@@ -19,7 +19,10 @@
     "build:renderer": "vite build",
     "build": "npm run build:renderer && npm run build:electron",
     "start": "npm run build && electron .",
-    "dist": "npm run build && electron-builder --win nsis --publish never"
+    "dist": "npm run build && electron-builder --publish never",
+    "dist:win": "npm run build && electron-builder --win nsis --publish never",
+    "dist:mac": "npm run build && electron-builder --mac dmg zip --publish never",
+    "dist:linux": "npm run build && electron-builder --linux AppImage deb --publish never"
   },
   "dependencies": {
     "git": "^0.1.5",
@@ -58,6 +61,18 @@
       {
         "from": "build/icon.ico",
         "to": "icon.ico"
+      },
+      {
+        "from": "build/icon.png",
+        "to": "icon.png"
+      },
+      {
+        "from": "build/trayTemplate.png",
+        "to": "trayTemplate.png"
+      },
+      {
+        "from": "build/trayTemplate@2x.png",
+        "to": "trayTemplate@2x.png"
       }
     ],
     "publish": [
@@ -100,6 +115,77 @@
         "ru_RU"
       ],
       "deleteAppDataOnUninstall": false
+    },
+    "mac": {
+      "category": "public.app-category.finance",
+      "icon": "build/icon.icns",
+      "darkModeSupport": true,
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "identity": "-",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "${productName}-${version}-mac-${arch}.${ext}"
+    },
+    "dmg": {
+      "title": "${productName} ${version}",
+      "icon": "build/icon.icns",
+      "contents": [
+        {
+          "x": 140,
+          "y": 170
+        },
+        {
+          "x": 410,
+          "y": 170,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ]
+    },
+    "linux": {
+      "category": "Finance",
+      "icon": "build/icon.png",
+      "maintainer": "LuminaStock <6m44yq5zq8-create@users.noreply.github.com>",
+      "desktop": {
+        "entry": {
+          "Name": "LuminaStock",
+          "Comment": "Global Stock Market Desktop Terminal",
+          "Categories": "Finance;Office;",
+          "StartupWMClass": "LuminaStock"
+        }
+      },
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "artifactName": "${productName}-${version}-linux-${arch}.${ext}"
     }
   }
 }

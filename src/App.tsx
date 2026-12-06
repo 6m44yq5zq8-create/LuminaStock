@@ -174,7 +174,7 @@ export const App: React.FC = () => {
   const [storageInfo, setStorageInfo] = useState<StorageLocationInfo | null>(null);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({
     stage: 'idle',
-    currentVersion: '1.2.0',
+    currentVersion: '1.2.1',
   });
   const [chartCacheMeta, setChartCacheMeta] = useState<{
     fromCache: boolean;
@@ -1026,13 +1026,13 @@ export const App: React.FC = () => {
       {
         id: 'sidebar',
         label: t.toggleSidebar,
-        shortcut: 'Ctrl+B',
+        shortcut: api?.platform === 'darwin' ? '⌘B' : 'Ctrl+B',
         run: () => setSidebarOpen((o) => !o),
       },
       {
         id: 'widget',
         label: t.miniWidget,
-        shortcut: 'Alt+Shift+M',
+        shortcut: api?.platform === 'darwin' ? '⌥⇧M' : 'Alt+Shift+M',
         run: handleToggleMiniWidget,
       },
       {

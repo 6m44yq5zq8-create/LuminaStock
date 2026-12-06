@@ -1,4 +1,4 @@
-import { app, net } from 'electron';
+import { app, net, shell } from 'electron';
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -96,7 +96,11 @@ export function compareSemver(a: string, b: string): number {
   return pa.pre > pb.pre ? 1 : -1;
 }
 
-export function parseLatestYmlManifest(ymlText: string, assetName?: string): LatestYmlManifest {
+export function parseLatestYmlManifest(
+  ymlText: string,
+  assetName?: string,
+  preferredArch?: string
+): LatestYmlManifest {
   if (!ymlText) return {};
   const lines = ymlText.split(/\r?\n/);
 
@@ -105,42 +109,169 @@ export function parseLatestYmlManifest(ymlText: string, assetName?: string): Lat
   const topShaMatch = ymlText.match(/^sha512:\s*['"]?([A-Za-z0-9+/=]+)['"]?\s*$/m);
   const dateMatch = ymlText.match(/^releaseDate:\s*['"]?(.+?)['"]?\s*$/m);
 
-  let matchedSha: string | undefined;
-  let matchedPath: string | undefined;
-  let matchedSize: number | undefined;
-
-  const targetLower = assetName ? path.basename(assetName).toLowerCase() : null;
+  const fileEntries: Array<{ url: string; sha512?: string; size?: number }> = [];
   for (let i = 0; i < lines.length; i++) {
     const urlMatch = lines[i].match(/^\s*-\s*url:\s*['"]?(.+?)['"]?\s*$/);
     if (!urlMatch) continue;
     const entryUrl = path.basename(urlMatch[1].trim());
-    if (targetLower && entryUrl.toLowerCase() !== targetLower) continue;
-
-    matchedPath = entryUrl;
+    let sha512: string | undefined;
+    let size: number | undefined;
     for (let j = i + 1; j < Math.min(lines.length, i + 6); j++) {
-      if (/^\s*-\s+url:/.test(lines[j])) break;
-      const shaMatch = lines[j].match(/^\s*sha512:\s*['"]?([A-Za-z0-9+/=]+)['"]?\s*$/);
-      if (shaMatch) matchedSha = shaMatch[1];
-      const sizeMatch = lines[j].match(/^\s*size:\s*(\d+)\s*$/);
-      if (sizeMatch) matchedSize = Number(sizeMatch[1]);
+      if (!/^\s+\S/.test(lines[j]) || /^\s*-\s+url:/.test(lines[j])) break;
+      const shaMatch = lines[j].match(/^\s+sha512:\s*['"]?([A-Za-z0-9+/=]+)['"]?\s*$/);
+      if (shaMatch) sha512 = shaMatch[1];
+      const sizeMatch = lines[j].match(/^\s+size:\s*(\d+)\s*$/);
+      if (sizeMatch) size = Number(sizeMatch[1]);
     }
-    if (matchedSha || targetLower) break;
+    fileEntries.push({ url: entryUrl, sha512, size });
+  }
+
+  let picked: { url: string; sha512?: string; size?: number } | undefined;
+  let pathMatchesTarget = true;
+  if (assetName) {
+    const targetLower = path.basename(assetName).toLowerCase();
+    picked = fileEntries.find((e) => e.url.toLowerCase() === targetLower);
+    const topPathLower = pathMatch?.[1] ? path.basename(pathMatch[1].trim()).toLowerCase() : undefined;
+    pathMatchesTarget = Boolean(picked) || topPathLower === targetLower;
+  } else if (preferredArch && fileEntries.length > 0) {
+    const isArm64 = preferredArch === 'arm64' || preferredArch === 'aarch64';
+    const scored = [...fileEntries].sort((a, b) => {
+      const score = (name: string) => {
+        const l = name.toLowerCase();
+        let s = l.endsWith('.dmg') || l.endsWith('.appimage') || l.endsWith('.exe') ? 4 : 1;
+        if (isArm64) {
+          if (/arm64|aarch64/.test(l)) s += 10;
+          else if (/x64|amd64|x86_64/.test(l)) s -= 20;
+        } else {
+          if (/x64|amd64|x86_64/.test(l)) s += 10;
+          else if (/arm64|aarch64/.test(l)) s -= 20;
+        }
+        return s;
+      };
+      return score(b.url) - score(a.url);
+    });
+    picked = scored[0];
+  } else if (fileEntries.length > 0) {
+    picked = fileEntries[0];
   }
 
   return {
     version: versionMatch?.[1]?.trim(),
-    path: matchedPath || (pathMatch?.[1] ? path.basename(pathMatch[1].trim()) : undefined),
-    sha512: matchedSha || topShaMatch?.[1],
-    size: matchedSize,
+    path: picked?.url || (pathMatch?.[1] ? path.basename(pathMatch[1].trim()) : undefined),
+    sha512: picked?.sha512 ?? (pathMatchesTarget ? topShaMatch?.[1] : undefined),
+    size: picked?.size,
     releaseDate: dateMatch?.[1]?.trim(),
   };
 }
 
 /**
- * Extracts base64 SHA-512 checksum from an electron-builder `latest.yml` manifest.
+ * Extracts base64 SHA-512 checksum from an electron-builder `latest*.yml` manifest.
  */
 export function parseLatestYmlSha512(ymlText: string, assetName?: string): string | undefined {
   return parseLatestYmlManifest(ymlText, assetName).sha512;
+}
+
+/**
+ * Returns candidate electron-builder YAML manifest filenames for the active OS & CPU architecture.
+ */
+export function getPlatformManifestNames(
+  platform: NodeJS.Platform | string = process.platform,
+  arch: string = process.arch
+): string[] {
+  if (platform === 'darwin') return ['latest-mac.yml'];
+  if (platform === 'linux') {
+    return arch === 'arm64' ? ['latest-linux-arm64.yml', 'latest-linux.yml'] : ['latest-linux.yml'];
+  }
+  return ['latest.yml'];
+}
+
+function scoreArchAffinity(lowerName: string, arch: string): number {
+  const isArm64 = arch === 'arm64' || arch === 'aarch64';
+  if (isArm64) {
+    if (/arm64|aarch64/.test(lowerName)) return 10;
+    if (/universal/.test(lowerName)) return 5;
+    if (/x64|amd64|x86_64/.test(lowerName)) return -20;
+    return 0;
+  }
+  if (/x64|amd64|x86_64/.test(lowerName)) return 10;
+  if (/universal/.test(lowerName)) return 5;
+  if (/arm64|aarch64/.test(lowerName)) return -20;
+  return 0;
+}
+
+/**
+ * Selects the best-matching installer asset and SHA-512 YAML manifest for Windows, macOS, or Linux.
+ */
+export function selectPlatformInstallerAsset(
+  assets: GithubReleaseAsset[],
+  platform: NodeJS.Platform | string = process.platform,
+  arch: string = process.arch,
+  isAppImage: boolean = Boolean(process.env.APPIMAGE)
+): {
+  installer: GithubReleaseAsset | null;
+  latestYml: GithubReleaseAsset | null;
+} {
+  const manifestNames = getPlatformManifestNames(platform, arch).map((n) => n.toLowerCase());
+  let latestYml: GithubReleaseAsset | null = null;
+  for (const mName of manifestNames) {
+    const found = assets.find((a) => a.name.trim().toLowerCase() === mName);
+    if (found) {
+      latestYml = found;
+      break;
+    }
+  }
+
+  let candidates: GithubReleaseAsset[] = [];
+  if (platform === 'darwin') {
+    candidates = assets.filter((a) => {
+      const l = a.name.trim().toLowerCase();
+      if (l.endsWith('.blockmap')) return false;
+      return l.endsWith('.dmg') || l.endsWith('.pkg') || (l.endsWith('.zip') && l.includes('mac'));
+    });
+  } else if (platform === 'linux') {
+    candidates = assets.filter((a) => {
+      const l = a.name.trim().toLowerCase();
+      if (l.endsWith('.blockmap') || l.endsWith('.zsync')) return false;
+      return l.endsWith('.appimage') || l.endsWith('.deb') || l.endsWith('.rpm');
+    });
+  } else {
+    candidates = assets.filter((a) => {
+      const l = a.name.trim().toLowerCase();
+      return (
+        l.endsWith('.exe') &&
+        !l.endsWith('__uninstaller.exe') &&
+        !l.includes('uninstaller')
+      );
+    });
+  }
+
+  if (candidates.length === 0) {
+    return { installer: null, latestYml };
+  }
+
+  const ranked = [...candidates].sort((a, b) => {
+    const score = (name: string) => {
+      const l = name.toLowerCase();
+      let s = scoreArchAffinity(l, arch);
+      if (platform === 'darwin') {
+        if (l.endsWith('.dmg')) s += 6;
+        else if (l.endsWith('.pkg')) s += 4;
+        else if (l.endsWith('.zip')) s += 3;
+      } else if (platform === 'linux') {
+        if (l.endsWith('.appimage')) s += isAppImage ? 8 : 6;
+        else if (l.endsWith('.deb')) s += 5;
+        else if (l.endsWith('.rpm')) s += 4;
+      } else {
+        if (l.includes('setup')) s += 4;
+        if (l.includes('win')) s += 2;
+        if (l.includes('portable')) s -= 1;
+      }
+      return s;
+    };
+    return score(b.name) - score(a.name);
+  });
+
+  return { installer: ranked[0], latestYml };
 }
 
 /**
@@ -150,35 +281,7 @@ export function selectWindowsInstallerAsset(assets: GithubReleaseAsset[]): {
   installer: GithubReleaseAsset | null;
   latestYml: GithubReleaseAsset | null;
 } {
-  const latestYml =
-    assets.find((a) => a.name.trim().toLowerCase() === 'latest.yml') ?? null;
-
-  const exeCandidates = assets.filter((a) => {
-    const lower = a.name.trim().toLowerCase();
-    return (
-      lower.endsWith('.exe') &&
-      !lower.endsWith('__uninstaller.exe') &&
-      !lower.includes('uninstaller')
-    );
-  });
-
-  if (exeCandidates.length === 0) {
-    return { installer: null, latestYml };
-  }
-
-  const ranked = [...exeCandidates].sort((a, b) => {
-    const score = (name: string) => {
-      const l = name.toLowerCase();
-      let s = 0;
-      if (l.includes('setup')) s += 4;
-      if (l.includes('x64') || l.includes('win')) s += 2;
-      if (l.includes('portable')) s -= 1;
-      return s;
-    };
-    return score(b.name) - score(a.name);
-  });
-
-  return { installer: ranked[0], latestYml };
+  return selectPlatformInstallerAsset(assets, 'win32', 'x64', false);
 }
 
 function isAllowedGithubDownloadUrl(rawUrl: string): boolean {
@@ -243,7 +346,11 @@ function safeStat(filePath?: string): { size: number; mtimeMs: number; ctimeMs: 
 }
 
 export function probeAppBinaryStats(): BinaryStatsSnapshot {
-  const exeStat = safeStat(process.execPath);
+  const exeTarget =
+    process.platform === 'linux' && process.env.APPIMAGE
+      ? process.env.APPIMAGE
+      : process.execPath;
+  const exeStat = safeStat(exeTarget);
   const asarCandidate = app?.isPackaged
     ? path.join(process.resourcesPath || '', 'app.asar')
     : path.resolve('dist-electron', 'main.cjs');
@@ -436,7 +543,7 @@ function readPackageMetadata(): { version: string; publishRepo: string | null } 
     for (const pkgPath of pkgPaths) {
       if (!fs.existsSync(pkgPath)) continue;
       const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
-      const version = typeof pkg.version === 'string' && pkg.version ? pkg.version : '1.1.0';
+      const version = typeof pkg.version === 'string' && pkg.version ? pkg.version : '1.2.1';
       const pub = Array.isArray(pkg.build?.publish) ? pkg.build.publish[0] : pkg.build?.publish;
       let publishRepo: string | null = null;
       if (pub?.provider === 'github' && pub?.owner && pub?.repo) {
@@ -447,13 +554,13 @@ function readPackageMetadata(): { version: string; publishRepo: string | null } 
   } catch {
     // ignore read error
   }
-  return { version: app.getVersion() || '1.1.0', publishRepo: null };
+  return { version: app.getVersion() || '1.2.1', publishRepo: null };
 }
 
 function readRawAppVersion(): string {
   const meta = readPackageMetadata();
   if (meta.version) return meta.version;
-  return app.getVersion() || '1.1.0';
+  return app.getVersion() || '1.2.1';
 }
 
 function readCurrentAppVersion(forceRefreshReceipt = false): string {
@@ -533,7 +640,7 @@ async function evaluateReleasePayload(
   }
 
   const assets = Array.isArray(release.assets) ? release.assets : [];
-  const { installer, latestYml } = selectWindowsInstallerAsset(assets);
+  const { installer, latestYml } = selectPlatformInstallerAsset(assets);
 
   const preliminaryMatch = isReleaseMatchedAsInstalled({
     repo,
@@ -649,17 +756,20 @@ async function checkViaWebReleaseRedirect(
 
   let manifest: LatestYmlManifest = {};
   if (latestVersion) {
-    try {
-      const ymlUrl = `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/latest.yml`;
-      const ymlRes = await net.fetch(ymlUrl, {
-        headers: { 'User-Agent': 'LuminaStock-Desktop-Updater' },
-        signal,
-      });
-      if (ymlRes.ok) {
-        manifest = parseLatestYmlManifest(await ymlRes.text());
+    for (const ymlFile of getPlatformManifestNames()) {
+      try {
+        const ymlUrl = `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/${ymlFile}`;
+        const ymlRes = await net.fetch(ymlUrl, {
+          headers: { 'User-Agent': 'LuminaStock-Desktop-Updater' },
+          signal,
+        });
+        if (ymlRes.ok) {
+          manifest = parseLatestYmlManifest(await ymlRes.text(), undefined, process.arch);
+          break;
+        }
+      } catch {
+        // ignore missing manifest on web fallback
       }
-    } catch {
-      // ignore missing latest.yml on web fallback
     }
   }
 
@@ -828,9 +938,15 @@ export async function downloadUpdate(): Promise<UpdateStatus> {
 
   const updateDir = path.join(app.getPath('temp'), 'luminastock-updates');
   fs.mkdirSync(updateDir, { recursive: true });
+  const defaultDownloadName =
+    process.platform === 'darwin'
+      ? 'LuminaStock-Update.dmg'
+      : process.platform === 'linux'
+      ? 'LuminaStock-Update.AppImage'
+      : 'LuminaStock-Setup.exe';
   const safeName =
-    path.basename(currentStatus.assetName || 'LuminaStock-Setup.exe').replace(/[^\w.-]/g, '_') ||
-    'LuminaStock-Setup.exe';
+    path.basename(currentStatus.assetName || defaultDownloadName).replace(/[^\w.-]/g, '_') ||
+    defaultDownloadName;
   const destPath = path.join(updateDir, safeName);
 
   try {
@@ -995,6 +1111,56 @@ export function installUpdateAndRestart(prepareQuit?: () => void): boolean {
       };
       writeJsonSafe(path.join(getDefaultReceiptDir(), PENDING_RECEIPT_FILE), pending);
       launchedPendingInSession = true;
+    }
+
+    if (process.platform === 'darwin') {
+      shell.openPath(installerPath).catch(() => {
+        shell.showItemInFolder(installerPath);
+      });
+      prepareQuit?.();
+      setTimeout(() => {
+        app.quit();
+      }, 700);
+      return true;
+    }
+
+    if (process.platform === 'linux') {
+      const lower = installerPath.toLowerCase();
+      if (lower.endsWith('.appimage')) {
+        fs.chmodSync(installerPath, 0o755);
+        const currentAppImage = (process.env.APPIMAGE || '').trim();
+        let launchPath = installerPath;
+        if (currentAppImage && fs.existsSync(currentAppImage)) {
+          try {
+            const staged = `${currentAppImage}.new`;
+            fs.copyFileSync(installerPath, staged);
+            fs.chmodSync(staged, 0o755);
+            fs.renameSync(staged, currentAppImage);
+            launchPath = currentAppImage;
+          } catch {
+            launchPath = installerPath;
+          }
+        }
+        const child = spawn(launchPath, [], {
+          detached: true,
+          stdio: 'ignore',
+        });
+        child.unref();
+        prepareQuit?.();
+        setTimeout(() => {
+          app.quit();
+        }, 350);
+        return true;
+      }
+
+      shell.openPath(installerPath).catch(() => {
+        shell.showItemInFolder(installerPath);
+      });
+      prepareQuit?.();
+      setTimeout(() => {
+        app.quit();
+      }, 700);
+      return true;
     }
 
     const child = spawn(installerPath, [], {

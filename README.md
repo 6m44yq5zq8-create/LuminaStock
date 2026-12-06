@@ -11,7 +11,7 @@
     <img src="https://img.shields.io/badge/Electron-35-47848F.svg" alt="Electron 35" />
     <img src="https://img.shields.io/badge/React-19-61DAFB.svg" alt="React 19" />
     <img src="https://img.shields.io/badge/TypeScript-5.8-3178C6.svg" alt="TypeScript" />
-    <img src="https://img.shields.io/badge/Platform-Windows%20x64-0078D6.svg" alt="Windows x64" />
+    <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg" alt="Windows | macOS | Linux" />
   </p>
   <p>
     <a href="#why-luminastock--核心竞争优势">Features</a> ·
@@ -47,10 +47,9 @@ Most open-source stock tools force a trade-off: terminal-only CLIs without real 
 | **Data Ownership & Updates** | Fixed AppData / manual zip replacement | **Relocatable Local Storage Folder + Receipt-Verified GitHub Releases Auto-Updater** |
 | **Themes & Localization** | Static dark/light in 1–2 languages | **10 Minimal & Soft-Tint Glass Themes (`System / Light / Dark`) × 10 Languages** |
 
-> **What's New in v1.2.0** · See [CHANGELOG.md](CHANGELOG.md) and [docs/RELEASE_NOTES_v1.2.0.md](docs/RELEASE_NOTES_v1.2.0.md) for upgrade details:
-> - **Custom Stock API & Automatic Finnhub Free / Quote-Only Hybrid Fusion**: Connect Twelve Data, Finnhub, Alpha Vantage, Polygon.io, or your own REST endpoint (`safeStorage`-encrypted). Free tiers whose historical candles are paywalled (e.g., Finnhub Free `403 /stock/candle`) are **automatically detected with zero manual toggles** — live real-time quotes stay on your custom API while historical K-lines seamlessly fuse from local cache / built-in engines (`FINNHUB + YAHOO`), never wasting `403` calls.
-> - **Smart Auto Market & Health-Aware Routing**: Upgrades `Smart Auto` (`智能自动`) with a per-provider latency/cooldown circuit breaker across charts, quotes, batch polling, and search, plus automatic inclusion of your configured custom API for supported markets.
-> - **Local Historical K-Line Cache**: Caches historical series under `<dataDir>/market-cache/` with separate Daily/Intraday TTLs, saved-API-call counters, offline fallback, `CACHE` header badge, and `Ctrl+R` live bypass.
+> **What's New in v1.2.1** · See [CHANGELOG.md](CHANGELOG.md) and [docs/RELEASE_NOTES_v1.2.1.md](docs/RELEASE_NOTES_v1.2.1.md):
+> - **Cross-Platform Desktop Support (Windows · macOS · Linux)**: Native Apple Silicon (`arm64`) & Intel (`x64`) macOS (`hiddenInset` traffic lights, Menu Bar template icon, `⌘` shortcuts, `.dmg`/`.zip` via `latest-mac.yml`) and Linux (`x64` & `arm64`, `.AppImage` / `.deb`, XDG Autostart `.desktop`, `0600` AES-256-GCM fallback keystore on minimal WMs, in-place AppImage & `.deb` auto-updater via `latest-linux*.yml`).
+> - **v1.2.0 Highlights Included**: Zero-config Finnhub Free / quote-only hybrid fusion, adaptive Smart Auto market & health/cooldown routing, custom stock API adapters, and local disk history cache (`Ctrl+R` / `⌘R` live bypass).
 
 ---
 
@@ -140,8 +139,13 @@ Highlights live workspace sections one by one with a gliding pointer card and in
 
 ## Download & Build / 下载与构建
 
-### Install Prebuilt Binary (Windows x64)
-Download the latest setup wizard (`LuminaStock-Setup-x.y.z.exe`) directly from **[GitHub Releases](https://github.com/6m44yq5zq8-create/LuminaStock/releases/latest)**.
+### Install Prebuilt Binaries (Windows · macOS · Linux)
+Download the matching installer for your OS from **[GitHub Releases](https://github.com/6m44yq5zq8-create/LuminaStock/releases/latest)**:
+- **Windows (`x64`)**: Run `LuminaStock-Setup-x.y.z.exe`.
+- **macOS (`arm64` Apple Silicon / `x64` Intel)**: Open `LuminaStock-x.y.z-mac-<arch>.dmg` and drag **LuminaStock** into **Applications**. *(First launch for unsigned/ad-hoc builds: if Gatekeeper warns about an unidentified developer, right-click the app → Open, or run `xattr -cr /Applications/LuminaStock.app`.)*
+- **Linux (`x64` / `arm64`)**:
+  - **AppImage**: `chmod +x LuminaStock-x.y.z-linux-<arch>.AppImage && ./LuminaStock-x.y.z-linux-<arch>.AppImage`
+  - **Debian / Ubuntu (`.deb`)**: `sudo dpkg -i LuminaStock-x.y.z-linux-<arch>.deb`
 
 ### Local Development
 Requires **Node.js 20+** and **npm**:
@@ -152,19 +156,19 @@ npm install
 npm start
 ```
 
-### Package Windows NSIS Installer (`.exe`)
+### Package Native Installers Locally
 ```bash
-npm run dist
+npm run dist:win     # Windows NSIS installer -> release/LuminaStock-Setup-<ver>.exe
+npm run dist:mac     # macOS DMG + ZIP (run on macOS) -> release/LuminaStock-<ver>-mac-<arch>.*
+npm run dist:linux   # Linux AppImage + DEB (run on Linux) -> release/LuminaStock-<ver>-linux-<arch>.*
 ```
-Outputs the NSIS installer at `release/LuminaStock-Setup-1.2.0.exe`, `release/latest.yml`, and portable files under `release/win-unpacked/`.
 
-### Publish New Releases (CI/CD)
-Pre-configured for [`6m44yq5zq8-create/LuminaStock`](https://github.com/6m44yq5zq8-create/LuminaStock) via [`.github/workflows/release.yml`](.github/workflows/release.yml) (automatically synchronizes `package.json` version with the Git tag):
+### Publish Multi-Platform Releases (CI/CD)
+Pre-configured for [`6m44yq5zq8-create/LuminaStock`](https://github.com/6m44yq5zq8-create/LuminaStock) via [`.github/workflows/release.yml`](.github/workflows/release.yml): pushing a `v*` tag automatically synchronizes `package.json`, builds Windows (`nsis`), macOS (`dmg`/`zip` arm64 & x64), and Linux (`AppImage`/`deb` x64 & arm64) in parallel, and publishes platform manifests (`latest.yml`, `latest-mac.yml`, `latest-linux.yml`, `latest-linux-arm64.yml`) so desktop clients auto-update cleanly:
 ```bash
-git tag v1.2.0
-git push origin v1.2.0
+git tag v1.2.1
+git push origin v1.2.1
 ```
-GitHub Actions builds and publishes the installer and `latest.yml`, and desktop installations automatically detect and download the update.
 
 ---
 
@@ -172,7 +176,7 @@ GitHub Actions builds and publishes the installer and `latest.yml`, and desktop 
 
 ```text
 ├── .github/workflows/       # CI checks & automated GitHub Release workflow
-├── build/                   # Application icons (.png / .ico)
+├── build/                   # Cross-platform icons (.png 512px / .icns / .ico / macOS trayTemplate)
 ├── docs/screenshots/        # UI & feature screenshots
 ├── electron/                # Main process: feeds, tray daemon, safeStorage broker sync, relocatable storage, updater
 ├── shared/                  # Shared TypeScript contracts & multi-market symbol normalizer

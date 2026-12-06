@@ -249,6 +249,7 @@ export const TopBar: React.FC<TopBarProps> = ({
     }
   };
 
+  const isMac = api?.platform === 'darwin';
   const currentLangMeta = LANGUAGES.find((l) => l.code === language) ?? LANGUAGES[0];
 
   const AppearanceIcon =
@@ -257,12 +258,12 @@ export const TopBar: React.FC<TopBarProps> = ({
   return (
     <header className="app-drag relative z-40 flex items-center justify-between gap-3 px-4 pt-2.5 pb-1.5 shrink-0">
       {/* Left Brand Mark + Responsive Sidebar Toggle */}
-      <div className="flex items-center gap-2 shrink-0">
+      <div className={`flex items-center gap-2 shrink-0 ${isMac ? 'pl-[72px]' : ''}`}>
         <button
           type="button"
           data-tour="sidebar-toggle"
           onClick={onToggleSidebar}
-          title={`${t.toggleSidebar} (Ctrl+B)`}
+          title={`${t.toggleSidebar} (${isMac ? '⌘B' : 'Ctrl+B'})`}
           className={`app-no-drag liquid-pill w-8 h-8 p-0 ${
             sidebarOpen ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]'
           }`}
@@ -336,7 +337,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 &gt;
               </button>
               <kbd className="px-1.5 py-0.5 rounded-md text-[10px] font-num text-[var(--text-muted)] glass-tile">
-                Ctrl K
+                {isMac ? '⌘K' : 'Ctrl K'}
               </kbd>
             </div>
           )}
@@ -485,7 +486,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         <button
           type="button"
           onClick={onToggleMiniWidget}
-          title={`${t.miniWidget} (Alt+Shift+M)`}
+          title={`${t.miniWidget} (${isMac ? '⌥⇧M' : 'Alt+Shift+M'})`}
           className={`liquid-pill w-8 h-8 p-0 ${miniWidgetOpen ? 'liquid-pill-active text-[var(--accent)]' : ''}`}
         >
           <PictureInPicture2 className={`w-3.5 h-3.5 ${miniWidgetOpen ? 'text-[var(--accent)]' : ''}`} />
@@ -663,33 +664,37 @@ export const TopBar: React.FC<TopBarProps> = ({
         </button>
         </div>
 
-        <div className="w-px h-4 glass-divider mx-1" />
+        {!isMac && (
+          <>
+            <div className="w-px h-4 glass-divider mx-1" />
 
-        {/* Window Controls */}
-        <button
-          type="button"
-          onClick={() => api.windowMinimize()}
-          className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--glass-subtle)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-          aria-label="Minimize"
-        >
-          <Minus className="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={() => api.windowMaximizeToggle()}
-          className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--glass-subtle)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-          aria-label="Maximize"
-        >
-          {isMaximized ? <Copy className="w-3 h-3" /> : <Square className="w-3 h-3" />}
-        </button>
-        <button
-          type="button"
-          onClick={() => api.windowClose()}
-          className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-red-500/85 hover:text-white transition-colors cursor-pointer"
-          aria-label="Close"
-        >
-          <X className="w-4 h-4" />
-        </button>
+            {/* Window Controls (Windows / Linux) */}
+            <button
+              type="button"
+              onClick={() => api.windowMinimize()}
+              className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--glass-subtle)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+              aria-label="Minimize"
+            >
+              <Minus className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => api.windowMaximizeToggle()}
+              className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--glass-subtle)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+              aria-label="Maximize"
+            >
+              {isMaximized ? <Copy className="w-3 h-3" /> : <Square className="w-3 h-3" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => api.windowClose()}
+              className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-red-500/85 hover:text-white transition-colors cursor-pointer"
+              aria-label="Close"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </>
+        )}
       </div>
     </header>
   );

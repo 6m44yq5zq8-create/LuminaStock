@@ -20,6 +20,7 @@ import type {
 } from '../shared/types';
 
 const stockAPI: ElectronStockAPI = {
+  platform: process.platform,
   searchStocks: (query: string, source?: DataSourceMode) =>
     ipcRenderer.invoke('stock:search', query, source),
   getQuote: (stock: StockIdentifier, source?: DataSourceMode) =>

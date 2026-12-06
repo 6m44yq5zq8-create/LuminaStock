@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.2.1 (2026-12-06)
+
+### Cross-Platform Support / macOS 与 Linux 原生支持
+- **macOS (`arm64` Apple Silicon + `x64` Intel)**:
+  - Generated 512×512 PNG & Apple `icon.icns` (`ic07/ic08/ic09`) plus adaptive dark/light Menu Bar `trayTemplate.png` / `trayTemplate@2x.png` monochrome icons.
+  - Enabled native `hiddenInset` window traffic lights, hid Windows/Linux top-right window controls on macOS, added clean header padding, added native macOS Application/Edit/View/Window menus (`Cmd+C/V/A/Q`), configured multi-workspace floating Mini-Widget behavior, and updated UI shortcut labels to `⌘` / `⌥⇧`.
+  - Added `latest-mac.yml` + architecture-aware `.dmg` / `.zip` detection and Finder launcher to the GitHub Releases Auto-Updater.
+- **Linux (`x64` + `arm64` AppImage & `.deb`)**:
+  - Configured Freedesktop `.desktop` metadata (`StartupWMClass=LuminaStock`, `Categories=Finance`), Linux XDG `~/.config/autostart/luminastock.desktop` management (`APPIMAGE`-aware), graceful tray-less compositor close behavior, and owner-only (`0o600`) AES-256-GCM credential fallback when GNOME Keyring / KWallet `safeStorage` is unavailable.
+  - Added `latest-linux.yml` / `latest-linux-arm64.yml` + atomic AppImage in-place replacement and `.deb` installer support in the Auto-Updater.
+- **3-OS GitHub Actions Release Pipeline**: Upgraded `.github/workflows/release.yml` with a serialized `prepare-release` job followed by parallel `build-windows`, `build-macos`, and `build-linux` builds publishing installers and manifests cleanly.
+
 ## v1.2.0 (2026-12-06)
 
 ### What's New / 新特性

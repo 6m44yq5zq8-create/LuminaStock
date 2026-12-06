@@ -1,4 +1,5 @@
 import { app, safeStorage } from 'electron';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type {
@@ -32,6 +33,7 @@ const USER_DATA_FILES = [
   'window-state.json',
   'broker-connections.json',
   'custom-market-api.json',
+  '.luminastock-keystore',
 ];
 
 export function getDefaultStoreDir(): string {
@@ -167,6 +169,16 @@ function readJsonFile<T>(filename: string, fallback: () => T): T {
 function writeJsonFile<T>(filename: string, data: T): void {
   const filePath = path.join(getStoreDir(), filename);
   fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf-8');
+  if (
+    process.platform !== 'win32' &&
+    (filename === 'broker-connections.json' || filename === 'custom-market-api.json')
+  ) {
+    try {
+      fs.chmodSync(filePath, 0o600);
+    } catch {
+      // ignore chmod errors on filesystems without POSIX permissions
+    }
+  }
 }
 
 function detectInitialLanguage(): LanguageCode {
@@ -364,20 +376,84 @@ function writeRawBrokerRecords(records: StoredBrokerRecord[]): void {
   writeJsonFile('broker-connections.json', records);
 }
 
-export function encryptBrokerSecrets(secrets: StoredBrokerSecrets): string {
+const LINUX_KEYSTORE_FILE = '.luminastock-keystore';
+const LINUX_FALLBACK_PREFIX = 'aes256gcm:';
+
+function supportsLinuxKeystoreFallback(): boolean {
+  return process.platform === 'linux' || process.env.LUMINA_TEST_LINUX_FALLBACK === '1';
+}
+
+function getOrCreateLinuxFallbackKey(createIfMissing: boolean): Buffer | null {
+  const keyPath = path.join(getStoreDir(), LINUX_KEYSTORE_FILE);
+  try {
+    if (fs.existsSync(keyPath)) {
+      const hex = fs.readFileSync(keyPath, 'utf-8').trim();
+      const buf = Buffer.from(hex, 'hex');
+      if (buf.length === 32) return buf;
+    }
+    if (!createIfMissing) return null;
+    const key = crypto.randomBytes(32);
+    fs.writeFileSync(keyPath, key.toString('hex'), { encoding: 'utf-8', mode: 0o600 });
+    try {
+      fs.chmodSync(keyPath, 0o600);
+    } catch {
+      // ignore on non-POSIX fs
+    }
+    return key;
+  } catch {
+    return null;
+  }
+}
+
+function sealSecretString(plainText: string): string {
+  if (safeStorage.isEncryptionAvailable()) {
+    return safeStorage.encryptString(plainText).toString('base64');
+  }
+  if (supportsLinuxKeystoreFallback()) {
+    const key = getOrCreateLinuxFallbackKey(true);
+    if (key) {
+      const iv = crypto.randomBytes(12);
+      const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+      const encrypted = Buffer.concat([cipher.update(plainText, 'utf-8'), cipher.final()]);
+      const tag = cipher.getAuthTag();
+      return `${LINUX_FALLBACK_PREFIX}${iv.toString('base64')}:${tag.toString('base64')}:${encrypted.toString('base64')}`;
+    }
+  }
+  throw new Error('OS credential encryption (safeStorage) is unavailable in this environment.');
+}
+
+function unsealSecretString(payload: string): string {
+  if (payload.startsWith(LINUX_FALLBACK_PREFIX)) {
+    const parts = payload.slice(LINUX_FALLBACK_PREFIX.length).split(':');
+    if (parts.length !== 3) {
+      throw new Error('Malformed local encrypted credential payload.');
+    }
+    const key = getOrCreateLinuxFallbackKey(false);
+    if (!key) {
+      throw new Error('Local keystore missing for encrypted credentials.');
+    }
+    const [ivB64, tagB64, dataB64] = parts;
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(ivB64, 'base64'));
+    decipher.setAuthTag(Buffer.from(tagB64, 'base64'));
+    const plain = Buffer.concat([
+      decipher.update(Buffer.from(dataB64, 'base64')),
+      decipher.final(),
+    ]);
+    return plain.toString('utf-8');
+  }
+
   if (!safeStorage.isEncryptionAvailable()) {
     throw new Error('OS credential encryption (safeStorage) is unavailable in this environment.');
   }
-  const buf = safeStorage.encryptString(JSON.stringify(secrets));
-  return buf.toString('base64');
+  return safeStorage.decryptString(Buffer.from(payload, 'base64'));
+}
+
+export function encryptBrokerSecrets(secrets: StoredBrokerSecrets): string {
+  return sealSecretString(JSON.stringify(secrets));
 }
 
 export function decryptBrokerSecrets(encryptedSecretBase64: string): StoredBrokerSecrets {
-  if (!safeStorage.isEncryptionAvailable()) {
-    throw new Error('OS credential encryption (safeStorage) is unavailable in this environment.');
-  }
-  const plain = safeStorage.decryptString(Buffer.from(encryptedSecretBase64, 'base64'));
-  return JSON.parse(plain) as StoredBrokerSecrets;
+  return JSON.parse(unsealSecretString(encryptedSecretBase64)) as StoredBrokerSecrets;
 }
 
 export function readBrokerConnectionSummaries(): BrokerConnectionSummary[] {
@@ -459,18 +535,12 @@ export function maskSecretTail(secret?: string): string {
 }
 
 export function encryptApiKeyString(apiKey: string): string {
-  if (!safeStorage.isEncryptionAvailable()) {
-    throw new Error('OS credential encryption (safeStorage) is unavailable in this environment.');
-  }
-  return safeStorage.encryptString(apiKey).toString('base64');
+  return sealSecretString(apiKey);
 }
 
 export function decryptApiKeyString(encryptedBase64?: string): string {
   if (!encryptedBase64) return '';
-  if (!safeStorage.isEncryptionAvailable()) {
-    throw new Error('OS credential encryption (safeStorage) is unavailable in this environment.');
-  }
-  return safeStorage.decryptString(Buffer.from(encryptedBase64, 'base64'));
+  return unsealSecretString(encryptedBase64);
 }
 
 export function readCustomApiRecord(): StoredCustomApiRecord {

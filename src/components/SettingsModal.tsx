@@ -933,7 +933,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <ArrowUpCircle className="w-3.5 h-3.5 text-[var(--accent)]" />
             <span>{t.softwareUpdates}</span>
             <span className="font-num text-[10px] px-2 py-0.5 rounded-full glass-tile text-[var(--text-muted)]">
-              v{updateStatus?.currentVersion || '1.2.0'}
+              v{updateStatus?.currentVersion || '1.2.1'}
             </span>
             {updateStatus?.stage === 'up-to-date' && (
               <span className="text-[10px] font-medium text-emerald-500 animate-fade-scale">
@@ -1009,11 +1009,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           )}
         </div>
         <div className="flex items-center gap-3 font-num flex-wrap">
-          <span>Ctrl+K {t.shortcutSearch}</span>
-          <span>Ctrl+B</span>
-          <span>Ctrl+D {t.shortcutFavorite}</span>
-          <span>Alt+Shift+S</span>
-          <span>Alt+Shift+M</span>
+          <span>
+            {api?.platform === 'darwin' ? '⌘K' : 'Ctrl+K'} {t.shortcutSearch}
+          </span>
+          <span>{api?.platform === 'darwin' ? '⌘B' : 'Ctrl+B'}</span>
+          <span>
+            {api?.platform === 'darwin' ? '⌘D' : 'Ctrl+D'} {t.shortcutFavorite}
+          </span>
+          <span>{api?.platform === 'darwin' ? '⌥⇧S' : 'Alt+Shift+S'}</span>
+          <span>{api?.platform === 'darwin' ? '⌥⇧M' : 'Alt+Shift+M'}</span>
         </div>
       </section>
     </AnimatedModal>

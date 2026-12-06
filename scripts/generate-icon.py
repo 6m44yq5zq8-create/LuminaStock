@@ -168,15 +168,91 @@ def write_ico(path, png_entries):
         f.write(payload)
 
 
-sizes = [256, 128, 64, 48, 32, 16]
-pngs = []
+def write_icns(path, icon_blocks):
+    payload = bytearray()
+    for tag, png_data in icon_blocks:
+        payload.extend(tag)
+        payload.extend(struct.pack(">I", 8 + len(png_data)))
+        payload.extend(png_data)
+    total_len = 8 + len(payload)
+    with open(path, "wb") as f:
+        f.write(b"icns")
+        f.write(struct.pack(">I", total_len))
+        f.write(payload)
+
+
+def render_tray_template(size):
+    """Monochrome black+alpha template icon for macOS Menu Bar (auto-adapts to Dark/Light)."""
+    pixels = bytearray(size * size * 4)
+    aa = 2.0 / size
+    bars = [
+        (-0.48, 0.16, 0.72, 0.65),
+        (-0.02, -0.14, 0.72, 0.82),
+        (0.44, -0.44, 0.72, 1.0),
+    ]
+    pts = [(-0.56, -0.02), (-0.16, -0.28), (0.14, -0.16), (0.56, -0.62)]
+
+    for y in range(size):
+        ny = (y + 0.5) / size * 2.0 - 1.0
+        for x in range(size):
+            nx = (x + 0.5) / size * 2.0 - 1.0
+            alpha = 0.0
+
+            for cx, top_y, bot_y, opacity in bars:
+                cy = (top_y + bot_y) * 0.5
+                bh = (bot_y - top_y) * 0.5
+                db = sdf_rounded_box(nx - cx, ny - cy, 0.14, bh, 0.05)
+                ba = (1.0 - smoothstep(-aa, aa, db)) * opacity
+                alpha = max(alpha, ba)
+
+            min_seg = 99.0
+            for i in range(len(pts) - 1):
+                d = sdf_segment(nx, ny, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1])
+                if d < min_seg:
+                    min_seg = d
+            line_a = 1.0 - smoothstep(-aa, aa, min_seg - 0.055)
+            alpha = max(alpha, line_a)
+
+            dot_d = math.hypot(nx - pts[-1][0], ny - pts[-1][1]) - 0.095
+            dot_a = 1.0 - smoothstep(-aa, aa, dot_d)
+            alpha = max(alpha, dot_a)
+
+            idx = (y * size + x) * 4
+            pixels[idx] = 0
+            pixels[idx + 1] = 0
+            pixels[idx + 2] = 0
+            pixels[idx + 3] = int(clamp(alpha) * 255 + 0.5)
+
+    return bytes(pixels)
+
+
+sizes = [512, 256, 128, 64, 48, 32, 16]
+ico_entries = []
+png_by_size = {}
+
 for s in sizes:
     rgba = render_icon(s)
     png_data = encode_png(s, s, rgba)
-    pngs.append((s, png_data))
-    if s == 256:
-        with open("build/icon.png", "wb") as f:
-            f.write(png_data)
+    png_by_size[s] = png_data
+    if s <= 256:
+        ico_entries.append((s, png_data))
 
-write_ico("build/icon.ico", pngs)
-print("Generated refined build/icon.png and build/icon.ico successfully.")
+with open("build/icon.png", "wb") as f:
+    f.write(png_by_size[512])
+
+write_ico("build/icon.ico", ico_entries)
+write_icns(
+    "build/icon.icns",
+    [
+        (b"ic07", png_by_size[128]),
+        (b"ic08", png_by_size[256]),
+        (b"ic09", png_by_size[512]),
+    ],
+)
+
+with open("build/trayTemplate.png", "wb") as f:
+    f.write(encode_png(16, 16, render_tray_template(16)))
+with open("build/trayTemplate@2x.png", "wb") as f:
+    f.write(encode_png(32, 32, render_tray_template(32)))
+
+print("Generated 512x512 icon.png, icon.icns, icon.ico, trayTemplate.png, trayTemplate@2x.png successfully.")

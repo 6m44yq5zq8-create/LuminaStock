@@ -421,6 +421,7 @@ export interface BackupPayload {
 }
 
 export interface ElectronStockAPI {
+  platform: NodeJS.Platform | string;
   searchStocks: (query: string, source?: DataSourceMode) => Promise<StockIdentifier[]>;
   getQuote: (stock: StockIdentifier, source?: DataSourceMode) => Promise<StockQuote>;
   getBatchQuotes: (stocks: StockIdentifier[], source?: DataSourceMode) => Promise<Record<string, StockQuote>>;
