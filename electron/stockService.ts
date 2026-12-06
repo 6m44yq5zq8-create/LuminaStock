@@ -20,6 +20,7 @@ import {
   shouldFallbackOnCustomError,
 } from './customApiService';
 import { readCachedChart, writeCachedChart } from './historyCache';
+import { logWarn } from './logger';
 import {
   buildAutoChartPlan,
   buildAutoQuotePlan,
@@ -34,7 +35,20 @@ import { readCustomApiSummary } from './storage';
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
-const EASTMONEY_UT = 'fa5fd1943c7b386f172d6893dbfba10b';
+const EASTMONEY_QUOTE_HOSTS = [
+  'https://push2.eastmoney.com',
+  'https://82.push2.eastmoney.com',
+  'https://push2delay.eastmoney.com',
+];
+const EASTMONEY_HIS_HOSTS = [
+  'https://push2his.eastmoney.com',
+  'https://82.push2his.eastmoney.com',
+  'http://push2his.eastmoney.com',
+];
+const EASTMONEY_UTS = [
+  'fa5fd1943c7b386f172d6893dbfba10b',
+  'bd1d9ddb04089700cf9c27f6f7426281',
+];
 const EASTMONEY_SEARCH_TOKEN = 'D43BF722C8E33BDC906FB84D85E326E8';
 
 import { MARKET_INDICES, POPULAR_STOCKS } from './catalog';
@@ -73,6 +87,53 @@ async function fetchJson<T>(url: string, timeoutMs = 8000, extraHeaders?: Record
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function fetchText(
+  url: string,
+  timeoutMs = 6000,
+  encoding: string = 'utf-8',
+  extraHeaders?: Record<string, string>
+): Promise<string> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await platformFetch(url, {
+      headers: {
+        'User-Agent': USER_AGENT,
+        Accept: '*/*',
+        ...extraHeaders,
+      },
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status} for ${url}`);
+    }
+    const buf = Buffer.from(await res.arrayBuffer());
+    return new TextDecoder(encoding).decode(buf);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchEastmoneyJson<T>(
+  hosts: string[],
+  buildPath: (ut: string) => string,
+  timeoutMs = 5000,
+  extraHeaders?: Record<string, string>
+): Promise<T> {
+  let lastErr: unknown;
+  for (let i = 0; i < hosts.length; i++) {
+    const host = hosts[i];
+    const ut = EASTMONEY_UTS[i % EASTMONEY_UTS.length];
+    try {
+      return await fetchJson<T>(`${host}${buildPath(ut)}`, timeoutMs, extraHeaders);
+    } catch (err) {
+      lastErr = err;
+      logWarn('eastmoney', `Shard failover from ${host}`, err instanceof Error ? err.message : String(err));
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('All Eastmoney hosts failed');
 }
 
 function toNum(v: unknown, fallback = 0): number {
@@ -408,10 +469,14 @@ async function getEastmoneyQuote(stock: StockIdentifier): Promise<StockQuote> {
   }
   const fields =
     'f43,f44,f45,f46,f47,f48,f57,f58,f59,f60,f116,f162,f167,f168,f169,f170,f171';
-  const url = `https://push2.eastmoney.com/api/qt/stock/get?ut=${EASTMONEY_UT}&fltt=2&invt=2&secid=${encodeURIComponent(
-    stock.eastmoneySecid
-  )}&fields=${fields}`;
-  const res = await fetchJson<any>(url, 6000);
+  const res = await fetchEastmoneyJson<any>(
+    EASTMONEY_QUOTE_HOSTS,
+    (ut) =>
+      `/api/qt/stock/get?ut=${ut}&fltt=2&invt=2&secid=${encodeURIComponent(
+        stock.eastmoneySecid!
+      )}&fields=${fields}`,
+    5000
+  );
   const d = res?.data;
   if (!d || (d.f43 === '-' && d.f60 === '-')) {
     throw new Error(`Eastmoney quote empty for ${stock.eastmoneySecid}`);
@@ -614,10 +679,17 @@ async function getEastmoneyChart(
 
   if (timeframe === '1D' || timeframe === '5D') {
     const ndays = timeframe === '1D' ? 1 : 5;
-    const url = `https://push2his.eastmoney.com/api/qt/stock/trends2/get?fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&fields2=f51,f52,f53,f54,f55,f56,f57,f58&ut=${EASTMONEY_UT}&ndays=${ndays}&secid=${encodeURIComponent(
-      stock.eastmoneySecid
-    )}`;
-    const [res, quote] = await Promise.all([fetchJson<any>(url, 7000), quotePromise]);
+    const [res, quote] = await Promise.all([
+      fetchEastmoneyJson<any>(
+        EASTMONEY_HIS_HOSTS,
+        (ut) =>
+          `/api/qt/stock/trends2/get?fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&fields2=f51,f52,f53,f54,f55,f56,f57,f58&ut=${ut}&ndays=${ndays}&secid=${encodeURIComponent(
+            stock.eastmoneySecid!
+          )}`,
+        5500
+      ),
+      quotePromise,
+    ]);
     const trends: string[] = res?.data?.trends || [];
     const candles: CandlePoint[] = [];
     let lastTs = -1;
@@ -702,12 +774,16 @@ async function getEastmoneyChart(
       break;
   }
 
-  const klineUrl = `http://push2his.eastmoney.com/api/qt/stock/kline/get?secid=${encodeURIComponent(
-    stock.eastmoneySecid
-  )}&ut=${EASTMONEY_UT}&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61&klt=${klt}&fqt=1&end=20500101&lmt=${lmt}`;
-
   const [res, quote] = await Promise.all([
-    fetchJson<any>(klineUrl, 7000, { Referer: 'https://quote.eastmoney.com/' }),
+    fetchEastmoneyJson<any>(
+      EASTMONEY_HIS_HOSTS,
+      (ut) =>
+        `/api/qt/stock/kline/get?secid=${encodeURIComponent(
+          stock.eastmoneySecid!
+        )}&ut=${ut}&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61&klt=${klt}&fqt=1&end=20500101&lmt=${lmt}`,
+      5500,
+      { Referer: 'https://quote.eastmoney.com/' }
+    ),
     quotePromise,
   ]);
 
@@ -753,6 +829,247 @@ async function getEastmoneyChart(
   };
 }
 
+// ============================================================================
+// TENCENT FINANCE FALLBACK ADAPTER (CN / HK / US Real-Time + QFQ Historical Bars)
+// ============================================================================
+
+export function formatTencentSymbol(stock: StockIdentifier): string | null {
+  if (stock.symbol.startsWith('^') || stock.market === 'GLOBAL') return null;
+  if (stock.market === 'SH') return `sh${stock.symbol.replace(/\.(SS|SH)$/i, '')}`;
+  if (stock.market === 'SZ') return `sz${stock.symbol.replace(/\.SZ$/i, '')}`;
+  if (stock.market === 'BJ') return `bj${stock.symbol.replace(/\.BJ$/i, '')}`;
+  if (stock.market === 'HK') {
+    const code = stock.symbol.replace(/\.HK$/i, '').padStart(5, '0');
+    return `hk${code}`;
+  }
+  if (stock.market === 'US') {
+    const sym = stock.symbol.replace(/\.US$/i, '').replace('-', '.');
+    return `us${sym}`;
+  }
+  return null;
+}
+
+export function parseTencentQuoteLine(rawLine: string, stock: StockIdentifier): StockQuote | null {
+  const m = rawLine.match(/v_[^=]+="([^"]+)"/);
+  if (!m) return null;
+  const parts = m[1].split('~');
+  if (parts.length < 35) return null;
+
+  const price = toOptionalNum(parts[3]);
+  const prevClose = toNum(parts[4], price ?? 0);
+  if (price === undefined || price <= 0) return null;
+
+  const open = toOptionalNum(parts[5]) ?? price;
+  const high = toOptionalNum(parts[33]) ?? price;
+  const low = toOptionalNum(parts[34]) ?? price;
+  const change = toOptionalNum(parts[31]) ?? Number((price - prevClose).toFixed(4));
+  const changePercent =
+    toOptionalNum(parts[32]) ?? (prevClose > 0 ? Number(((change / prevClose) * 100).toFixed(2)) : 0);
+
+  const volumeRaw = toNum(parts[36] || parts[6], 0);
+  const volume =
+    stock.market === 'SH' || stock.market === 'SZ' || stock.market === 'BJ'
+      ? volumeRaw * 100
+      : volumeRaw;
+
+  const turnoverRate = toOptionalNum(parts[38]);
+  const peRatio = toOptionalNum(parts[39]);
+  const pbRatio = toOptionalNum(parts[46]);
+  const capHundredsMil = toOptionalNum(parts[45]);
+  const marketCap =
+    capHundredsMil !== undefined && capHundredsMil > 0 ? capHundredsMil * 1e8 : undefined;
+
+  return {
+    ...stock,
+    name: stock.name || String(parts[1] || stock.symbol).trim(),
+    price,
+    prevClose,
+    open: open > 0 ? open : price,
+    high: Math.max(high, open > 0 ? open : price, price),
+    low: low > 0 ? Math.min(low, open > 0 ? open : price, price) : price,
+    change,
+    changePercent,
+    volume,
+    peRatio,
+    pbRatio,
+    turnoverRate,
+    marketCap,
+    timestamp: Date.now(),
+    provider: 'tencent',
+  };
+}
+
+export function parseTencentKlineResponse(
+  json: any,
+  tencentSym: string
+): { candles: CandlePoint[]; isIntraday: boolean } {
+  const symNode = json?.data?.[tencentSym];
+  if (!symNode) return { candles: [], isIntraday: false };
+
+  // Intraday minute query response
+  if (Array.isArray(symNode?.data?.data)) {
+    const rawDate = String(symNode.data.date || new Date().toISOString().slice(0, 10)).replace(
+      /-/g,
+      ''
+    );
+    const y = Number(rawDate.slice(0, 4));
+    const mo = Number(rawDate.slice(4, 6));
+    const da = Number(rawDate.slice(6, 8));
+    const candles: CandlePoint[] = [];
+    let lastTs = -1;
+    let prevPrice = 0;
+
+    for (const row of symNode.data.data as string[]) {
+      const segs = String(row || '').trim().split(/\s+/);
+      if (segs.length < 2) continue;
+      const hhmm = segs[0];
+      const hh = Number(hhmm.slice(0, 2));
+      const mm = Number(hhmm.slice(2, 4));
+      const px = toNum(segs[1]);
+      const vol = toNum(segs[2], 0);
+      if (!Number.isFinite(y) || !Number.isFinite(hh) || px <= 0) continue;
+      const ts = Math.floor(Date.UTC(y, mo - 1, da, hh, mm, 0) / 1000);
+      if (ts <= lastTs) continue;
+      lastTs = ts;
+      const open = prevPrice > 0 ? prevPrice : px;
+      prevPrice = px;
+      candles.push({
+        time: ts,
+        open,
+        high: Math.max(open, px),
+        low: Math.min(open, px),
+        close: px,
+        volume: vol,
+      });
+    }
+    if (candles.length > 0) return { candles, isIntraday: true };
+  }
+
+  // Daily / Weekly / Monthly QFQ K-lines
+  const barArray: any[] =
+    symNode.qfqday ||
+    symNode.day ||
+    symNode.qfqweek ||
+    symNode.week ||
+    symNode.qfqmonth ||
+    symNode.month ||
+    [];
+
+  const candles: CandlePoint[] = [];
+  let lastTs = -1;
+  for (const row of barArray) {
+    if (!Array.isArray(row) || row.length < 5) continue;
+    const ts = parseEastmoneyTimestamp(String(row[0]));
+    if (!Number.isFinite(ts) || ts <= lastTs) continue;
+    lastTs = ts;
+    const open = toNum(row[1]);
+    const close = toNum(row[2]);
+    const high = toNum(row[3], Math.max(open, close));
+    const low = toNum(row[4], Math.min(open, close));
+    const volume = toNum(row[5], 0);
+    if (close <= 0) continue;
+    candles.push({
+      time: ts,
+      open: open > 0 ? open : close,
+      high: Math.max(high, open > 0 ? open : close, close),
+      low: low > 0 ? Math.min(low, open > 0 ? open : close, close) : close,
+      close,
+      volume,
+    });
+  }
+
+  return { candles, isIntraday: false };
+}
+
+async function getTencentQuote(stock: StockIdentifier): Promise<StockQuote> {
+  const sym = formatTencentSymbol(stock);
+  if (!sym) throw new Error(`Tencent Finance does not support ${stock.id}`);
+  const text = await fetchText(`https://qt.gtimg.cn/q=${encodeURIComponent(sym)}`, 5000, 'gb18030');
+  const parsed = parseTencentQuoteLine(text, stock);
+  if (!parsed) throw new Error(`Tencent quote unavailable for ${sym}`);
+  return parsed;
+}
+
+async function getTencentBatchQuotes(
+  stocks: StockIdentifier[]
+): Promise<Record<string, StockQuote>> {
+  const mapByTc = new Map<string, StockIdentifier>();
+  for (const s of stocks) {
+    const sym = formatTencentSymbol(s);
+    if (sym) mapByTc.set(sym, s);
+  }
+  const quotes: Record<string, StockQuote> = {};
+  if (mapByTc.size === 0) return quotes;
+
+  const syms = [...mapByTc.keys()].join(',');
+  const text = await fetchText(`https://qt.gtimg.cn/q=${encodeURIComponent(syms)}`, 5500, 'gb18030');
+  for (const line of text.split(';')) {
+    const keyMatch = line.match(/v_([^=]+)=/);
+    if (!keyMatch) continue;
+    const st = mapByTc.get(keyMatch[1].trim());
+    if (!st) continue;
+    const q = parseTencentQuoteLine(line, st);
+    if (q) quotes[st.id] = q;
+  }
+  return quotes;
+}
+
+async function getTencentChart(
+  stock: StockIdentifier,
+  timeframe: Timeframe
+): Promise<StockChartResponse> {
+  const sym = formatTencentSymbol(stock);
+  if (!sym) throw new Error(`Tencent Finance does not support ${stock.id}`);
+
+  let url: string;
+  if (timeframe === '1D') {
+    url = `https://web.ifzq.gtimg.cn/appstock/app/minute/query?code=${encodeURIComponent(sym)}`;
+  } else {
+    let unit = 'day';
+    let lmt = 120;
+    if (timeframe === '5D' || timeframe === '15m' || timeframe === '1H') {
+      unit = 'day';
+      lmt = 20;
+    } else if (timeframe === '1M') {
+      lmt = 25;
+    } else if (timeframe === '3M') {
+      lmt = 66;
+    } else if (timeframe === '6M') {
+      lmt = 132;
+    } else if (timeframe === 'YTD' || timeframe === '1Y') {
+      lmt = 252;
+    } else if (timeframe === '5Y') {
+      unit = 'week';
+      lmt = 265;
+    } else if (timeframe === 'MAX') {
+      unit = 'month';
+      lmt = 360;
+    }
+    url = `https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=${encodeURIComponent(
+      `${sym},${unit},,,${lmt},qfq`
+    )}`;
+  }
+
+  const [json, quote] = await Promise.all([
+    fetchJson<any>(url, 5500),
+    getTencentQuote(stock),
+  ]);
+  const { candles, isIntraday } = parseTencentKlineResponse(json, sym);
+  if (candles.length === 0) {
+    throw new Error(`Empty Tencent klines for ${sym}`);
+  }
+
+  quote.sparkline = candles.slice(-30).map((c) => c.close);
+  return {
+    stock,
+    quote,
+    timeframe,
+    candles,
+    provider: 'tencent',
+    isIntraday,
+  };
+}
+
 async function timedProviderCall<T>(
   provider: MarketDataProviderId,
   fn: () => Promise<T>
@@ -763,7 +1080,14 @@ async function timedProviderCall<T>(
     recordProviderSuccess(provider, Date.now() - startedAt);
     return result;
   } catch (err) {
-    recordProviderFailure(provider, err);
+    const kind = recordProviderFailure(provider, err);
+    if (kind !== 'entitlement') {
+      logWarn(
+        'stockService',
+        `Provider ${provider} failed (${kind})`,
+        err instanceof Error ? err.message : String(err)
+      );
+    }
     throw err;
   }
 }
@@ -795,14 +1119,19 @@ function mergeLiveQuoteIntoChart(
     fromCache: false,
   };
 
+  const currencyCompatible =
+    !liveQuote.currency ||
+    !base.quote.currency ||
+    liveQuote.currency.toUpperCase() === base.quote.currency.toUpperCase();
+
   const nextCandles = base.candles.map((c) => ({ ...c }));
-  if (nextCandles.length > 0) {
+  if (currencyCompatible && nextCandles.length > 0) {
     const last = nextCandles[nextCandles.length - 1];
     const nowSec = Math.floor(Date.now() / 1000);
     if (
       Math.abs(nowSec - last.time) <= 7 * 86400 &&
       last.close > 0 &&
-      Math.abs(liveQuote.price - last.close) / last.close < 0.35
+      Math.abs(liveQuote.price - last.close) / last.close < 0.15
     ) {
       last.close = Number(liveQuote.price.toFixed(4));
       last.high = Number(Math.max(last.high, last.close).toFixed(4));
@@ -821,13 +1150,16 @@ function mergeLiveQuoteIntoChart(
 }
 
 async function trySingleBuiltinChart(
-  provider: 'eastmoney' | 'yahoo',
+  provider: 'eastmoney' | 'tencent' | 'yahoo',
   stock: StockIdentifier,
   timeframe: Timeframe,
   enrichWithEastmoney: boolean
 ): Promise<StockChartResponse> {
   if (provider === 'eastmoney') {
     return timedProviderCall('eastmoney', () => getEastmoneyChart(stock, timeframe));
+  }
+  if (provider === 'tencent') {
+    return timedProviderCall('tencent', () => getTencentChart(stock, timeframe));
   }
 
   return timedProviderCall('yahoo', async () => {
@@ -864,24 +1196,26 @@ async function fetchBuiltinChartData(
   stock: StockIdentifier,
   timeframe: Timeframe,
   source: Exclude<DataSourceMode, 'custom'> = 'auto',
-  preferredOrder?: Array<'eastmoney' | 'yahoo'>
+  preferredOrder?: Array<'eastmoney' | 'tencent' | 'yahoo'>
 ): Promise<StockChartResponse> {
-  let order: Array<'eastmoney' | 'yahoo'>;
+  let order: Array<'eastmoney' | 'tencent' | 'yahoo'>;
   if (source === 'eastmoney') {
-    order = stock.eastmoneySecid ? ['eastmoney', 'yahoo'] : ['yahoo'];
+    order = stock.eastmoneySecid ? ['eastmoney', 'tencent', 'yahoo'] : ['tencent', 'yahoo'];
   } else if (source === 'yahoo') {
-    order = stock.eastmoneySecid ? ['yahoo', 'eastmoney'] : ['yahoo'];
+    order = stock.eastmoneySecid ? ['yahoo', 'eastmoney', 'tencent'] : ['yahoo', 'tencent'];
   } else if (preferredOrder && preferredOrder.length > 0) {
     order = preferredOrder;
   } else {
     order = buildAutoChartPlan(stock, null).chartCandidates.filter(
-      (p): p is 'eastmoney' | 'yahoo' => p === 'eastmoney' || p === 'yahoo'
+      (p): p is 'eastmoney' | 'tencent' | 'yahoo' =>
+        p === 'eastmoney' || p === 'tencent' || p === 'yahoo'
     );
   }
 
   let lastErr: unknown;
   for (const provider of order) {
     if (provider === 'eastmoney' && !stock.eastmoneySecid) continue;
+    if (provider === 'tencent' && !formatTencentSymbol(stock)) continue;
     try {
       return await trySingleBuiltinChart(provider, stock, timeframe, source === 'auto');
     } catch (err) {
@@ -891,6 +1225,13 @@ async function fetchBuiltinChartData(
   throw lastErr instanceof Error
     ? lastErr
     : new Error(`Failed to fetch chart data for ${stock.symbol}`);
+}
+
+function getProviderCacheBucket(provider: MarketDataProviderId): string {
+  if (provider === 'eastmoney' || provider === 'tencent' || provider === 'yahoo') {
+    return `builtin-${provider}`;
+  }
+  return `custom-${provider}`;
 }
 
 export async function getChartData(
@@ -908,16 +1249,37 @@ export async function getChartData(
   const customConfigured = isCustomApiConfigured(customSummary);
   const isKnownQuoteOnly = customConfigured && customSummary.historyCapability === 'quote-only';
   const autoPlan = source === 'auto' ? buildAutoChartPlan(stock, customSummary) : null;
+  const builtinAutoOrder = buildAutoChartPlan(stock, null).chartCandidates.filter(
+    (p): p is 'eastmoney' | 'tencent' | 'yahoo' =>
+      p === 'eastmoney' || p === 'tencent' || p === 'yahoo'
+  );
 
-  let readBucket = 'builtin';
-  if (source === 'custom') {
-    readBucket = isKnownQuoteOnly
-      ? 'builtin'
-      : customConfigured
-      ? `custom-${customSummary.provider}`
-      : 'custom';
-  } else if (source === 'auto' && autoPlan?.customProvider && !autoPlan.enrichQuoteWithCustom) {
-    readBucket = `custom-${autoPlan.customProvider}`;
+  let expectedReadProvider: MarketDataProviderId | undefined;
+  let readBucket = 'builtin-yahoo';
+  if (source === 'eastmoney') {
+    expectedReadProvider = 'eastmoney';
+    readBucket = 'builtin-eastmoney';
+  } else if (source === 'yahoo') {
+    expectedReadProvider = 'yahoo';
+    readBucket = 'builtin-yahoo';
+  } else if (source === 'custom') {
+    if (isKnownQuoteOnly) {
+      expectedReadProvider = builtinAutoOrder[0] || 'yahoo';
+      readBucket = getProviderCacheBucket(expectedReadProvider);
+    } else if (customConfigured) {
+      expectedReadProvider = customSummary.provider;
+      readBucket = `custom-${customSummary.provider}`;
+    } else {
+      readBucket = 'custom';
+    }
+  } else if (source === 'auto') {
+    if (autoPlan?.customProvider && !autoPlan.enrichQuoteWithCustom) {
+      expectedReadProvider = autoPlan.customProvider;
+      readBucket = `custom-${autoPlan.customProvider}`;
+    } else {
+      expectedReadProvider = autoPlan?.chartCandidates[0] || builtinAutoOrder[0] || 'yahoo';
+      readBucket = getProviderCacheBucket(expectedReadProvider);
+    }
   }
 
   const readCacheWithFallback = (allowStale = false) => {
@@ -925,17 +1287,32 @@ export async function getChartData(
       stockId: stock.id,
       timeframe,
       sourceBucket: readBucket,
+      expectedProvider: expectedReadProvider,
       settings: cacheSettings,
       allowStale,
     });
     if (primary) return primary;
-    if (allowStale && readBucket !== 'builtin') {
+    if (allowStale) {
+      for (const bp of builtinAutoOrder) {
+        const bBucket = getProviderCacheBucket(bp);
+        if (bBucket === readBucket) continue;
+        const hit = readCachedChart({
+          stockId: stock.id,
+          timeframe,
+          sourceBucket: bBucket,
+          expectedProvider: bp,
+          settings: cacheSettings,
+          allowStale: true,
+        });
+        if (hit) return hit;
+      }
+      // Backward compatibility fallback for pre-v1.2.2 'builtin' stale entries during offline outages
       return readCachedChart({
         stockId: stock.id,
         timeframe,
         sourceBucket: 'builtin',
         settings: cacheSettings,
-        allowStale,
+        allowStale: true,
       });
     }
     return null;
@@ -984,14 +1361,11 @@ export async function getChartData(
 
   const saveBaseChartToCache = (chart: StockChartResponse) => {
     if (!cacheActive || chart.candles.length === 0) return;
-    const writeBucket =
-      chart.provider === 'eastmoney' || chart.provider === 'yahoo'
-        ? 'builtin'
-        : `custom-${chart.provider}`;
+    const baseProv = chart.historyProvider ?? chart.provider;
     writeCachedChart({
       stockId: stock.id,
       timeframe,
-      sourceBucket: writeBucket,
+      sourceBucket: getProviderCacheBucket(baseProv),
       response: chart,
       settings: cacheSettings,
     });
@@ -1012,14 +1386,11 @@ export async function getChartData(
           if (liveQuote) {
             recordProviderSuccess(customSummary.provider, 120);
           }
-          const builtinOrder = buildAutoChartPlan(stock, null).chartCandidates.filter(
-            (p): p is 'eastmoney' | 'yahoo' => p === 'eastmoney' || p === 'yahoo'
-          );
           const builtinChart = await fetchBuiltinChartData(
             stock,
             timeframe,
             'auto',
-            builtinOrder
+            builtinAutoOrder
           );
           saveBaseChartToCache(builtinChart);
           return liveQuote
@@ -1040,8 +1411,9 @@ export async function getChartData(
       let lastErr: unknown;
 
       for (const candidate of plan.chartCandidates) {
-        if (candidate === 'eastmoney' || candidate === 'yahoo') {
+        if (candidate === 'eastmoney' || candidate === 'tencent' || candidate === 'yahoo') {
           if (candidate === 'eastmoney' && !stock.eastmoneySecid) continue;
+          if (candidate === 'tencent' && !formatTencentSymbol(stock)) continue;
           try {
             baseChart = await trySingleBuiltinChart(candidate, stock, timeframe, true);
             break;
@@ -1136,9 +1508,14 @@ export async function getQuote(
   const customSummary = readCustomApiSummary();
   const customConfigured = isCustomApiConfigured(customSummary);
 
-  const tryBuiltinProvider = async (p: 'eastmoney' | 'yahoo'): Promise<StockQuote> => {
+  const tryBuiltinProvider = async (
+    p: 'eastmoney' | 'tencent' | 'yahoo'
+  ): Promise<StockQuote> => {
     if (p === 'eastmoney') {
       return timedProviderCall('eastmoney', () => getEastmoneyQuote(stock));
+    }
+    if (p === 'tencent') {
+      return timedProviderCall('tencent', () => getTencentQuote(stock));
     }
     return timedProviderCall('yahoo', async () => {
       const result = await fetchYahooChartRaw(stock.yahooSymbol, '5d', '1d');
@@ -1156,7 +1533,8 @@ export async function getQuote(
     let lastErr: unknown;
     for (const p of fallbackPlan) {
       if (p === 'eastmoney' && !stock.eastmoneySecid) continue;
-      if (p === 'eastmoney' || p === 'yahoo') {
+      if (p === 'tencent' && !formatTencentSymbol(stock)) continue;
+      if (p === 'eastmoney' || p === 'tencent' || p === 'yahoo') {
         try {
           return await tryBuiltinProvider(p);
         } catch (err) {
@@ -1175,6 +1553,13 @@ export async function getQuote(
         // fallback below
       }
     }
+    if (formatTencentSymbol(stock)) {
+      try {
+        return await tryBuiltinProvider('tencent');
+      } catch {
+        // fallback below
+      }
+    }
     return tryBuiltinProvider('yahoo');
   }
 
@@ -1183,7 +1568,14 @@ export async function getQuote(
       return await tryBuiltinProvider('yahoo');
     } catch (err) {
       if (stock.eastmoneySecid) {
-        return tryBuiltinProvider('eastmoney');
+        try {
+          return await tryBuiltinProvider('eastmoney');
+        } catch {
+          // continue
+        }
+      }
+      if (formatTencentSymbol(stock)) {
+        return tryBuiltinProvider('tencent');
       }
       throw err;
     }
@@ -1193,16 +1585,11 @@ export async function getQuote(
   const plan = buildAutoQuotePlan(stock, customConfigured ? customSummary : null);
   let lastErr: unknown;
   for (const p of plan) {
-    if (p === 'eastmoney') {
-      if (!stock.eastmoneySecid) continue;
+    if (p === 'eastmoney' || p === 'tencent' || p === 'yahoo') {
+      if (p === 'eastmoney' && !stock.eastmoneySecid) continue;
+      if (p === 'tencent' && !formatTencentSymbol(stock)) continue;
       try {
-        return await tryBuiltinProvider('eastmoney');
-      } catch (err) {
-        lastErr = err;
-      }
-    } else if (p === 'yahoo') {
-      try {
-        return await tryBuiltinProvider('yahoo');
+        return await tryBuiltinProvider(p);
       } catch (err) {
         lastErr = err;
       }
@@ -1251,15 +1638,19 @@ export async function getBatchQuotes(
   const withEm = source !== 'yahoo' ? pendingStocks.filter((s) => Boolean(s.eastmoneySecid)) : [];
   const remaining: StockIdentifier[] = [];
 
-  // 1. Ultra-fast single-request batch quote via Eastmoney ulist.np
-  if (withEm.length > 0) {
+  // 1. Ultra-fast single-request batch quote via Eastmoney multi-host failover
+  if (withEm.length > 0 && !isProviderInCooldown('eastmoney')) {
     const startedAt = Date.now();
     try {
       const secids = withEm.map((s) => s.eastmoneySecid!).join(',');
-      const url = `https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&invt=2&fields=f2,f3,f4,f5,f6,f12,f13,f14,f15,f16,f17,f18&secids=${encodeURIComponent(
-        secids
-      )}`;
-      const res = await fetchJson<any>(url, 6000);
+      const res = await fetchEastmoneyJson<any>(
+        EASTMONEY_QUOTE_HOSTS,
+        () =>
+          `/api/qt/ulist.np/get?fltt=2&invt=2&fields=f2,f3,f4,f5,f6,f12,f13,f14,f15,f16,f17,f18&secids=${encodeURIComponent(
+            secids
+          )}`,
+        5000
+      );
       const diff: any[] = res?.data?.diff || [];
       recordProviderSuccess('eastmoney', Date.now() - startedAt);
       const bySecid = new Map<string, any>();
@@ -1296,6 +1687,7 @@ export async function getBatchQuotes(
       }
     } catch (err) {
       recordProviderFailure('eastmoney', err);
+      logWarn('eastmoney', 'Batch quote failed, failing over to Tencent/Yahoo', err);
       remaining.push(...withEm);
     }
   }
@@ -1306,15 +1698,33 @@ export async function getBatchQuotes(
     }
   }
 
+  // 1.5 Fast single-request batch quote fallback via Tencent Finance when Eastmoney misses or is cooled
+  if (source !== 'yahoo' && remaining.length > 0 && !isProviderInCooldown('tencent')) {
+    const tencentEligible = remaining.filter((s) => Boolean(formatTencentSymbol(s)));
+    if (tencentEligible.length > 0) {
+      try {
+        const tcQuotes = await timedProviderCall('tencent', () =>
+          getTencentBatchQuotes(tencentEligible)
+        );
+        Object.assign(quotes, tcQuotes);
+      } catch {
+        // fallback below
+      }
+    }
+  }
+
+  const stillAfterTc = remaining.filter((s) => !quotes[s.id]);
+
   // In auto mode, optionally enrich remaining US stocks from generous quota-safe custom providers
-  // (Finnhub 60/min or Custom REST) when configured and healthy
   if (
     source === 'auto' &&
-    remaining.length > 0 &&
+    stillAfterTc.length > 0 &&
     customReady &&
     (customSummary.provider === 'finnhub' || customSummary.provider === 'custom-http')
   ) {
-    const customTargets = remaining.filter((s) => s.market === 'US' || customSummary.provider === 'custom-http').slice(0, 6);
+    const customTargets = stillAfterTc
+      .filter((s) => s.market === 'US' || customSummary.provider === 'custom-http')
+      .slice(0, 6);
     if (customTargets.length > 0) {
       await Promise.allSettled(
         customTargets.map(async (st) => {
@@ -1330,7 +1740,7 @@ export async function getBatchQuotes(
     }
   }
 
-  const stillRemaining = remaining.filter((s) => !quotes[s.id]);
+  const stillRemaining = stillAfterTc.filter((s) => !quotes[s.id]);
   const yahooCooled = isProviderInCooldown('yahoo');
 
   // 2. Fallback / Yahoo stocks fetched concurrently (skipped if Yahoo is in auto cooldown)

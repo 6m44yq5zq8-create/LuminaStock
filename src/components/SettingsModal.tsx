@@ -10,6 +10,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  FileText,
   FolderInput,
   FolderOpen,
   Globe,
@@ -39,6 +40,7 @@ import type {
   PortfolioCurrency,
   ResolvedAppearance,
   StorageLocationInfo,
+  DiagnosticLogInfo,
   UpdateStatus,
 } from '../../shared/types';
 import { LANGUAGES } from '../i18n/translations';
@@ -158,6 +160,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [cacheStats, setCacheStats] = useState<HistoryCacheStats | null>(null);
   const [clearingCache, setClearingCache] = useState(false);
   const [sourceHealth, setSourceHealth] = useState<DataSourceHealthEntry[]>([]);
+  const [diagnosticLogInfo, setDiagnosticLogInfo] = useState<DiagnosticLogInfo | null>(null);
 
   const refreshTelemetry = () => {
     api
@@ -192,6 +195,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setTestResult(null);
     setApiKeyInput('');
     refreshTelemetry();
+    api
+      .getDiagnosticLogInfo?.()
+      .then((info) => {
+        if (info) setDiagnosticLogInfo(info);
+      })
+      .catch(() => {});
     api
       .getHistoryCacheStats?.()
       .then((stats) => {
@@ -926,6 +935,55 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
       </section>
 
+      {/* Diagnostic Logs Card */}
+      <section className="rounded-[18px] p-4 glass-tile flex flex-col gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
+            <FileText className="w-3.5 h-3.5 text-[var(--accent)]" />
+            <span>{t.diagnosticLogsTitle}</span>
+            {diagnosticLogInfo && (
+              <span className="font-num text-[10px] px-2 py-0.5 rounded-full glass-tile text-[var(--text-muted)]">
+                {diagnosticLogInfo.fileCount} · {(diagnosticLogInfo.totalBytes / 1024).toFixed(1)} KB
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <button
+              type="button"
+              onClick={() => api.openDiagnosticLogDir?.()}
+              className="liquid-pill px-2.5 py-1 text-[11px] gap-1"
+            >
+              <FolderOpen className="w-3 h-3" />
+              <span>{t.openLogFolderBtn}</span>
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                const res = await api.exportDiagnosticLogs?.();
+                if (res?.saved) {
+                  onToast?.(t.logsExportedToast);
+                }
+              }}
+              className="liquid-pill liquid-pill-active px-2.5 py-1 text-[11px] gap-1"
+            >
+              <Download className="w-3 h-3" />
+              <span>{t.exportLogsBtn}</span>
+            </button>
+          </div>
+        </div>
+        <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
+          {t.diagnosticLogsDesc}
+        </p>
+        {diagnosticLogInfo?.logDir && (
+          <div
+            className="px-3 py-1.5 rounded-xl glass-tile font-num text-[11px] text-[var(--text-secondary)] truncate select-all"
+            title={diagnosticLogInfo.logDir}
+          >
+            {diagnosticLogInfo.logDir}
+          </div>
+        )}
+      </section>
+
       {/* Clean Native Software Update Card */}
       <section className="rounded-[18px] p-4 glass-tile flex flex-col gap-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -933,7 +991,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <ArrowUpCircle className="w-3.5 h-3.5 text-[var(--accent)]" />
             <span>{t.softwareUpdates}</span>
             <span className="font-num text-[10px] px-2 py-0.5 rounded-full glass-tile text-[var(--text-muted)]">
-              v{updateStatus?.currentVersion || '1.2.1'}
+              v{updateStatus?.currentVersion || '1.2.2'}
             </span>
             {updateStatus?.stage === 'up-to-date' && (
               <span className="text-[10px] font-medium text-emerald-500 animate-fade-scale">

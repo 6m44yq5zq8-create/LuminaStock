@@ -3,6 +3,7 @@ import path from 'node:path';
 import type {
   AppSettings,
   HistoryCacheStats,
+  MarketDataProviderId,
   StockChartResponse,
   Timeframe,
 } from '../shared/types';
@@ -19,6 +20,10 @@ interface CacheMetaFile {
 }
 
 interface StoredChartCacheEntry {
+  schemaVersion?: number;
+  provider?: MarketDataProviderId;
+  adjustment?: 'qfq' | 'adjusted' | 'raw';
+  timezoneBasis?: 'exchange' | 'utc';
   savedAt: number;
   response: StockChartResponse;
 }
@@ -95,6 +100,7 @@ export function readCachedChart(opts: {
   stockId: string;
   timeframe: Timeframe;
   sourceBucket: string;
+  expectedProvider?: MarketDataProviderId;
   settings?: Pick<
     AppSettings,
     'historyCacheEnabled' | 'historyCacheTtlHours' | 'historyCacheIntradayMin'
@@ -117,6 +123,15 @@ export function readCachedChart(opts: {
   try {
     const entry = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as Partial<StoredChartCacheEntry>;
     if (!entry || typeof entry.savedAt !== 'number' || !entry.response?.candles?.length) {
+      return null;
+    }
+
+    if (
+      opts.expectedProvider &&
+      entry.provider &&
+      entry.provider !== opts.expectedProvider &&
+      entry.response.provider !== opts.expectedProvider
+    ) {
       return null;
     }
 
@@ -201,7 +216,13 @@ export function writeCachedChart(opts: {
       cacheStale: undefined,
       quote: { ...opts.response.quote, fromCache: undefined },
     };
+    const historyProvider = opts.response.historyProvider ?? opts.response.provider;
     const payload: StoredChartCacheEntry = {
+      schemaVersion: 2,
+      provider: historyProvider,
+      adjustment:
+        historyProvider === 'eastmoney' || historyProvider === 'tencent' ? 'qfq' : 'adjusted',
+      timezoneBasis: 'exchange',
       savedAt: opts.nowMs ?? Date.now(),
       response: cleanResponse,
     };

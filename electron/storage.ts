@@ -16,6 +16,7 @@ import type {
   StockIdentifier,
   StockPosition,
   StorageLocationInfo,
+  DiagnosticLogInfo,
   WatchlistGroup,
   WindowBoundsState,
 } from '../shared/types';
@@ -33,7 +34,6 @@ const USER_DATA_FILES = [
   'window-state.json',
   'broker-connections.json',
   'custom-market-api.json',
-  '.luminastock-keystore',
 ];
 
 export function getDefaultStoreDir(): string {
@@ -383,19 +383,53 @@ function supportsLinuxKeystoreFallback(): boolean {
   return process.platform === 'linux' || process.env.LUMINA_TEST_LINUX_FALLBACK === '1';
 }
 
-function getOrCreateLinuxFallbackKey(createIfMissing: boolean): Buffer | null {
-  const keyPath = path.join(getStoreDir(), LINUX_KEYSTORE_FILE);
+function getKeystoreRootDir(): string {
   try {
-    if (fs.existsSync(keyPath)) {
-      const hex = fs.readFileSync(keyPath, 'utf-8').trim();
+    const dir = app?.getPath?.('userData');
+    if (dir) {
+      fs.mkdirSync(dir, { recursive: true });
+      return dir;
+    }
+  } catch {
+    // ignore fallback
+  }
+  return getStoreDir();
+}
+
+function getOrCreateLinuxFallbackKey(createIfMissing: boolean): Buffer | null {
+  const isolatedKeyPath = path.join(getKeystoreRootDir(), LINUX_KEYSTORE_FILE);
+  const legacyKeyPath = path.join(getStoreDir(), LINUX_KEYSTORE_FILE);
+
+  try {
+    if (fs.existsSync(isolatedKeyPath)) {
+      const hex = fs.readFileSync(isolatedKeyPath, 'utf-8').trim();
       const buf = Buffer.from(hex, 'hex');
       if (buf.length === 32) return buf;
     }
+
+    // One-time secure migration of legacy keystore out of relocatable luminastock-data/
+    if (legacyKeyPath !== isolatedKeyPath && fs.existsSync(legacyKeyPath)) {
+      const hex = fs.readFileSync(legacyKeyPath, 'utf-8').trim();
+      const buf = Buffer.from(hex, 'hex');
+      if (buf.length === 32) {
+        fs.mkdirSync(path.dirname(isolatedKeyPath), { recursive: true });
+        fs.writeFileSync(isolatedKeyPath, hex, { encoding: 'utf-8', mode: 0o600 });
+        try {
+          fs.chmodSync(isolatedKeyPath, 0o600);
+          fs.unlinkSync(legacyKeyPath);
+        } catch {
+          // ignore cleanup permission edge cases
+        }
+        return buf;
+      }
+    }
+
     if (!createIfMissing) return null;
     const key = crypto.randomBytes(32);
-    fs.writeFileSync(keyPath, key.toString('hex'), { encoding: 'utf-8', mode: 0o600 });
+    fs.mkdirSync(path.dirname(isolatedKeyPath), { recursive: true });
+    fs.writeFileSync(isolatedKeyPath, key.toString('hex'), { encoding: 'utf-8', mode: 0o600 });
     try {
-      fs.chmodSync(keyPath, 0o600);
+      fs.chmodSync(isolatedKeyPath, 0o600);
     } catch {
       // ignore on non-POSIX fs
     }

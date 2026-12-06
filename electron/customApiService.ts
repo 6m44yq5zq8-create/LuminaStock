@@ -20,6 +20,7 @@ import {
   recordProviderSuccess,
   resetProviderHealth,
 } from './sourceRouter';
+import { logInfo, logWarn } from './logger';
 import {
   encryptApiKeyString,
   maskSecretTail,
@@ -72,6 +73,7 @@ function persistCustomApiHistoryCapability(
     const rec = readCustomApiRecord();
     if (rec.provider === provider && rec.historyCapability !== capability) {
       writeCustomApiRecord({ ...rec, historyCapability: capability });
+      logInfo('customApi', `Auto-detected ${provider} capability: ${capability}`);
     }
   } catch {
     // ignore storage read/write edge errors
@@ -103,6 +105,11 @@ async function platformFetch(url: string, init: RequestInit): Promise<Response> 
   return fetch(url, init);
 }
 
+export function isLoopbackHostname(hostname: string): boolean {
+  const clean = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  return clean === 'localhost' || clean === '127.0.0.1' || clean === '::1';
+}
+
 export function validateHttpUrl(rawUrl: string): URL {
   let parsed: URL;
   try {
@@ -110,10 +117,18 @@ export function validateHttpUrl(rawUrl: string): URL {
   } catch {
     throw new Error(`Invalid API URL: ${rawUrl}`);
   }
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-    throw new Error('Custom stock API URLs must use https:// or http://.');
+  if (parsed.protocol === 'https:') {
+    return parsed;
   }
-  return parsed;
+  if (parsed.protocol === 'http:') {
+    if (isLoopbackHostname(parsed.hostname)) {
+      return parsed;
+    }
+    throw new Error(
+      'Remote custom stock API URLs must use https:// (plain http:// is only permitted for localhost / 127.0.0.1).'
+    );
+  }
+  throw new Error('Custom stock API URLs must use https:// (or http:// on localhost / 127.0.0.1).');
 }
 
 export function sanitizeSecretError(err: unknown, apiKey?: string): string {
@@ -1569,6 +1584,7 @@ export async function testCustomApiConnection(
     const latencyMs = Math.max(1, Date.now() - startedAt);
     recordProviderFailure(input.provider, err);
     const message = sanitizeSecretError(err, input.apiKey || resolved.apiKey);
+    logWarn('customApi', `Test connection failed for ${input.provider} (${stock.symbol})`, message);
 
     const existing = readCustomApiRecord();
     if (existing.provider === input.provider) {

@@ -68,6 +68,7 @@ import {
   computeVWAP,
 } from '../utils/indicators';
 import { addMainPriceSeries } from '../utils/chartSeries';
+import type { CustomFormulaOverlay } from '../utils/customScript';
 import { formatCompactNumber, formatPlainPrice, formatSigned, getTrendPalette } from '../utils/format';
 import { api } from '../services/api';
 import { AnchoredPopover } from './AnchoredPopover';
@@ -136,6 +137,7 @@ interface StockChartProps {
   onClearCompare: () => void;
   position?: StockPosition;
   activeAlerts: PriceAlert[];
+  customOverlay?: CustomFormulaOverlay | null;
 }
 
 function formatCandleTime(ts: number, isIntraday: boolean): string {
@@ -190,6 +192,7 @@ export const StockChart: React.FC<StockChartProps> = ({
   onClearCompare,
   position,
   activeAlerts,
+  customOverlay,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -715,6 +718,27 @@ export const StockChart: React.FC<StockChartProps> = ({
           s.setData(vwap.map((p) => ({ time: p.time as UTCTimestamp, value: p.value })));
         }
       }
+
+      if (customOverlay && customOverlay.points.length > 0) {
+        const s = chart.addSeries(
+          LineSeries,
+          {
+            color: isLight ? '#6366f1' : '#818cf8',
+            lineWidth: 2,
+            priceLineVisible: false,
+            lastValueVisible: true,
+            crosshairMarkerVisible: true,
+            title: customOverlay.label,
+          },
+          0
+        );
+        s.setData(
+          customOverlay.points.map((p) => ({
+            time: p.time as UTCTimestamp,
+            value: p.value,
+          }))
+        );
+      }
     }
 
     // Sub-Indicator Panes
@@ -888,6 +912,7 @@ export const StockChart: React.FC<StockChartProps> = ({
     showPivots,
     pivots,
     customLines,
+    customOverlay,
     replayActive,
     simShares,
     simEntryPrice,

@@ -1,0 +1,199 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const UTIL_DIR = path.join(
+  process.env.LUMINASTOCK_TEST_BUILD || path.resolve('.tmp-test-build'),
+  'utils'
+);
+
+const indicators = require(path.join(UTIL_DIR, 'indicators.cjs'));
+const quant = require(path.join(UTIL_DIR, 'quant.cjs'));
+const portfolio = require(path.join(UTIL_DIR, 'portfolioAnalytics.cjs'));
+const statementParser = require(path.join(UTIL_DIR, 'statementParser.cjs'));
+const customScript = require(path.join(UTIL_DIR, 'customScript.cjs'));
+
+function makeCandles(closes, opts = {}) {
+  const start = opts.startSec ?? 1700000000;
+  const vol = opts.volume ?? 10000;
+  return closes.map((close, idx) => ({
+    time: start + idx * 86400,
+    open: idx > 0 ? closes[idx - 1] : close,
+    high: close * (opts.spread ?? 1.01),
+    low: close * (2 - (opts.spread ?? 1.01)),
+    close,
+    volume: typeof vol === 'function' ? vol(idx) : vol,
+  }));
+}
+
+test('indicators: computeRSI handles flat zero-change series gracefully as neutral 50', () => {
+  const flatCandles = makeCandles(Array.from({ length: 30 }, () => 100), { spread: 1 });
+  const rsi = indicators.computeRSI(flatCandles, 14);
+  assert.ok(rsi.length > 0);
+  for (const pt of rsi) {
+    assert.equal(pt.value, 50);
+    assert.ok(Number.isFinite(pt.value));
+  }
+});
+
+test('indicators: SMA, EMA, and Bollinger Bands respect mathematical invariants', () => {
+  const rising = makeCandles([10, 20, 30, 40, 50, 60, 70, 80]);
+  const sma3 = indicators.computeSMA(rising, 3);
+  assert.equal(sma3[0].value, 20);
+  assert.equal(sma3[sma3.length - 1].value, 70);
+
+  const ema3 = indicators.computeEMA(rising, 3);
+  assert.equal(ema3[0].value, 22.5);
+  assert.ok(ema3[ema3.length - 1].value > 65);
+
+  const boll = indicators.computeBollingerBands(rising, 5, 2);
+  for (const b of boll) {
+    assert.ok(b.upper >= b.middle && b.middle >= b.lower);
+  }
+});
+
+test('quant: computeQuantReport guards zero-volume / flat prices without NaN', () => {
+  assert.equal(quant.computeQuantReport(makeCandles([10, 11, 12]), false), null);
+
+  const zeroVolFlat = makeCandles(Array.from({ length: 40 }, () => 50), {
+    volume: 0,
+    spread: 1,
+  });
+  const report = quant.computeQuantReport(zeroVolFlat, false);
+  assert.ok(report !== null);
+  assert.ok(Number.isFinite(report.score));
+  assert.ok(report.score >= -100 && report.score <= 100);
+  assert.equal(report.annualizedVolPct, 0);
+  assert.equal(report.maxDrawdownPct, 0);
+});
+
+test('portfolio: multi-currency valuation, HHI, and sparse cross-timezone carry-forward', () => {
+  const aapl = {
+    id: 'US:AAPL',
+    symbol: 'AAPL',
+    yahooSymbol: 'AAPL',
+    name: 'Apple',
+    market: 'US',
+    exchange: 'NASDAQ',
+    currency: 'USD',
+  };
+  const maotai = {
+    id: 'SH:600519',
+    symbol: '600519',
+    yahooSymbol: '600519.SS',
+    name: 'Kweichow Moutai',
+    market: 'SH',
+    exchange: 'SSE',
+    currency: 'CNY',
+  };
+
+  const stocksMap = new Map([
+    [aapl.id, aapl],
+    [maotai.id, maotai],
+  ]);
+
+  const positions = {
+    [aapl.id]: { stockId: aapl.id, shares: 10, avgCost: 180, updatedAt: 1 },
+    [maotai.id]: { stockId: maotai.id, shares: 1, avgCost: 1400, updatedAt: 1 },
+  };
+  const quotes = {
+    [aapl.id]: { ...aapl, price: 200, prevClose: 195, open: 196, high: 202, low: 195, change: 5, changePercent: 2.56, volume: 100, timestamp: 1, provider: 'yahoo' },
+    [maotai.id]: { ...maotai, price: 1440, prevClose: 1440, open: 1440, high: 1450, low: 1430, change: 0, changePercent: 0, volume: 100, timestamp: 1, provider: 'eastmoney' },
+  };
+  const fxRates = { USD: 1, CNY: 7.2 };
+
+  // AAPL value = $2000, Maotai value = 1440 CNY / 7.2 = $200 -> Total = $2200
+  const summary = portfolio.computePortfolioSummary(positions, stocksMap, quotes, fxRates, 'USD');
+  assert.ok(Math.abs(summary.totalValueBase - 2200) < 1e-6);
+  // HHI = ((2000/2200)^2 + (200/2200)^2) * 10000 = 8347.1
+  assert.ok(summary.hhiIndex > 8300 && summary.hhiIndex < 8400);
+  assert.equal(summary.concentrationRating, 'high');
+
+  // Sparse cross-TZ holiday test: Day 2 missing on US, Day 3 missing on CN
+  const t1 = 1700000000;
+  const t2 = t1 + 86400;
+  const t3 = t2 + 86400;
+  const candlesByStock = {
+    [aapl.id]: [
+      { time: t1, open: 100, high: 100, low: 100, close: 100, volume: 10 },
+      { time: t3, open: 110, high: 110, low: 110, close: 110, volume: 10 },
+    ],
+    [maotai.id]: [
+      { time: t1, open: 720, high: 720, low: 720, close: 720, volume: 10 },
+      { time: t2, open: 720, high: 720, low: 720, close: 720, volume: 10 },
+    ],
+  };
+
+  const curve = portfolio.computeEquityCurveAndRisk(
+    summary.rows,
+    candlesByStock,
+    [],
+    fxRates,
+    'USD'
+  );
+  assert.equal(curve.portfolioSeries.length, 3);
+  for (const pt of curve.portfolioSeries) {
+    assert.ok(Number.isFinite(pt.value));
+    assert.ok(pt.value > -5);
+  }
+});
+
+test('statementParser: handles UTF-8 BOM, quoted commas, Chinese CSV & HTML brokerage exports', () => {
+  const csv = [
+    '\uFEFF证券代码,证券名称,持仓数量,成本价,账户',
+    '600519.SH,贵州茅台,200,"1,500.50",招商证券',
+    'AAPL,Apple Inc.,10,185.25,IBKR',
+  ].join('\n');
+
+  const parsedCsv = statementParser.parseBrokerStatement(csv);
+  assert.equal(parsedCsv.rows.length, 2);
+  assert.equal(parsedCsv.rows[0].shares, 200);
+  assert.equal(parsedCsv.rows[0].avgCost, 1500.5);
+  assert.equal(parsedCsv.rows[0].accountName, '招商证券');
+  assert.equal(parsedCsv.rows[1].stock.symbol, 'AAPL');
+
+  const html = `
+    <html><body><table>
+      <tr><th>Ticker</th><th>Shares</th><th>Avg Cost</th></tr>
+      <tr><td>MSFT</td><td>15</td><td>410.00</td></tr>
+    </table></body></html>
+  `;
+  const parsedHtml = statementParser.parseBrokerStatement(html, 'TestAcct');
+  assert.equal(parsedHtml.rows.length, 1);
+  assert.equal(parsedHtml.rows[0].stock.symbol, 'MSFT');
+  assert.equal(parsedHtml.rows[0].shares, 15);
+  assert.equal(parsedHtml.rows[0].accountName, 'TestAcct');
+});
+
+test('customScript: AST formula evaluation, unsafe token rejection & zero-lookahead backtest', () => {
+  const prices = [
+    100, 99, 98, 97, 96, 95, 94, 93, 92, 91, 90, 91, 93, 96, 100, 105, 110, 116, 122, 128,
+    134, 130, 125, 120, 114,
+  ];
+  const candles = makeCandles(prices);
+
+  const evalRes = customScript.evaluateFormulaSeries('EMA(CLOSE, 5) - SMA(CLOSE, 10)', candles);
+  assert.equal(evalRes.ok, true);
+  assert.ok(evalRes.points.length > 0);
+
+  // Reject unsafe/unknown code cleanly without eval
+  assert.equal(customScript.evaluateFormulaSeries('process.exit(1)', candles).ok, false);
+  assert.equal(customScript.evaluateFormulaSeries('eval("1+1")', candles).ok, false);
+  assert.equal(customScript.evaluateFormulaSeries('SMA(CLOSE)', candles).ok, false);
+
+  const bt = customScript.runStrategyBacktest({
+    candles,
+    entryFormula: 'CROSS(MA(CLOSE, 5), MA(CLOSE, 15))',
+    exitFormula: 'CROSS(MA(CLOSE, 15), MA(CLOSE, 5))',
+    commissionBps: 5,
+  });
+  assert.equal(bt.ok, true);
+  assert.ok(bt.equityCurve.length > 0 && bt.equityCurve.length <= candles.length);
+  assert.ok(Number.isFinite(bt.totalReturnPct));
+  assert.ok(Number.isFinite(bt.buyHoldReturnPct));
+  assert.ok(bt.trades.length >= 1);
+  // Zero-lookahead: first entry fill cannot occur at signal bar 0
+  assert.ok(bt.trades[0].entryTime > candles[0].time);
+});

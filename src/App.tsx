@@ -31,6 +31,7 @@ import type {
 import { getTranslations } from './i18n/extra';
 import { formatPrice } from './utils/format';
 import { computeQuantReport } from './utils/quant';
+import { evaluateFormulaSeries, type CustomFormulaOverlay } from './utils/customScript';
 import { api } from './services/api';
 import { LiquidBackdrop } from './components/LiquidGlass';
 import { TopBar, type CommandItem } from './components/TopBar';
@@ -174,8 +175,9 @@ export const App: React.FC = () => {
   const [storageInfo, setStorageInfo] = useState<StorageLocationInfo | null>(null);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({
     stage: 'idle',
-    currentVersion: '1.2.1',
+    currentVersion: '1.2.2',
   });
+  const [activeCustomFormula, setActiveCustomFormula] = useState<string | null>(null);
   const [chartCacheMeta, setChartCacheMeta] = useState<{
     fromCache: boolean;
     cacheStale: boolean;
@@ -199,6 +201,19 @@ export const App: React.FC = () => {
     () => computeQuantReport(candles, isIntraday),
     [candles, isIntraday]
   );
+
+  const customOverlay = useMemo<CustomFormulaOverlay | null>(() => {
+    if (!activeCustomFormula || candles.length === 0) return null;
+    const res = evaluateFormulaSeries(activeCustomFormula, candles);
+    if (!res.ok || res.points.length === 0) return null;
+    return {
+      label: activeCustomFormula.length > 24
+        ? `${activeCustomFormula.slice(0, 22)}…`
+        : activeCustomFormula,
+      formula: activeCustomFormula,
+      points: res.points,
+    };
+  }, [activeCustomFormula, candles]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -1387,6 +1402,7 @@ export const App: React.FC = () => {
                 onClearCompare={() => setCompareStocks([])}
                 position={positions[selectedStock.id]}
                 activeAlerts={activeAlertsForStock}
+                customOverlay={customOverlay}
               />
 
               {/* Right Context Drawer (Quant Analytics or Live News): Inline on wide screens, frosted floating overlay on compact/laptop screens */}
@@ -1419,11 +1435,17 @@ export const App: React.FC = () => {
                       <QuantPanel
                         stock={selectedStock}
                         report={quantReport}
+                        quote={displayedQuote}
+                        candles={candles}
+                        language={settings.language}
                         showPivotsOnChart={showPivots}
+                        activeCustomFormula={activeCustomFormula}
                         colorScheme={settings.colorScheme}
                         resolvedMode={resolvedMode}
                         t={t}
                         onTogglePivots={() => setShowPivots((v) => !v)}
+                        onApplyCustomOverlay={setActiveCustomFormula}
+                        onOpenNews={() => setRightPanel('news')}
                         onClose={() => setRightPanel('none')}
                       />
                     )}

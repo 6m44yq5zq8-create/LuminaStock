@@ -1,8 +1,11 @@
 {
   "name": "luminastock",
   "productName": "LuminaStock",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "Global Stock Market Desktop App — Free Multi-Market Quotes, 11 Chart Styles, Watchlist & Multi-Language",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "author": "LuminaStock",
   "homepage": "https://github.com/6m44yq5zq8-create/LuminaStock#readme",
   "repository": {
@@ -18,6 +21,9 @@
     "build:electron": "node scripts/build-electron.mjs",
     "build:renderer": "vite build",
     "build": "npm run build:renderer && npm run build:electron",
+    "lint": "node scripts/lint-check.mjs",
+    "test": "node scripts/run-tests.mjs",
+    "checksums": "node scripts/generate-checksums.mjs",
     "start": "npm run build && electron .",
     "dist": "npm run build && electron-builder --publish never",
     "dist:win": "npm run build && electron-builder --win nsis --publish never",
@@ -25,7 +31,6 @@
     "dist:linux": "npm run build && electron-builder --linux AppImage deb --publish never"
   },
   "dependencies": {
-    "git": "^0.1.5",
     "lightweight-charts": "^5.0.8",
     "lucide-react": "^0.511.0",
     "react": "^19.1.0",

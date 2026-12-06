@@ -16,6 +16,7 @@ import {
   updateBrokerConnectionStatus,
   upsertBrokerConnection,
 } from './storage';
+import { logWarn } from './logger';
 
 const REQUEST_TIMEOUT_MS = 10000;
 
@@ -389,6 +390,7 @@ export async function syncBrokerById(id: string): Promise<BrokerSyncResult> {
     };
   } catch (err: any) {
     const message = err?.message || 'Sync failed';
+    logWarn('brokerSync', `${summary.provider} (${summary.accountName}) sync failed`, message);
     const updatedSummary =
       updateBrokerConnectionStatus(id, {
         lastError: message,

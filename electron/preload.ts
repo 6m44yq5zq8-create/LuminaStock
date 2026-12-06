@@ -76,6 +76,9 @@ const stockAPI: ElectronStockAPI = {
   getHistoryCacheStats: () => ipcRenderer.invoke('cache:getStats'),
   clearHistoryCache: () => ipcRenderer.invoke('cache:clear'),
   getDataSourceHealth: () => ipcRenderer.invoke('dataSource:getHealth'),
+  getDiagnosticLogInfo: () => ipcRenderer.invoke('diagnostics:getInfo'),
+  openDiagnosticLogDir: () => ipcRenderer.invoke('diagnostics:openDir'),
+  exportDiagnosticLogs: () => ipcRenderer.invoke('diagnostics:exportLogs'),
 
   getSettings: () => ipcRenderer.invoke('store:getSettings'),
   saveSettings: (settings: AppSettings) => ipcRenderer.invoke('store:saveSettings', settings),

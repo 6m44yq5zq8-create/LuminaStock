@@ -201,7 +201,8 @@ export function computeRSI(candles: CandlePoint[], period = 14): LinePoint[] {
   avgGain /= period;
   avgLoss /= period;
 
-  const firstRsi = avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss);
+  const firstRsi =
+    avgGain === 0 && avgLoss === 0 ? 50 : avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss);
   result.push({ time: candles[period].time, value: Number(firstRsi.toFixed(2)) });
 
   for (let i = period + 1; i < candles.length; i++) {
@@ -210,7 +211,8 @@ export function computeRSI(candles: CandlePoint[], period = 14): LinePoint[] {
     const loss = diff < 0 ? -diff : 0;
     avgGain = (avgGain * (period - 1) + gain) / period;
     avgLoss = (avgLoss * (period - 1) + loss) / period;
-    const rsi = avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss);
+    const rsi =
+      avgGain === 0 && avgLoss === 0 ? 50 : avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss);
     result.push({ time: candles[i].time, value: Number(rsi.toFixed(2)) });
   }
   return result;

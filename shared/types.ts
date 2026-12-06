@@ -374,6 +374,13 @@ export interface StorageLocationInfo {
   isCustom: boolean;
 }
 
+export interface DiagnosticLogInfo {
+  logDir: string;
+  activeLogPath: string;
+  totalBytes: number;
+  fileCount: number;
+}
+
 export type UpdateStage =
   | 'idle'
   | 'checking'
@@ -478,6 +485,9 @@ export interface ElectronStockAPI {
   getHistoryCacheStats: () => Promise<HistoryCacheStats>;
   clearHistoryCache: () => Promise<HistoryCacheStats>;
   getDataSourceHealth: () => Promise<DataSourceHealthEntry[]>;
+  getDiagnosticLogInfo: () => Promise<DiagnosticLogInfo>;
+  openDiagnosticLogDir: () => Promise<boolean>;
+  exportDiagnosticLogs: () => Promise<{ saved: boolean; filePath?: string }>;
 
   getSettings: () => Promise<AppSettings>;
   saveSettings: (settings: AppSettings) => Promise<void>;

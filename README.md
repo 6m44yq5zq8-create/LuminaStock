@@ -5,7 +5,13 @@
   <p>免费双引擎 + 自建/自有股票 API 桌面终端 · 本地历史数据缓存省额度 · 液态玻璃原生质感 · 多窗专业分屏 · 组合归因与只读券商同步</p>
   <p>
     <a href="https://github.com/6m44yq5zq8-create/LuminaStock/releases/latest">
-      <img src="https://img.shields.io/github/v/release/6m44yq5zq8-create/LuminaStock?display_name=tag&sort=semver" alt="Latest Release" />
+      <img src="https://img.shields.io/badge/Version-v1.2.2-0A84FF.svg" alt="LuminaStock v1.2.2" />
+    </a>
+    <a href="https://github.com/6m44yq5zq8-create/LuminaStock/releases/latest">
+      <img src="https://img.shields.io/github/v/release/6m44yq5zq8-create/LuminaStock?display_name=tag&sort=semver" alt="GitHub Release" />
+    </a>
+    <a href="https://github.com/6m44yq5zq8-create/LuminaStock/actions/workflows/ci.yml">
+      <img src="https://img.shields.io/github/actions/workflow/status/6m44yq5zq8-create/LuminaStock/ci.yml?branch=main&label=CI" alt="CI Status" />
     </a>
     <img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License" />
     <img src="https://img.shields.io/badge/Electron-35-47848F.svg" alt="Electron 35" />
@@ -32,24 +38,27 @@
 
 Most open-source stock tools force a trade-off: terminal-only CLIs without real charting, single-market scripts requiring paid API keys, or self-hosted portfolio trackers without live technical analysis. **LuminaStock** works out of the box on desktop with **zero API keys and zero account registration**:
 
-| Capability | Typical Open-Source Stock Viewers | **LuminaStock v1.2** |
+| Capability | Typical Open-Source Stock Viewers | **LuminaStock v1.2.2** |
 | :--- | :---: | :---: |
-| **Market Data Feeds** | Single paid API key only OR brittle scraper | **Smart Auto Market & Health Routing (Yahoo + Eastmoney) + Zero-Config Custom API (`Twelve Data / Finnhub Free / Alpha Vantage / Polygon / Custom REST`)** |
-| **Quota & Offline Resilience** | Re-fetches identical history on every click | **Optional Local Historical K-Line Cache (`Daily / Intraday TTL`, Offline Stale Fallback, `Ctrl+R` Live Force)** |
+| **Market Data Feeds** | Single paid API key only OR brittle scraper | **3-Engine Smart Auto (`Eastmoney Multi-Host + Tencent Backup + Yahoo`) + Custom API (`Twelve Data / Finnhub Free / Alpha Vantage / Polygon / Custom REST`)** |
+| **Quota & Offline Resilience** | Re-fetches identical history on every click | **Per-Provider Isolated Historical K-Line Cache (`Daily / Intraday TTL`, Offline Stale Fallback, `Ctrl+R` Live Force)** |
 | **Global Market Coverage** | US-only or CN-only | **US, UK, EU, JP, KR, TW, HK, CN (`SSE/SZSE/BSE`) + Global Indices** |
-| **Chart Types & Indicators** | Basic Line or Candlestick | **11 Chart Types + 4 Overlays + 4 Multi-Pane Sub-Indicators + Gliding Spring Controls** |
+| **Chart Types & Indicators** | Basic Line or Candlestick | **11 Chart Types + 4 Overlays + Custom Formula Line (`EMA/SMA/RSI/ATR`) + 4 Sub-Indicators** |
 | **Multi-Chart Split Workspace** | Single chart (often paywalled elsewhere) | **Free 2-Split & 4-Grid (`2×2`) Live Interactive Multi-Chart Workspace** |
-| **Quantitative Analysis** | External scripts or paid screeners | **Local 8-Indicator Consensus Gauge, Volatility/Drawdown & 1-Click Pivot S/R** |
+| **Quant, Valuation & Script Lab** | External scripts or paid screeners | **8-Indicator Consensus, Valuation & 52W Range Snapshot, Pivot S/R & Zero-Lookahead AST Strategy Backtester** |
 | **Bar Replay & Simulation** | Paid tier only elsewhere | **Zero-Lookahead Bar Replay (`1x–4x` / `+1 Bar`) + \$100k Paper Simulator** |
 | **Portfolio X-Ray** | Total value list or Docker server | **Benchmark Equity Curve (`Alpha`), `HHI` Risk, Rebalancer, Correlation Matrix & Journal** |
 | **Broker Sync & Import** | Manual entry or risky UI password scraping | **Read-Only `IBKR Flex` / `Alpaca` / `127.0.0.1` Bridge + UTF-8 & `GB18030` CSV/XLS** |
-| **Desktop Companion** | Window must stay open | **Theme-Synced Floating Mini-Widget (`Alt+Shift+M`), Silent Tray Alerts, Boss-Key (`Alt+Shift+S`), 5-Step Spotlight Tour** |
-| **Data Ownership & Updates** | Fixed AppData / manual zip replacement | **Relocatable Local Storage Folder + Receipt-Verified GitHub Releases Auto-Updater** |
+| **Desktop Companion & Logs** | Window must stay open | **Theme-Synced Floating Mini-Widget (`Alt+Shift+M`), Tray Alerts, Boss-Key (`Alt+Shift+S`), 5-Step Tour & 1-Click Secret-Redacted Diagnostic Export** |
+| **Security & Integrity** | Unsandboxed renderers / plain HTTP endpoints | **Chromium `sandbox: true`, Remote `HTTPS`-Only Enforcement, Isolated `userData` Keystore & Release `SHA256SUMS.txt`** |
+| **Data Ownership & Updates** | Fixed AppData / manual zip replacement | **Relocatable Local Storage Folder + Receipt-Verified GitHub Releases Auto-Updater (`Win / macOS / Linux`)** |
 | **Themes & Localization** | Static dark/light in 1–2 languages | **10 Minimal & Soft-Tint Glass Themes (`System / Light / Dark`) × 10 Languages** |
 
-> **What's New in v1.2.1** · See [CHANGELOG.md](CHANGELOG.md) and [docs/RELEASE_NOTES_v1.2.1.md](docs/RELEASE_NOTES_v1.2.1.md):
-> - **Cross-Platform Desktop Support (Windows · macOS · Linux)**: Native Apple Silicon (`arm64`) & Intel (`x64`) macOS (`hiddenInset` traffic lights, Menu Bar template icon, `⌘` shortcuts, `.dmg`/`.zip` via `latest-mac.yml`) and Linux (`x64` & `arm64`, `.AppImage` / `.deb`, XDG Autostart `.desktop`, `0600` AES-256-GCM fallback keystore on minimal WMs, in-place AppImage & `.deb` auto-updater via `latest-linux*.yml`).
-> - **v1.2.0 Highlights Included**: Zero-config Finnhub Free / quote-only hybrid fusion, adaptive Smart Auto market & health/cooldown routing, custom stock API adapters, and local disk history cache (`Ctrl+R` / `⌘R` live bypass).
+> **What's New in v1.2.2** · See [CHANGELOG.md](CHANGELOG.md) and [docs/RELEASE_NOTES_v1.2.2.md](docs/RELEASE_NOTES_v1.2.2.md):
+> - **Security Hardening & Checksums**: Enabled `sandbox: true` on all Chromium renderers, isolated Linux AES-256-GCM fallback `.luminastock-keystore` under `userData`, blocked unencrypted remote `http://` endpoints in Custom API settings, and published automated `SHA256SUMS.txt` manifests on every release.
+> - **Data Resilience & Per-Provider Cache**: Added multi-host Eastmoney failover + native **Tencent Finance (`qt.gtimg.cn` / `web.ifzq.gtimg.cn`)** CN/HK/US backup engine, provider-isolated K-line disk cache buckets (`v2`), and live quote currency/spike compatibility guards.
+> - **Quant Script Lab, Valuation Snapshot & Diagnostics**: Added **Valuation & 52W Range Snapshot**, zero-`eval` AST **Custom Formula Overlay & Strategy Backtest Studio**, and rolling secret-redacted **Diagnostic Logs** (`Settings → Data & Storage`).
+> - **Quality, CI/CD & Cross-Platform**: Removed unused `git` package, enforced Node `>=20`, added automated financial-math & security unit test suites + 3-OS GitHub Actions CI matrix + `skipTaskbar: false` Linux window recovery.
 
 ---
 
@@ -86,11 +95,12 @@ Most open-source stock tools force a trade-off: terminal-only CLIs without real 
 
 ## Architecture & Security / 安全与架构设计
 
-LuminaStock follows a **local-first, zero-telemetry, read-only** design:
-- **Zero Cloud Relay**: Quotes and headlines are fetched directly from user devices via Electron's `net.fetch` (automatically honoring OS system proxies, VPNs, and PAC rules).
-- **OS-Level Credential Protection**: API keys and tokens entered for read-only broker sync are encrypted on disk using Electron `safeStorage` (**Windows DPAPI** / **macOS Keychain**) inside `broker-connections.json` and masked in the renderer.
+LuminaStock follows a **local-first, zero-telemetry, sandboxed, read-only** design:
+- **Zero Cloud Relay & Renderer Sandboxing**: Quotes and headlines are fetched directly from user devices via Electron's `net.fetch` (automatically honoring OS system proxies, VPNs, and PAC rules), while both the main window and floating mini-widget run with Chromium `sandbox: true` and `contextIsolation: true`.
+- **OS-Level Credential & Keystore Isolation**: API keys and tokens entered for custom feeds or read-only broker sync are encrypted on disk using Electron `safeStorage` (**Windows DPAPI** / **macOS Keychain** / Linux Keyring) and masked in the renderer. On minimal Linux compositors without a secret service, `.luminastock-keystore` is strictly locked (`0o600`) inside `userData` — never copied if you relocate your data folder.
+- **HTTPS-Only Remote APIs & Zero `eval`**: Custom stock API endpoints strictly require `https://` for any non-loopback host (`http://` is permitted only for local `localhost` / `127.0.0.1` / `::1` bridges), and the Formula & Strategy Script Lab runs via a pure zero-`eval` AST evaluator.
 - **No Trade Permissions & No UI Hooking**: Designed strictly around official read-only reporting endpoints, strict `127.0.0.1` loopback bridges, and exported statement parsing — never storing trading passwords or automating order execution.
-- **Safe Built-in Releases Updater**: Queries GitHub Releases (`6m44yq5zq8-create/LuminaStock`) with graceful rate-limit fallback, enforces HTTPS GitHub download origins, verifies `latest.yml` SHA-512 checksums before launching updates, and lets users trigger manual or startup checks.
+- **Receipt-Verified Updater & `SHA256SUMS.txt`**: Queries GitHub Releases (`6m44yq5zq8-create/LuminaStock`), enforces HTTPS download origins, verifies `latest*.yml` SHA-512 checksums before launching updates, and ships full `SHA256SUMS.txt` release digests for manual verification.
 
 ---
 
@@ -164,10 +174,10 @@ npm run dist:linux   # Linux AppImage + DEB (run on Linux) -> release/LuminaStoc
 ```
 
 ### Publish Multi-Platform Releases (CI/CD)
-Pre-configured for [`6m44yq5zq8-create/LuminaStock`](https://github.com/6m44yq5zq8-create/LuminaStock) via [`.github/workflows/release.yml`](.github/workflows/release.yml): pushing a `v*` tag automatically synchronizes `package.json`, builds Windows (`nsis`), macOS (`dmg`/`zip` arm64 & x64), and Linux (`AppImage`/`deb` x64 & arm64) in parallel, and publishes platform manifests (`latest.yml`, `latest-mac.yml`, `latest-linux.yml`, `latest-linux-arm64.yml`) so desktop clients auto-update cleanly:
+Pre-configured for [`6m44yq5zq8-create/LuminaStock`](https://github.com/6m44yq5zq8-create/LuminaStock) via [`.github/workflows/release.yml`](.github/workflows/release.yml): pushing a `v*` tag automatically synchronizes `package.json`, builds Windows (`nsis`), macOS (`dmg`/`zip` arm64 & x64), and Linux (`AppImage`/`deb` x64 & arm64) in parallel, publishes platform manifests (`latest.yml`, `latest-mac.yml`, `latest-linux.yml`, `latest-linux-arm64.yml`), and generates `SHA256SUMS.txt`:
 ```bash
-git tag v1.2.1
-git push origin v1.2.1
+git tag v1.2.2
+git push origin v1.2.2
 ```
 
 ---
@@ -175,13 +185,14 @@ git push origin v1.2.1
 ## Project Structure / 项目结构
 
 ```text
-├── .github/workflows/       # CI checks & automated GitHub Release workflow
+├── .github/workflows/       # 3-OS CI checks (lint, tsc, unit tests, audit) & Release workflow + SHA256SUMS
 ├── build/                   # Cross-platform icons (.png 512px / .icns / .ico / macOS trayTemplate)
-├── docs/screenshots/        # UI & feature screenshots
-├── electron/                # Main process: feeds, tray daemon, safeStorage broker sync, relocatable storage, updater
+├── docs/                    # Screenshots & version release notes (including SHA-256 verification guides)
+├── electron/                # Main process: 3-engine feeds (Eastmoney/Tencent/Yahoo), sandboxed windows, rolling logger, safeStorage, updater
 ├── shared/                  # Shared TypeScript contracts & multi-market symbol normalizer
-├── scripts/                 # Electron esbuild bundler & icon utilities
-└── src/                     # React 19 UI: Liquid Glass components, charts, quant engine, Portfolio X-Ray & 10-lang i18n
+├── scripts/                 # Electron esbuild bundler, static security/i18n linter, test runner & SHA-256 checksum generator
+├── tests/                   # Automated unit tests for financial math, CSV/GBK parsing, AST backtesting, security & source routing
+└── src/                     # React 19 UI: Liquid Glass components, charts, quant & script lab, Portfolio X-Ray & 10-lang i18n
 ```
 
 ---

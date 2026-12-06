@@ -1,5 +1,24 @@
 # Changelog
 
+## v1.2.2 (2026-12-06)
+
+### Security & Isolation / 安全与权限隔离
+- **Chromium Sandbox Enforced**: Enabled `sandbox: true` alongside `contextIsolation: true` on both `mainWindow` and `miniWidgetWindow` (`electron/main.ts`), verified clean preload operation.
+- **Linux Keystore Isolation**: Moved fallback AES-256-GCM `.luminastock-keystore` strictly into `app.getPath('userData')` (`electron/storage.ts`) with automatic one-time migration so relocating `luminastock-data/` never exports the master key alongside ciphertexts.
+- **Remote HTTP Blocked for Custom APIs**: Enforced `https://` for all remote custom stock API endpoints (`electron/customApiService.ts`); plain `http://` remains permitted only for loopback hosts (`localhost`, `127.0.0.1`, `::1`).
+- **Release Checksums (`SHA256SUMS.txt`)**: Added `scripts/generate-checksums.mjs` (`npm run checksums`) and CI `publish-checksums` release job to publish verifiable SHA-256 digests alongside installers.
+
+### Data Resilience & Financial Reliability / 数据容灾与金融计算可靠性
+- **Eastmoney Multi-Host Failover & Native Tencent Finance Backup Engine**: Added rotating Eastmoney endpoints + full native **Tencent Finance (`qt.gtimg.cn` / `web.ifzq.gtimg.cn`)** quote/batch/K-line engine (`electron/stockService.ts`), wired into `Smart Auto` routing (`eastmoney -> tencent -> yahoo` for CN/HK; `yahoo -> eastmoney -> tencent` for US).
+- **Per-Provider / Adjustment-Safe Cache Buckets**: Upgraded `historyCache.ts` to schema v2 with `provider`, `adjustment`, and `timezoneBasis` metadata, preventing cross-provider K-line mixing and adding currency & 15% outlier guards in `mergeLiveQuoteIntoChart`.
+- **Financial Math Hardening**: Fixed neutral flat-series `computeRSI` (`50`), added zero-denominator guards in `quant.ts`, and backed `indicators.ts`, `quant.ts`, `portfolioAnalytics.ts`, `statementParser.ts`, and `customScript.ts` with automated boundary tests.
+
+### Engineering Quality, Cross-Platform & Script Lab / 工程质量、跨平台与投研脚本扩展
+- **Automated Test Suite, Security/i18n Linter & 3-OS CI**: Added `npm test` (`tests/financial-math.test.mjs`, `tests/security-and-routing.test.mjs`), `npm run lint` (10-locale key parity + static security rules), removed unused `"git"` dependency, declared `"engines": { "node": ">=20.0.0" }`, and expanded `.github/workflows/ci.yml` to Windows/macOS/Linux + `npm audit`.
+- **Rolling Secret-Redacted Diagnostic Logs**: Added `electron/logger.ts` (2 MB × 3 files under `<userData>/logs/`, masking API keys, Bearer tokens & secrets) plus Settings **Open Log Folder** & **Export Diagnostic Logs** actions.
+- **Valuation Snapshot & Zero-Lookahead Script Lab**: Upgraded `QuantPanel` with **Overview** (PE/PB/Earnings Yield/Market Cap/Turnover/52W range bar + News jump) and **Formula & Backtest** tab (zero-`eval` AST `customScript.ts` overlays plotted directly on `StockChart` + preset/custom strategy backtesting).
+- **Linux Tray-less Window Safety**: Explicitly set `skipTaskbar: false` on `mainWindow`.
+
 ## v1.2.1 (2026-12-06)
 
 ### Cross-Platform Support / macOS 与 Linux 原生支持

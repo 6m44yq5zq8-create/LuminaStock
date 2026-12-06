@@ -53,28 +53,32 @@ export function computeQuantReport(candles: CandlePoint[], isIntraday: boolean):
   if (ma5.length > 0 && ma20.length > 0) {
     const v5 = ma5[ma5.length - 1].value;
     const v20 = ma20[ma20.length - 1].value;
-    const diffPct = ((v5 - v20) / v20) * 100;
-    const bias: SignalBias = diffPct > 0.35 ? 'buy' : diffPct < -0.35 ? 'sell' : 'neutral';
-    signals.push({
-      id: 'ma5_20',
-      name: 'MA 5 / 20',
-      valueText: `${diffPct >= 0 ? '+' : ''}${diffPct.toFixed(2)}%`,
-      bias,
-    });
+    if (v20 > 0) {
+      const diffPct = ((v5 - v20) / v20) * 100;
+      const bias: SignalBias = diffPct > 0.35 ? 'buy' : diffPct < -0.35 ? 'sell' : 'neutral';
+      signals.push({
+        id: 'ma5_20',
+        name: 'MA 5 / 20',
+        valueText: `${diffPct >= 0 ? '+' : ''}${diffPct.toFixed(2)}%`,
+        bias,
+      });
+    }
   }
 
   // 2. Price vs MA60 (or MA20 fallback if fewer than 60 bars)
   const ma60 = computeSMA(candles, Math.min(60, candles.length));
   if (ma60.length > 0) {
     const ref = ma60[ma60.length - 1].value;
-    const diffPct = ((latest.close - ref) / ref) * 100;
-    const bias: SignalBias = diffPct > 0.5 ? 'buy' : diffPct < -0.5 ? 'sell' : 'neutral';
-    signals.push({
-      id: 'ma_trend',
-      name: candles.length >= 60 ? 'Price / MA60' : `Price / MA${candles.length}`,
-      valueText: `${diffPct >= 0 ? '+' : ''}${diffPct.toFixed(2)}%`,
-      bias,
-    });
+    if (ref > 0) {
+      const diffPct = ((latest.close - ref) / ref) * 100;
+      const bias: SignalBias = diffPct > 0.5 ? 'buy' : diffPct < -0.5 ? 'sell' : 'neutral';
+      signals.push({
+        id: 'ma_trend',
+        name: candles.length >= 60 ? 'Price / MA60' : `Price / MA${candles.length}`,
+        valueText: `${diffPct >= 0 ? '+' : ''}${diffPct.toFixed(2)}%`,
+        bias,
+      });
+    }
   }
 
   // 3. EMA12 vs EMA26
@@ -83,14 +87,16 @@ export function computeQuantReport(candles: CandlePoint[], isIntraday: boolean):
   if (ema12.length > 0 && ema26.length > 0) {
     const e12 = ema12[ema12.length - 1].value;
     const e26 = ema26[ema26.length - 1].value;
-    const diffPct = ((e12 - e26) / e26) * 100;
-    const bias: SignalBias = diffPct > 0.25 ? 'buy' : diffPct < -0.25 ? 'sell' : 'neutral';
-    signals.push({
-      id: 'ema_12_26',
-      name: 'EMA 12 / 26',
-      valueText: `${diffPct >= 0 ? '+' : ''}${diffPct.toFixed(2)}%`,
-      bias,
-    });
+    if (e26 > 0) {
+      const diffPct = ((e12 - e26) / e26) * 100;
+      const bias: SignalBias = diffPct > 0.25 ? 'buy' : diffPct < -0.25 ? 'sell' : 'neutral';
+      signals.push({
+        id: 'ema_12_26',
+        name: 'EMA 12 / 26',
+        valueText: `${diffPct >= 0 ? '+' : ''}${diffPct.toFixed(2)}%`,
+        bias,
+      });
+    }
   }
 
   // 4. RSI (14)

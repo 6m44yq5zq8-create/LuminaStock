@@ -1,32 +1,145 @@
-import React from 'react';
-import { Activity, Eye, EyeOff, X } from 'lucide-react';
-import type { ColorScheme, ResolvedAppearance, StockIdentifier } from '../../shared/types';
+import React, { useEffect, useState } from 'react';
+import { Activity, BarChart3, Code2, Eye, EyeOff, Newspaper, Play, Trash2, X } from 'lucide-react';
+import type {
+  CandlePoint,
+  ColorScheme,
+  LanguageCode,
+  ResolvedAppearance,
+  StockIdentifier,
+  StockQuote,
+} from '../../shared/types';
 import type { FullTranslationDict } from '../i18n/extra';
-import { formatPlainPrice, getTrendPalette } from '../utils/format';
+import { formatCompactNumber, formatPlainPrice, getTrendPalette } from '../utils/format';
 import type { QuantReport, SignalBias } from '../utils/quant';
+import {
+  STRATEGY_PRESETS,
+  evaluateFormulaSeries,
+  runStrategyBacktest,
+  type BacktestResult,
+} from '../utils/customScript';
 import { GlassCard, GlassPill } from './LiquidGlass';
 
 interface QuantPanelProps {
   stock: StockIdentifier;
   report: QuantReport | null;
+  quote?: StockQuote | null;
+  candles?: CandlePoint[];
+  language?: LanguageCode;
   showPivotsOnChart: boolean;
+  activeCustomFormula?: string | null;
   colorScheme: ColorScheme;
   resolvedMode: ResolvedAppearance;
   t: FullTranslationDict;
   onTogglePivots: () => void;
+  onApplyCustomOverlay?: (formula: string | null) => void;
+  onOpenNews?: () => void;
   onClose: () => void;
 }
 
 export const QuantPanel: React.FC<QuantPanelProps> = ({
   stock,
   report,
+  quote,
+  candles = [],
+  language = 'en',
   showPivotsOnChart,
+  activeCustomFormula,
   colorScheme,
   resolvedMode,
   t,
   onTogglePivots,
+  onApplyCustomOverlay,
+  onOpenNews,
   onClose,
 }) => {
+  const [tab, setTab] = useState<'overview' | 'script'>('overview');
+  const [formulaInput, setFormulaInput] = useState<string>(activeCustomFormula || 'EMA(CLOSE, 21)');
+  const [formulaError, setFormulaError] = useState<string | null>(null);
+  const [entryFormula, setEntryFormula] = useState<string>(STRATEGY_PRESETS[0].entryFormula);
+  const [exitFormula, setExitFormula] = useState<string>(STRATEGY_PRESETS[0].exitFormula);
+  const [backtestResult, setBacktestResult] = useState<BacktestResult | null>(null);
+  const [backtestError, setBacktestError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setBacktestResult(null);
+    setBacktestError(null);
+    setFormulaError(null);
+  }, [stock.id]);
+
+  useEffect(() => {
+    if (activeCustomFormula) {
+      setFormulaInput(activeCustomFormula);
+    }
+  }, [activeCustomFormula]);
+
+  const handleApplyFormula = () => {
+    const trimmed = formulaInput.trim();
+    if (!trimmed) {
+      setFormulaError(null);
+      onApplyCustomOverlay?.(null);
+      return;
+    }
+    const evaluated = evaluateFormulaSeries(trimmed, candles);
+    if (!evaluated.ok) {
+      setFormulaError(evaluated.error);
+      return;
+    }
+    setFormulaError(null);
+    onApplyCustomOverlay?.(trimmed);
+  };
+
+  const handleClearFormula = () => {
+    setFormulaError(null);
+    onApplyCustomOverlay?.(null);
+  };
+
+  const handleSelectPreset = (presetId: 'ma_cross' | 'rsi_reversion' | 'breakout') => {
+    const preset = STRATEGY_PRESETS.find((p) => p.id === presetId);
+    if (!preset) return;
+    setEntryFormula(preset.entryFormula);
+    setExitFormula(preset.exitFormula);
+    setBacktestError(null);
+  };
+
+  const handleRunBacktest = () => {
+    const res = runStrategyBacktest({
+      candles,
+      entryFormula,
+      exitFormula,
+      commissionBps: 5,
+    });
+    if (!res.ok) {
+      setBacktestError(res.error);
+      setBacktestResult(null);
+      return;
+    }
+    setBacktestError(null);
+    setBacktestResult(res);
+  };
+
+  const earningsYieldText =
+    quote?.peRatio != null && Number.isFinite(quote.peRatio) && quote.peRatio > 0
+      ? `${(100 / quote.peRatio).toFixed(2)}%`
+      : '—';
+  const has52W =
+    quote?.fiftyTwoWeekHigh != null &&
+    quote?.fiftyTwoWeekLow != null &&
+    Number.isFinite(quote.fiftyTwoWeekHigh) &&
+    Number.isFinite(quote.fiftyTwoWeekLow) &&
+    quote.fiftyTwoWeekHigh > quote.fiftyTwoWeekLow &&
+    Number.isFinite(quote.price) &&
+    quote.price > 0;
+  const pos52WPct = has52W
+    ? Math.max(
+        0,
+        Math.min(
+          100,
+          ((quote!.price - quote!.fiftyTwoWeekLow!) /
+            (quote!.fiftyTwoWeekHigh! - quote!.fiftyTwoWeekLow!)) *
+            100
+        )
+      )
+    : 0;
   const palette = getTrendPalette(colorScheme, resolvedMode);
 
   const biasColor = (b: SignalBias) =>
@@ -62,12 +175,35 @@ export const QuantPanel: React.FC<QuantPanelProps> = ({
         </button>
       </div>
 
-      {!report ? (
-        <div className="flex-1 flex items-center justify-center text-xs text-[var(--text-muted)] text-center px-4">
-          {t.quantInsufficient}
-        </div>
-      ) : (
-        <div className="flex-1 overflow-y-auto pr-0.5 flex flex-col gap-3 min-h-0">
+      {/* Mode Switcher Tabs */}
+      <div className="flex items-center gap-1.5 px-0.5 shrink-0">
+        <GlassPill
+          size="xs"
+          active={tab === 'overview'}
+          onClick={() => setTab('overview')}
+          className="flex-1 justify-center"
+        >
+          <BarChart3 className="w-3 h-3" />
+          <span>{t.quantTabOverview}</span>
+        </GlassPill>
+        <GlassPill
+          size="xs"
+          active={tab === 'script'}
+          onClick={() => setTab('script')}
+          className="flex-1 justify-center"
+        >
+          <Code2 className="w-3 h-3" />
+          <span>{t.quantTabScript}</span>
+        </GlassPill>
+      </div>
+
+      {tab === 'overview' ? (
+        !report ? (
+          <div className="flex-1 flex items-center justify-center text-xs text-[var(--text-muted)] text-center px-4">
+            {t.quantInsufficient}
+          </div>
+        ) : (
+          <div className="flex-1 overflow-y-auto pr-0.5 flex flex-col gap-3 min-h-0">
           {/* 1. Consensus Semicircular Gauge */}
           <div className="rounded-[16px] p-3 glass-tile flex flex-col items-center gap-1.5">
             <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
@@ -215,6 +351,90 @@ export const QuantPanel: React.FC<QuantPanelProps> = ({
             </div>
           </div>
 
+          {/* 3b. Valuation & 52-Week Range Snapshot */}
+          {quote && (
+            <div className="rounded-[16px] p-3 glass-tile flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  {t.valuationTitle}
+                </div>
+                {onOpenNews && (
+                  <button
+                    type="button"
+                    onClick={onOpenNews}
+                    className="liquid-pill px-2 py-0.5 text-[10px] gap-1"
+                  >
+                    <Newspaper className="w-3 h-3" />
+                    <span>{t.openNewsBtn}</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                <div className="px-2.5 py-1.5 rounded-[10px] glass-tile flex items-center justify-between gap-1">
+                  <span className="text-[var(--text-muted)] text-[10px]">{t.peRatio}</span>
+                  <span className="font-num font-semibold text-[var(--text-primary)]">
+                    {quote.peRatio != null && Number.isFinite(quote.peRatio)
+                      ? quote.peRatio.toFixed(2)
+                      : '—'}
+                  </span>
+                </div>
+                <div className="px-2.5 py-1.5 rounded-[10px] glass-tile flex items-center justify-between gap-1">
+                  <span className="text-[var(--text-muted)] text-[10px]">{t.earningsYieldLabel}</span>
+                  <span className="font-num font-semibold text-[var(--text-primary)]">
+                    {earningsYieldText}
+                  </span>
+                </div>
+                <div className="px-2.5 py-1.5 rounded-[10px] glass-tile flex items-center justify-between gap-1">
+                  <span className="text-[var(--text-muted)] text-[10px]">{t.pbRatio}</span>
+                  <span className="font-num font-semibold text-[var(--text-primary)]">
+                    {quote.pbRatio != null && Number.isFinite(quote.pbRatio)
+                      ? quote.pbRatio.toFixed(2)
+                      : '—'}
+                  </span>
+                </div>
+                <div className="px-2.5 py-1.5 rounded-[10px] glass-tile flex items-center justify-between gap-1">
+                  <span className="text-[var(--text-muted)] text-[10px]">{t.marketCap}</span>
+                  <span className="font-num font-semibold text-[var(--text-primary)]">
+                    {formatCompactNumber(quote.marketCap, language)}
+                  </span>
+                </div>
+                <div className="col-span-2 px-2.5 py-1.5 rounded-[10px] glass-tile flex items-center justify-between gap-1">
+                  <span className="text-[var(--text-muted)] text-[10px]">{t.turnover}</span>
+                  <span className="font-num font-semibold text-[var(--text-primary)]">
+                    {quote.turnoverRate != null && Number.isFinite(quote.turnoverRate)
+                      ? `${quote.turnoverRate.toFixed(2)}%`
+                      : '—'}
+                  </span>
+                </div>
+              </div>
+
+              {has52W && (
+                <div className="flex flex-col gap-1 pt-0.5">
+                  <div className="flex items-center justify-between text-[10px]">
+                    <span className="text-[var(--text-muted)]">{t.range52WPosLabel}</span>
+                    <span className="font-num font-semibold text-[var(--text-primary)]">
+                      {pos52WPct.toFixed(1)}%
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full rounded-full bg-black/15 dark:bg-white/10 overflow-hidden">
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{
+                        width: `${pos52WPct}%`,
+                        backgroundColor: 'var(--accent)',
+                      }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between font-num text-[9.5px] text-[var(--text-muted)]">
+                    <span>{formatPlainPrice(quote!.fiftyTwoWeekLow)}</span>
+                    <span>{formatPlainPrice(quote!.fiftyTwoWeekHigh)}</span>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* 4. Individual Indicator Signals */}
           <div className="flex flex-col gap-1">
             {report.signals.map((sig) => (
@@ -234,6 +454,201 @@ export const QuantPanel: React.FC<QuantPanelProps> = ({
                 </div>
               </div>
             ))}
+          </div>
+        </div>
+        )
+      ) : (
+        <div className="flex-1 overflow-y-auto pr-0.5 flex flex-col gap-3 min-h-0">
+          {/* Custom Formula Indicator Overlay */}
+          <div className="rounded-[16px] p-3 glass-tile flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                {t.formulaTitle}
+              </div>
+              {activeCustomFormula && (
+                <button
+                  type="button"
+                  onClick={handleClearFormula}
+                  className="liquid-pill px-2 py-0.5 text-[10px] gap-1"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  <span>{t.clearFormulaBtn}</span>
+                </button>
+              )}
+            </div>
+
+            <input
+              type="text"
+              value={formulaInput}
+              onChange={(e) => {
+                setFormulaInput(e.target.value);
+                setFormulaError(null);
+              }}
+              placeholder={t.formulaPlaceholder}
+              spellCheck={false}
+              className="w-full px-2.5 py-1.5 rounded-[10px] glass-tile bg-transparent font-num text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)]"
+            />
+
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={handleApplyFormula}
+                className="liquid-pill liquid-pill-active px-2.5 py-1 text-[10.5px] gap-1"
+              >
+                <Play className="w-3 h-3" />
+                <span>{t.plotFormulaBtn}</span>
+              </button>
+              <span className="font-num text-[9.5px] text-[var(--text-muted)] truncate">
+                SMA · EMA · RSI · ATR · REF
+              </span>
+            </div>
+
+            {formulaError && (
+              <div className="text-[10.5px] px-2 py-1 rounded-lg bg-red-500/10 text-red-500 font-num break-words">
+                {formulaError}
+              </div>
+            )}
+          </div>
+
+          {/* Strategy Backtest Studio */}
+          <div className="rounded-[16px] p-3 glass-tile flex flex-col gap-2">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              {t.backtestTitle}
+            </div>
+
+            {/* Presets */}
+            <div className="flex flex-wrap gap-1">
+              <button
+                type="button"
+                onClick={() => handleSelectPreset('ma_cross')}
+                className="liquid-pill px-2 py-0.5 text-[10px]"
+              >
+                {t.presetMaCross}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectPreset('rsi_reversion')}
+                className="liquid-pill px-2 py-0.5 text-[10px]"
+              >
+                {t.presetRsiMean}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectPreset('breakout')}
+                className="liquid-pill px-2 py-0.5 text-[10px]"
+              >
+                {t.presetBreakout}
+              </button>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label className="text-[10px] font-medium text-[var(--text-muted)]">
+                {t.entryRuleLabel}
+              </label>
+              <input
+                type="text"
+                value={entryFormula}
+                onChange={(e) => {
+                  setEntryFormula(e.target.value);
+                  setBacktestError(null);
+                }}
+                spellCheck={false}
+                className="w-full px-2.5 py-1.5 rounded-[10px] glass-tile bg-transparent font-num text-[11px] text-[var(--text-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)]"
+              />
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label className="text-[10px] font-medium text-[var(--text-muted)]">
+                {t.exitRuleLabel}
+              </label>
+              <input
+                type="text"
+                value={exitFormula}
+                onChange={(e) => {
+                  setExitFormula(e.target.value);
+                  setBacktestError(null);
+                }}
+                spellCheck={false}
+                className="w-full px-2.5 py-1.5 rounded-[10px] glass-tile bg-transparent font-num text-[11px] text-[var(--text-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)]"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={handleRunBacktest}
+              className="liquid-pill liquid-pill-active px-3 py-1.5 text-[11px] font-semibold justify-center gap-1.5"
+            >
+              <Play className="w-3 h-3" />
+              <span>{t.runBacktestBtn}</span>
+            </button>
+
+            {backtestError && (
+              <div className="text-[10.5px] px-2 py-1 rounded-lg bg-red-500/10 text-red-500 font-num break-words">
+                {backtestError}
+              </div>
+            )}
+
+            {backtestResult && (
+              <div className="grid grid-cols-2 gap-1.5 pt-1 text-[11px]">
+                <div className="px-2.5 py-1.5 rounded-[10px] glass-tile flex flex-col gap-0.5">
+                  <span className="text-[9.5px] text-[var(--text-muted)]">{t.btTotalReturn}</span>
+                  <span
+                    className="font-num font-semibold"
+                    style={{
+                      color:
+                        backtestResult.totalReturnPct >= 0 ? palette.up : palette.down,
+                    }}
+                  >
+                    {backtestResult.totalReturnPct >= 0 ? '+' : ''}
+                    {backtestResult.totalReturnPct.toFixed(2)}%
+                  </span>
+                </div>
+                <div className="px-2.5 py-1.5 rounded-[10px] glass-tile flex flex-col gap-0.5">
+                  <span className="text-[9.5px] text-[var(--text-muted)]">{t.btBuyHold}</span>
+                  <span className="font-num font-semibold text-[var(--text-primary)]">
+                    {backtestResult.buyHoldReturnPct >= 0 ? '+' : ''}
+                    {backtestResult.buyHoldReturnPct.toFixed(2)}%
+                  </span>
+                </div>
+                <div className="px-2.5 py-1.5 rounded-[10px] glass-tile flex flex-col gap-0.5">
+                  <span className="text-[9.5px] text-[var(--text-muted)]">{t.btAlpha}</span>
+                  <span
+                    className="font-num font-semibold"
+                    style={{
+                      color:
+                        backtestResult.excessAlphaPct >= 0 ? palette.up : palette.down,
+                    }}
+                  >
+                    {backtestResult.excessAlphaPct >= 0 ? '+' : ''}
+                    {backtestResult.excessAlphaPct.toFixed(2)}%
+                  </span>
+                </div>
+                <div className="px-2.5 py-1.5 rounded-[10px] glass-tile flex flex-col gap-0.5">
+                  <span className="text-[9.5px] text-[var(--text-muted)]">{t.quantMaxDrawdown}</span>
+                  <span className="font-num font-semibold text-[var(--text-primary)]">
+                    -{backtestResult.maxDrawdownPct.toFixed(2)}%
+                  </span>
+                </div>
+                <div className="px-2.5 py-1.5 rounded-[10px] glass-tile flex flex-col gap-0.5">
+                  <span className="text-[9.5px] text-[var(--text-muted)]">{t.btWinRate}</span>
+                  <span className="font-num font-semibold text-[var(--text-primary)]">
+                    {backtestResult.winRatePct.toFixed(1)}% ({t.btTrades}: {backtestResult.tradeCount})
+                  </span>
+                </div>
+                <div className="px-2.5 py-1.5 rounded-[10px] glass-tile flex flex-col gap-0.5">
+                  <span className="text-[9.5px] text-[var(--text-muted)]">{t.btProfitFactor}</span>
+                  <span className="font-num font-semibold text-[var(--text-primary)]">
+                    {backtestResult.profitFactor != null
+                      ? backtestResult.profitFactor.toFixed(2)
+                      : '∞'}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            <p className="text-[10px] leading-snug text-[var(--text-muted)]">
+              {t.btZeroLookaheadHint}
+            </p>
           </div>
         </div>
       )}

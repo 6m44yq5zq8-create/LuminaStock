@@ -204,6 +204,17 @@ function partitionByHealth(
   return [...healthy, ...cooled];
 }
 
+function supportsTencentMarket(stock: StockIdentifier): boolean {
+  if (stock.symbol.startsWith('^') || stock.market === 'GLOBAL') return false;
+  return (
+    stock.market === 'SH' ||
+    stock.market === 'SZ' ||
+    stock.market === 'BJ' ||
+    stock.market === 'HK' ||
+    stock.market === 'US'
+  );
+}
+
 function buildOrderedBuiltins(stock: StockIdentifier, now: number): MarketDataProviderId[] {
   const isCnHk =
     stock.market === 'SH' ||
@@ -211,21 +222,30 @@ function buildOrderedBuiltins(stock: StockIdentifier, now: number): MarketDataPr
     stock.market === 'BJ' ||
     stock.market === 'HK';
 
+  const hasEm = Boolean(stock.eastmoneySecid);
+  const hasTc = supportsTencentMarket(stock);
+
   let ordered: MarketDataProviderId[];
-  if (isCnHk && stock.eastmoneySecid) {
-    ordered = ['eastmoney', 'yahoo'];
-  } else if (stock.eastmoneySecid) {
-    ordered = ['yahoo', 'eastmoney'];
-    // Latency tie-breaker when Yahoo is severely sluggish relative to Eastmoney on US listings
+  if (isCnHk) {
+    ordered = [];
+    if (hasEm) ordered.push('eastmoney');
+    if (hasTc) ordered.push('tencent');
+    ordered.push('yahoo');
+  } else if (hasEm || hasTc) {
+    ordered = ['yahoo'];
+    if (hasEm) ordered.push('eastmoney');
+    if (hasTc) ordered.push('tencent');
+    // Latency tie-breaker when Yahoo is severely sluggish relative to healthy Eastmoney/Tencent on US listings
     if (
       stock.market === 'US' &&
       !isProviderInCooldown('yahoo', now) &&
+      hasEm &&
       !isProviderInCooldown('eastmoney', now)
     ) {
       const yahooEma = getProviderEmaLatency('yahoo');
       const emEma = getProviderEmaLatency('eastmoney');
       if (yahooEma !== undefined && emEma !== undefined && yahooEma > 1800 && emEma < yahooEma * 0.45) {
-        ordered = ['eastmoney', 'yahoo'];
+        ordered = ['eastmoney', ...(hasTc ? (['tencent'] as MarketDataProviderId[]) : []), 'yahoo'];
       }
     }
   } else {
@@ -318,7 +338,7 @@ export function getDataSourceHealthSnapshot(
   customSummary?: CustomStockApiConfigSummary | null,
   now = Date.now()
 ): DataSourceHealthEntry[] {
-  const providers: MarketDataProviderId[] = ['eastmoney', 'yahoo'];
+  const providers: MarketDataProviderId[] = ['eastmoney', 'tencent', 'yahoo'];
   if (customSummary && isCustomApiConfigured(customSummary)) {
     providers.push(customSummary.provider);
   }

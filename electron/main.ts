@@ -82,6 +82,7 @@ import {
 } from './storage';
 import { saveCustomApiSettings, testCustomApiConnection } from './customApiService';
 import { clearHistoryCache, getHistoryCacheStats } from './historyCache';
+import { getDiagnosticLogInfo, logError, logInfo, readCombinedDiagnosticLogs } from './logger';
 import { resolvePlatformIconCandidates, syncLinuxAutostartFile } from './platformUtils';
 import { getDataSourceHealthSnapshot } from './sourceRouter';
 
@@ -238,7 +239,7 @@ function createMiniWidgetWindow(): void {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
   });
 
@@ -254,6 +255,10 @@ function createMiniWidgetWindow(): void {
   widgetWindow.on('closed', () => {
     widgetWindow = null;
     updateTrayMenu();
+  });
+
+  widgetWindow.webContents.on('render-process-gone', (_e, details) => {
+    logError('widgetWindow', `Widget renderer process gone: ${details.reason}`, details.exitCode);
   });
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
@@ -601,6 +606,7 @@ function createMainWindow(startHidden = false): void {
     height: bounds.height,
     minWidth: 760,
     minHeight: 540,
+    skipTaskbar: false,
     frame: isMac,
     ...(isMac
       ? {
@@ -616,7 +622,7 @@ function createMainWindow(startHidden = false): void {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
   });
 
@@ -675,6 +681,10 @@ function createMainWindow(startHidden = false): void {
   mainWindow.on('unmaximize', () => {
     scheduleSaveBounds();
     mainWindow?.webContents.send('window:stateChanged', false);
+  });
+
+  mainWindow.webContents.on('render-process-gone', (_e, details) => {
+    logError('mainWindow', `Renderer process gone: ${details.reason}`, details.exitCode);
   });
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
@@ -976,6 +986,25 @@ function registerIpcHandlers(): void {
   ipcMain.handle('dataSource:getHealth', async () =>
     getDataSourceHealthSnapshot(readCustomApiSummary())
   );
+  ipcMain.handle('diagnostics:getInfo', async () => getDiagnosticLogInfo());
+  ipcMain.handle('diagnostics:openDir', async () => {
+    const info = getDiagnosticLogInfo();
+    fs.mkdirSync(info.logDir, { recursive: true });
+    const err = await shell.openPath(info.logDir);
+    return !err;
+  });
+  ipcMain.handle('diagnostics:exportLogs', async () => {
+    if (!mainWindow) return { saved: false };
+    const dateTag = new Date().toISOString().slice(0, 10);
+    const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+      title: 'Export Diagnostic Logs',
+      defaultPath: `LuminaStock-Diagnostics-${dateTag}.log`,
+      filters: [{ name: 'Log Files', extensions: ['log', 'txt'] }],
+    });
+    if (canceled || !filePath) return { saved: false };
+    fs.writeFileSync(filePath, readCombinedDiagnosticLogs(), 'utf-8');
+    return { saved: true, filePath };
+  });
 
   ipcMain.handle('window:minimize', () => {
     mainWindow?.minimize();
@@ -1031,7 +1060,16 @@ app.on('before-quit', () => {
   if (bgMonitorTimer) clearInterval(bgMonitorTimer);
 });
 
+process.on('uncaughtException', (err) => {
+  logError('process', 'Uncaught exception in main process', err);
+});
+
+process.on('unhandledRejection', (reason) => {
+  logError('process', 'Unhandled promise rejection in main process', reason);
+});
+
 app.whenReady().then(() => {
+  logInfo('app', `LuminaStock starting (${process.platform}/${process.arch})`);
   if (process.platform === 'win32') {
     app.setAppUserModelId('com.luminastock.app');
   }

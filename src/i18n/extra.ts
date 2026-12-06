@@ -4,6 +4,7 @@ import { PRO_TRANSLATIONS, type ProTranslations } from './pro';
 import { PORTFOLIO_TRANSLATIONS, type PortfolioTranslations } from './portfolio';
 import { UPDATER_TRANSLATIONS, type UpdaterTranslations } from './updater';
 import { MARKET_API_TRANSLATIONS, type MarketApiTranslations } from './marketApi';
+import { SCRIPT_LAB_TRANSLATIONS, type ScriptLabTranslations } from './scriptLab';
 
 export interface ExtraTranslations {
   alwaysOnTop: string;
@@ -90,7 +91,8 @@ export type FullTranslationDict = TranslationDict &
   ProTranslations &
   PortfolioTranslations &
   UpdaterTranslations &
-  MarketApiTranslations;
+  MarketApiTranslations &
+  ScriptLabTranslations;
 
 const EXTRA: Record<LanguageCode, ExtraTranslations> = {
   en: {
@@ -872,5 +874,6 @@ export function getTranslations(lang: LanguageCode): FullTranslationDict {
   const port = PORTFOLIO_TRANSLATIONS[lang] ?? PORTFOLIO_TRANSLATIONS.en;
   const upd = UPDATER_TRANSLATIONS[lang] ?? UPDATER_TRANSLATIONS.en;
   const mkt = MARKET_API_TRANSLATIONS[lang] ?? MARKET_API_TRANSLATIONS.en;
-  return { ...base, ...ext, ...pro, ...port, ...upd, ...mkt };
+  const lab = SCRIPT_LAB_TRANSLATIONS[lang] ?? SCRIPT_LAB_TRANSLATIONS.en;
+  return { ...base, ...ext, ...pro, ...port, ...upd, ...mkt, ...lab };
 }
