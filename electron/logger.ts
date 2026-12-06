@@ -154,9 +154,9 @@ export function readCombinedDiagnosticLogs(
   const logDir = getDiagnosticLogDir(baseUserDataDir);
   let version = 'unknown';
   try {
-    version = app?.getVersion?.() || '1.2.3';
+    version = app?.getVersion?.() || '1.3.0';
   } catch {
-    version = '1.2.3';
+    version = '1.3.0';
   }
 
   const header = [

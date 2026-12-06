@@ -1,6 +1,7 @@
 import type {
   AppSettings,
   CandlePoint,
+  CustomStockApiConfigSummary,
   DataSourceMode,
   LanguageCode,
   MarketCode,
@@ -24,16 +25,23 @@ import { logWarn } from './logger';
 import {
   buildAutoChartPlan,
   buildAutoQuotePlan,
-  isCustomApiConfigured,
+  buildAutoQuoteProfilePlan,
+  customProviderSupportsMarket,
+  getCustomProfileHealthKey,
+  getProviderEmaLatency,
+  isCustomProfileInCooldown,
+  isCustomProfileUsable,
   isEntitlementRestrictionError,
   isProviderInCooldown,
   recordProviderFailure,
   recordProviderSuccess,
 } from './sourceRouter';
-import { readCustomApiSummary } from './storage';
+import { readCustomApiCollection } from './storage';
 
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const SPARKLINE_CACHE_TTL_MS = 10 * 60 * 1000;
+const sparklineCache = new Map<string, { ts: number; points: number[] }>();
 
 const EASTMONEY_QUOTE_HOSTS = [
   'https://push2.eastmoney.com',
@@ -356,18 +364,36 @@ async function searchStocks(
   const trimmed = query.trim();
   if (!trimmed) return POPULAR_STOCKS;
 
-  const customSummary = readCustomApiSummary();
-  const customReady = isCustomApiConfigured(customSummary) && !isProviderInCooldown(customSummary.provider);
+  const usableProfiles = getOrderedUsableCustomProfiles();
 
   if (source === 'custom') {
-    try {
-      const customResults = await timedProviderCall(customSummary.provider, () =>
-        searchCustomStocks(trimmed)
-      );
-      if (customResults.length > 0) return customResults;
-      if (!shouldFallbackOnCustomError()) return [];
-    } catch (err) {
-      if (!shouldFallbackOnCustomError()) throw err;
+    const orderedProfiles = orderProfilesByHealth(usableProfiles);
+    let lastErr: unknown;
+    for (const prof of orderedProfiles) {
+      try {
+        const customResults = await timedCustomProfileCall(prof, () =>
+          searchCustomStocks(trimmed, undefined, prof.id)
+        );
+        if (customResults.length > 0) return customResults;
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    if (orderedProfiles.length === 0) {
+      try {
+        const customResults = await searchCustomStocks(trimmed);
+        if (customResults.length > 0) return customResults;
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    const allowBuiltinFallback =
+      orderedProfiles.length === 0
+        ? shouldFallbackOnCustomError()
+        : orderedProfiles.some((p) => shouldFallbackOnCustomError(p.id));
+    if (!allowBuiltinFallback) {
+      if (lastErr) throw lastErr;
+      return [];
     }
   }
 
@@ -383,19 +409,24 @@ async function searchStocks(
   // Smart Auto Search: query healthy sources in parallel without stalling on cooldown providers
   const yahooCooled = isProviderInCooldown('yahoo');
   const emCooled = isProviderInCooldown('eastmoney');
-  const includeCustomSearch =
-    customReady &&
-    !hasCJK &&
-    !/^\d{5,6}$/.test(trimmed) &&
-    (customSummary.provider === 'finnhub' ||
-      customSummary.provider === 'twelvedata' ||
-      customSummary.provider === 'custom-http');
+  const searchProfile =
+    !hasCJK && !/^\d{5,6}$/.test(trimmed)
+      ? usableProfiles.find(
+          (p) =>
+            !isCustomProfileInCooldown(p) &&
+            (p.provider === 'finnhub' ||
+              p.provider === 'twelvedata' ||
+              p.provider === 'custom-http')
+        )
+      : undefined;
 
   const [emRes, yhRes, customRes] = await Promise.allSettled([
     emCooled ? Promise.resolve([]) : timedProviderCall('eastmoney', () => searchEastmoney(trimmed)),
     yahooCooled ? Promise.resolve([]) : timedProviderCall('yahoo', () => searchYahoo(trimmed)),
-    includeCustomSearch
-      ? timedProviderCall(customSummary.provider, () => searchCustomStocks(trimmed))
+    searchProfile
+      ? timedCustomProfileCall(searchProfile, () =>
+          searchCustomStocks(trimmed, undefined, searchProfile.id)
+        )
       : Promise.resolve([]),
   ]);
 
@@ -462,19 +493,23 @@ function parseEastmoneyTimestamp(raw: string): number {
   return Math.floor(Date.UTC(y, m - 1, d, 0, 0, 0) / 1000);
 }
 
-async function getEastmoneyQuote(stock: StockIdentifier): Promise<StockQuote> {
+async function getEastmoneyQuote(
+  stock: StockIdentifier,
+  timeoutMs = 5000,
+  singleHost = false
+): Promise<StockQuote> {
   if (!stock.eastmoneySecid) {
     throw new Error(`No Eastmoney secid for ${stock.id}`);
   }
   const fields =
     'f43,f44,f45,f46,f47,f48,f57,f58,f59,f60,f116,f162,f167,f168,f169,f170,f171';
   const res = await fetchEastmoneyJson<any>(
-    EASTMONEY_QUOTE_HOSTS,
+    singleHost ? [EASTMONEY_QUOTE_HOSTS[0]] : EASTMONEY_QUOTE_HOSTS,
     (ut) =>
       `/api/qt/stock/get?ut=${ut}&fltt=2&invt=2&secid=${encodeURIComponent(
         stock.eastmoneySecid!
       )}&fields=${fields}`,
-    5000
+    timeoutMs
   );
   const d = res?.data;
   if (!d || (d.f43 === '-' && d.f60 === '-')) {
@@ -1080,10 +1115,65 @@ async function timedProviderCall<T>(
     return result;
   } catch (err) {
     const kind = recordProviderFailure(provider, err);
-    if (kind !== 'entitlement') {
+    if (kind !== 'entitlement' && kind !== 'not-found') {
       logWarn(
         'stockService',
         `Provider ${provider} failed (${kind})`,
+        err instanceof Error ? err.message : String(err)
+      );
+    }
+    throw err;
+  }
+}
+
+function getOrderedUsableCustomProfiles(): CustomStockApiConfigSummary[] {
+  return readCustomApiCollection().profiles.filter((p) => isCustomProfileUsable(p));
+}
+
+function filterCompatibleCustomProfiles(
+  profiles: CustomStockApiConfigSummary[],
+  stock: StockIdentifier
+): CustomStockApiConfigSummary[] {
+  const isIndex = stock.symbol.startsWith('^') || stock.assetType === 'INDEX';
+  return profiles.filter(
+    (p) =>
+      customProviderSupportsMarket(p.provider, stock.market) &&
+      (!isIndex || p.provider === 'custom-http')
+  );
+}
+
+function orderProfilesByHealth(
+  profiles: CustomStockApiConfigSummary[],
+  now = Date.now()
+): CustomStockApiConfigSummary[] {
+  const healthy: CustomStockApiConfigSummary[] = [];
+  const cooled: CustomStockApiConfigSummary[] = [];
+  for (const p of profiles) {
+    if (isCustomProfileInCooldown(p, now)) {
+      cooled.push(p);
+    } else {
+      healthy.push(p);
+    }
+  }
+  return [...healthy, ...cooled];
+}
+
+async function timedCustomProfileCall<T>(
+  profile: Pick<CustomStockApiConfigSummary, 'id' | 'name' | 'provider'>,
+  fn: () => Promise<T>
+): Promise<T> {
+  const healthKey = getCustomProfileHealthKey(profile);
+  const startedAt = Date.now();
+  try {
+    const result = await fn();
+    recordProviderSuccess(healthKey, Date.now() - startedAt);
+    return result;
+  } catch (err) {
+    const kind = recordProviderFailure(healthKey, err);
+    if (kind !== 'entitlement' && kind !== 'not-found') {
+      logWarn(
+        'stockService',
+        `Custom API ${profile.name} (${profile.provider}) failed (${kind})`,
         err instanceof Error ? err.message : String(err)
       );
     }
@@ -1161,34 +1251,37 @@ async function trySingleBuiltinChart(
     return timedProviderCall('tencent', () => getTencentChart(stock, timeframe));
   }
 
-  return timedProviderCall('yahoo', async () => {
+  const parsed = await timedProviderCall('yahoo', async () => {
     const { range, interval, isIntraday } = getYahooRangeAndInterval(timeframe);
     const result = await fetchYahooChartRaw(stock.yahooSymbol, range, interval);
-    const parsed = parseYahooResult(stock, result, timeframe, isIntraday);
-
-    if (
-      stock.eastmoneySecid &&
-      enrichWithEastmoney &&
-      !isProviderInCooldown('eastmoney')
-    ) {
-      try {
-        const emQuote = await timedProviderCall('eastmoney', () => getEastmoneyQuote(stock));
-        if (emQuote.prevClose > 0) {
-          parsed.quote.prevClose = emQuote.prevClose;
-          parsed.quote.change = emQuote.change;
-          parsed.quote.changePercent = emQuote.changePercent;
-        }
-        parsed.quote.marketCap = parsed.quote.marketCap ?? emQuote.marketCap;
-        parsed.quote.peRatio = parsed.quote.peRatio ?? emQuote.peRatio;
-        parsed.quote.pbRatio = parsed.quote.pbRatio ?? emQuote.pbRatio;
-        parsed.quote.turnoverRate = parsed.quote.turnoverRate ?? emQuote.turnoverRate;
-        parsed.quote.amount = parsed.quote.amount ?? emQuote.amount;
-      } catch {
-        // Optional enrichment failure is fine
-      }
-    }
-    return parsed;
+    return parseYahooResult(stock, result, timeframe, isIntraday);
   });
+
+  if (
+    stock.eastmoneySecid &&
+    enrichWithEastmoney &&
+    !isProviderInCooldown('eastmoney') &&
+    (getProviderEmaLatency('eastmoney') ?? 0) < 2000
+  ) {
+    try {
+      const emQuote = await timedProviderCall('eastmoney', () =>
+        getEastmoneyQuote(stock, 2000, true)
+      );
+      if (parsed.quote.prevClose <= 0 && emQuote.prevClose > 0) {
+        parsed.quote.prevClose = emQuote.prevClose;
+        parsed.quote.change = emQuote.change;
+        parsed.quote.changePercent = emQuote.changePercent;
+      }
+      parsed.quote.marketCap = parsed.quote.marketCap ?? emQuote.marketCap;
+      parsed.quote.peRatio = parsed.quote.peRatio ?? emQuote.peRatio;
+      parsed.quote.pbRatio = parsed.quote.pbRatio ?? emQuote.pbRatio;
+      parsed.quote.turnoverRate = parsed.quote.turnoverRate ?? emQuote.turnoverRate;
+      parsed.quote.amount = parsed.quote.amount ?? emQuote.amount;
+    } catch {
+      // Optional enrichment failure is fine
+    }
+  }
+  return parsed;
 }
 
 async function fetchBuiltinChartData(
@@ -1205,7 +1298,7 @@ async function fetchBuiltinChartData(
   } else if (preferredOrder && preferredOrder.length > 0) {
     order = preferredOrder;
   } else {
-    order = buildAutoChartPlan(stock, null).chartCandidates.filter(
+    order = buildAutoChartPlan(stock, null, Date.now(), timeframe).chartCandidates.filter(
       (p): p is 'eastmoney' | 'tencent' | 'yahoo' =>
         p === 'eastmoney' || p === 'tencent' || p === 'yahoo'
     );
@@ -1226,11 +1319,14 @@ async function fetchBuiltinChartData(
     : new Error(`Failed to fetch chart data for ${stock.symbol}`);
 }
 
-function getProviderCacheBucket(provider: MarketDataProviderId): string {
+function getProviderCacheBucket(
+  provider: MarketDataProviderId,
+  customProfileId?: string
+): string {
   if (provider === 'eastmoney' || provider === 'tencent' || provider === 'yahoo') {
     return `builtin-${provider}`;
   }
-  return `custom-${provider}`;
+  return customProfileId ? `custom-${provider}-${customProfileId}` : `custom-${provider}`;
 }
 
 export async function getChartData(
@@ -1244,57 +1340,88 @@ export async function getChartData(
   >
 ): Promise<StockChartResponse> {
   const cacheActive = cacheSettings?.historyCacheEnabled === true;
-  const customSummary = readCustomApiSummary();
-  const customConfigured = isCustomApiConfigured(customSummary);
-  const isKnownQuoteOnly = customConfigured && customSummary.historyCapability === 'quote-only';
-  const autoPlan = source === 'auto' ? buildAutoChartPlan(stock, customSummary) : null;
-  const builtinAutoOrder = buildAutoChartPlan(stock, null).chartCandidates.filter(
+  const usableProfiles = getOrderedUsableCustomProfiles();
+  const orderedCustomProfiles = orderProfilesByHealth(usableProfiles);
+  const customAllowFallback =
+    orderedCustomProfiles.length === 0
+      ? shouldFallbackOnCustomError()
+      : orderedCustomProfiles.some((p) => shouldFallbackOnCustomError(p.id));
+  const compatibleCustomProfiles = filterCompatibleCustomProfiles(orderedCustomProfiles, stock);
+  const customTargetProfiles =
+    compatibleCustomProfiles.length > 0 || customAllowFallback
+      ? compatibleCustomProfiles
+      : orderedCustomProfiles;
+  const fullCustomProfiles = customTargetProfiles.filter(
+    (p) => p.historyCapability !== 'quote-only'
+  );
+  const quoteOnlyCustomProfiles = customTargetProfiles.filter(
+    (p) => p.historyCapability === 'quote-only'
+  );
+  const autoPlan =
+    source === 'auto' ? buildAutoChartPlan(stock, usableProfiles, Date.now(), timeframe) : null;
+  const builtinAutoOrder = buildAutoChartPlan(stock, null, Date.now(), timeframe).chartCandidates.filter(
     (p): p is 'eastmoney' | 'tencent' | 'yahoo' =>
       p === 'eastmoney' || p === 'tencent' || p === 'yahoo'
   );
 
-  let expectedReadProvider: MarketDataProviderId | undefined;
-  let readBucket = 'builtin-yahoo';
+  const primaryCacheTargets: Array<{ bucket: string; expectedProvider?: MarketDataProviderId }> = [];
   if (source === 'eastmoney') {
-    expectedReadProvider = 'eastmoney';
-    readBucket = 'builtin-eastmoney';
+    primaryCacheTargets.push({ bucket: 'builtin-eastmoney', expectedProvider: 'eastmoney' });
   } else if (source === 'yahoo') {
-    expectedReadProvider = 'yahoo';
-    readBucket = 'builtin-yahoo';
+    primaryCacheTargets.push({ bucket: 'builtin-yahoo', expectedProvider: 'yahoo' });
   } else if (source === 'custom') {
-    if (isKnownQuoteOnly) {
-      expectedReadProvider = builtinAutoOrder[0] || 'yahoo';
-      readBucket = getProviderCacheBucket(expectedReadProvider);
-    } else if (customConfigured) {
-      expectedReadProvider = customSummary.provider;
-      readBucket = `custom-${customSummary.provider}`;
+    if (fullCustomProfiles.length > 0) {
+      for (const p of fullCustomProfiles) {
+        primaryCacheTargets.push({
+          bucket: getProviderCacheBucket(p.provider, p.id),
+          expectedProvider: p.provider,
+        });
+      }
+    } else if (quoteOnlyCustomProfiles.length > 0 || (usableProfiles.length > 0 && customAllowFallback)) {
+      const bp = builtinAutoOrder[0] || 'yahoo';
+      primaryCacheTargets.push({ bucket: getProviderCacheBucket(bp), expectedProvider: bp });
     } else {
-      readBucket = 'custom';
+      primaryCacheTargets.push({ bucket: 'custom' });
     }
   } else if (source === 'auto') {
-    if (autoPlan?.customProvider && !autoPlan.enrichQuoteWithCustom) {
-      expectedReadProvider = autoPlan.customProvider;
-      readBucket = `custom-${autoPlan.customProvider}`;
+    if (autoPlan && autoPlan.customChartProfiles.length > 0) {
+      for (const p of autoPlan.customChartProfiles) {
+        primaryCacheTargets.push({
+          bucket: getProviderCacheBucket(p.provider, p.id),
+          expectedProvider: p.provider,
+        });
+      }
     } else {
-      expectedReadProvider = autoPlan?.chartCandidates[0] || builtinAutoOrder[0] || 'yahoo';
-      readBucket = getProviderCacheBucket(expectedReadProvider);
+      const bp =
+        (autoPlan?.chartCandidates.find(
+          (c): c is 'eastmoney' | 'tencent' | 'yahoo' =>
+            c === 'eastmoney' || c === 'tencent' || c === 'yahoo'
+        ) ??
+          builtinAutoOrder[0]) ||
+        'yahoo';
+      primaryCacheTargets.push({ bucket: getProviderCacheBucket(bp), expectedProvider: bp });
     }
   }
 
+  const checkedBuckets = new Set<string>();
   const readCacheWithFallback = (allowStale = false) => {
-    const primary = readCachedChart({
-      stockId: stock.id,
-      timeframe,
-      sourceBucket: readBucket,
-      expectedProvider: expectedReadProvider,
-      settings: cacheSettings,
-      allowStale,
-    });
-    if (primary) return primary;
+    for (const target of primaryCacheTargets) {
+      checkedBuckets.add(target.bucket);
+      const hit = readCachedChart({
+        stockId: stock.id,
+        timeframe,
+        sourceBucket: target.bucket,
+        expectedProvider: target.expectedProvider,
+        settings: cacheSettings,
+        allowStale,
+      });
+      if (hit) return hit;
+    }
+
     if (allowStale) {
       for (const bp of builtinAutoOrder) {
         const bBucket = getProviderCacheBucket(bp);
-        if (bBucket === readBucket) continue;
+        if (checkedBuckets.has(bBucket)) continue;
         const hit = readCachedChart({
           stockId: stock.id,
           timeframe,
@@ -1320,19 +1447,20 @@ export async function getChartData(
   if (cacheActive && !forceRefresh) {
     const cached = readCacheWithFallback(false);
     if (cached) {
-      const overlayCustomProvider =
-        (source === 'custom' && isKnownQuoteOnly && !isProviderInCooldown(customSummary.provider)) ||
-        (source === 'auto' &&
-          autoPlan?.enrichQuoteWithCustom &&
-          autoPlan.customProvider &&
-          !isProviderInCooldown(autoPlan.customProvider))
-          ? customSummary.provider
-          : undefined;
+      const overlayCandidates =
+        source === 'custom' && fullCustomProfiles.length === 0
+          ? quoteOnlyCustomProfiles
+          : source === 'auto' &&
+              autoPlan?.enrichQuoteWithCustom &&
+              autoPlan.customChartProfiles.length === 0
+            ? autoPlan.quoteOnlyProfiles
+            : [];
 
-      if (overlayCustomProvider) {
+      for (const qProf of overlayCandidates) {
+        if (isCustomProfileInCooldown(qProf)) continue;
         try {
-          const liveQ = await timedProviderCall(overlayCustomProvider, () =>
-            fetchCustomQuote(stock)
+          const liveQ = await timedCustomProfileCall(qProf, () =>
+            fetchCustomQuote(stock, undefined, qProf.id)
           );
           return {
             ...mergeLiveQuoteIntoChart(cached.response, liveQ),
@@ -1341,7 +1469,7 @@ export async function getChartData(
             cacheStale: false,
           };
         } catch {
-          // Serve cached response as-is when live quote overlay fails
+          // Try next healthy quote-only custom profile or fall back to cached response
         }
       }
 
@@ -1361,10 +1489,11 @@ export async function getChartData(
   const saveBaseChartToCache = (chart: StockChartResponse) => {
     if (!cacheActive || chart.candles.length === 0) return;
     const baseProv = chart.historyProvider ?? chart.provider;
+    const bucketProfileId = chart.historyProvider ? undefined : chart.customProfileId;
     writeCachedChart({
       stockId: stock.id,
       timeframe,
-      sourceBucket: getProviderCacheBucket(baseProv),
+      sourceBucket: getProviderCacheBucket(baseProv, bucketProfileId),
       response: chart,
       settings: cacheSettings,
     });
@@ -1372,64 +1501,86 @@ export async function getChartData(
 
   const fetchLive = async (): Promise<StockChartResponse> => {
     if (source === 'custom') {
-      try {
-        const res = await timedProviderCall(customSummary.provider, () =>
-          fetchCustomChart(stock, timeframe)
-        );
-        saveBaseChartToCache(res);
-        return res;
-      } catch (err) {
-        if (err instanceof HistoryUnsupportedError || isEntitlementRestrictionError(err)) {
-          const liveQuote =
-            err instanceof HistoryUnsupportedError ? err.liveQuote : undefined;
-          if (liveQuote) {
-            recordProviderSuccess(customSummary.provider, 120);
-          }
-          const builtinChart = await fetchBuiltinChartData(
-            stock,
-            timeframe,
-            'auto',
-            builtinAutoOrder
+      let capturedLiveQuote: StockQuote | undefined;
+      let lastErr: unknown;
+
+      for (const prof of customTargetProfiles) {
+        try {
+          const res = await timedCustomProfileCall(prof, () =>
+            fetchCustomChart(stock, timeframe, undefined, prof.id)
           );
-          saveBaseChartToCache(builtinChart);
-          return liveQuote
-            ? mergeLiveQuoteIntoChart(builtinChart, liveQuote)
-            : builtinChart;
+          saveBaseChartToCache(res);
+          return res;
+        } catch (err) {
+          if (err instanceof HistoryUnsupportedError || isEntitlementRestrictionError(err)) {
+            if (err instanceof HistoryUnsupportedError && err.liveQuote && !capturedLiveQuote) {
+              capturedLiveQuote = err.liveQuote;
+              recordProviderSuccess(getCustomProfileHealthKey(prof), 120);
+            }
+            continue;
+          }
+          lastErr = err;
         }
-        if (!shouldFallbackOnCustomError()) throw err;
-        const fallbackChart = await fetchBuiltinChartData(stock, timeframe, 'auto');
-        saveBaseChartToCache(fallbackChart);
-        return fallbackChart;
       }
+
+      if (capturedLiveQuote) {
+        const builtinChart = await fetchBuiltinChartData(
+          stock,
+          timeframe,
+          'auto',
+          builtinAutoOrder
+        );
+        saveBaseChartToCache(builtinChart);
+        return mergeLiveQuoteIntoChart(builtinChart, capturedLiveQuote);
+      }
+
+      if (orderedCustomProfiles.length === 0) {
+        try {
+          const res = await fetchCustomChart(stock, timeframe);
+          saveBaseChartToCache(res);
+          return res;
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+
+      if (!customAllowFallback) {
+        throw lastErr instanceof Error
+          ? lastErr
+          : new Error(`Failed to fetch chart data for ${stock.symbol}`);
+      }
+      const fallbackChart = await fetchBuiltinChartData(stock, timeframe, 'auto', builtinAutoOrder);
+      saveBaseChartToCache(fallbackChart);
+      return fallbackChart;
     }
 
     if (source === 'auto') {
-      const plan = autoPlan ?? buildAutoChartPlan(stock, customSummary);
+      const plan = autoPlan ?? buildAutoChartPlan(stock, usableProfiles);
       let baseChart: StockChartResponse | null = null;
       let capturedLiveQuote: StockQuote | undefined;
       let lastErr: unknown;
 
-      for (const candidate of plan.chartCandidates) {
-        if (candidate === 'eastmoney' || candidate === 'tencent' || candidate === 'yahoo') {
-          if (candidate === 'eastmoney' && !stock.eastmoneySecid) continue;
-          if (candidate === 'tencent' && !formatTencentSymbol(stock)) continue;
+      for (const step of plan.steps) {
+        if (step.kind === 'builtin') {
+          if (step.provider === 'eastmoney' && !stock.eastmoneySecid) continue;
+          if (step.provider === 'tencent' && !formatTencentSymbol(stock)) continue;
           try {
-            baseChart = await trySingleBuiltinChart(candidate, stock, timeframe, true);
+            baseChart = await trySingleBuiltinChart(step.provider, stock, timeframe, true);
             break;
           } catch (err) {
             lastErr = err;
           }
         } else {
           try {
-            baseChart = await timedProviderCall(candidate, () =>
-              fetchCustomChart(stock, timeframe)
+            baseChart = await timedCustomProfileCall(step.profile, () =>
+              fetchCustomChart(stock, timeframe, undefined, step.profile.id)
             );
             break;
           } catch (err) {
             if (err instanceof HistoryUnsupportedError || isEntitlementRestrictionError(err)) {
-              if (err instanceof HistoryUnsupportedError && err.liveQuote) {
+              if (err instanceof HistoryUnsupportedError && err.liveQuote && !capturedLiveQuote) {
                 capturedLiveQuote = err.liveQuote;
-                recordProviderSuccess(candidate, 120);
+                recordProviderSuccess(getCustomProfileHealthKey(step.profile), 120);
               }
               continue;
             }
@@ -1450,18 +1601,17 @@ export async function getChartData(
         return mergeLiveQuoteIntoChart(baseChart, capturedLiveQuote);
       }
 
-      if (
-        plan.enrichQuoteWithCustom &&
-        plan.customProvider &&
-        !isProviderInCooldown(plan.customProvider)
-      ) {
-        try {
-          const liveQ = await timedProviderCall(plan.customProvider, () =>
-            fetchCustomQuote(stock)
-          );
-          return mergeLiveQuoteIntoChart(baseChart, liveQ);
-        } catch {
-          // Cleanly return built-in chart if custom live quote fails
+      if (!baseChart.customProfileId && plan.enrichQuoteWithCustom && plan.quoteOnlyProfiles.length > 0) {
+        for (const qProf of plan.quoteOnlyProfiles) {
+          if (isCustomProfileInCooldown(qProf)) continue;
+          try {
+            const liveQ = await timedCustomProfileCall(qProf, () =>
+              fetchCustomQuote(stock, undefined, qProf.id)
+            );
+            return mergeLiveQuoteIntoChart(baseChart, liveQ);
+          } catch {
+            // Try next quote-only profile or return built-in chart cleanly
+          }
         }
       }
 
@@ -1504,8 +1654,7 @@ export async function getQuote(
   stock: StockIdentifier,
   source: DataSourceMode = 'auto'
 ): Promise<StockQuote> {
-  const customSummary = readCustomApiSummary();
-  const customConfigured = isCustomApiConfigured(customSummary);
+  const usableProfiles = getOrderedUsableCustomProfiles();
 
   const tryBuiltinProvider = async (
     p: 'eastmoney' | 'tencent' | 'yahoo'
@@ -1523,13 +1672,38 @@ export async function getQuote(
   };
 
   if (source === 'custom') {
-    try {
-      return await timedProviderCall(customSummary.provider, () => fetchCustomQuote(stock));
-    } catch (err) {
-      if (!shouldFallbackOnCustomError()) throw err;
+    const orderedProfiles = orderProfilesByHealth(usableProfiles);
+    const compatible = filterCompatibleCustomProfiles(orderedProfiles, stock);
+    const allowBuiltinFallback =
+      orderedProfiles.length === 0
+        ? shouldFallbackOnCustomError()
+        : orderedProfiles.some((p) => shouldFallbackOnCustomError(p.id));
+    const targetProfiles =
+      compatible.length > 0 || allowBuiltinFallback ? compatible : orderedProfiles;
+
+    let lastErr: unknown;
+    for (const prof of targetProfiles) {
+      try {
+        return await timedCustomProfileCall(prof, () =>
+          fetchCustomQuote(stock, undefined, prof.id)
+        );
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    if (orderedProfiles.length === 0) {
+      try {
+        return await fetchCustomQuote(stock);
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    if (!allowBuiltinFallback) {
+      throw lastErr instanceof Error
+        ? lastErr
+        : new Error(`Failed to fetch quote for ${stock.symbol}`);
     }
     const fallbackPlan = buildAutoQuotePlan(stock, null);
-    let lastErr: unknown;
     for (const p of fallbackPlan) {
       if (p === 'eastmoney' && !stock.eastmoneySecid) continue;
       if (p === 'tencent' && !formatTencentSymbol(stock)) continue;
@@ -1541,7 +1715,9 @@ export async function getQuote(
         }
       }
     }
-    throw lastErr instanceof Error ? lastErr : new Error(`Failed to fetch quote for ${stock.symbol}`);
+    throw lastErr instanceof Error
+      ? lastErr
+      : new Error(`Failed to fetch quote for ${stock.symbol}`);
   }
 
   if (source === 'eastmoney') {
@@ -1581,20 +1757,22 @@ export async function getQuote(
   }
 
   // Smart Auto Quote Routing
-  const plan = buildAutoQuotePlan(stock, customConfigured ? customSummary : null);
+  const steps = buildAutoQuoteProfilePlan(stock, usableProfiles);
   let lastErr: unknown;
-  for (const p of plan) {
-    if (p === 'eastmoney' || p === 'tencent' || p === 'yahoo') {
-      if (p === 'eastmoney' && !stock.eastmoneySecid) continue;
-      if (p === 'tencent' && !formatTencentSymbol(stock)) continue;
+  for (const step of steps) {
+    if (step.kind === 'builtin') {
+      if (step.provider === 'eastmoney' && !stock.eastmoneySecid) continue;
+      if (step.provider === 'tencent' && !formatTencentSymbol(stock)) continue;
       try {
-        return await tryBuiltinProvider(p);
+        return await tryBuiltinProvider(step.provider);
       } catch (err) {
         lastErr = err;
       }
     } else {
       try {
-        return await timedProviderCall(p, () => fetchCustomQuote(stock));
+        return await timedCustomProfileCall(step.profile, () =>
+          fetchCustomQuote(stock, undefined, step.profile.id)
+        );
       } catch (err) {
         lastErr = err;
       }
@@ -1614,18 +1792,32 @@ export async function getBatchQuotes(
   const quotes: Record<string, StockQuote> = {};
   if (stocks.length === 0) return quotes;
 
-  const customSummary = readCustomApiSummary();
-  const customReady = isCustomApiConfigured(customSummary) && !isProviderInCooldown(customSummary.provider);
+  const usableProfiles = getOrderedUsableCustomProfiles();
 
   let pendingStocks = stocks;
   if (source === 'custom') {
-    const startedAt = Date.now();
-    const customQuotes = await fetchCustomBatchQuotes(stocks);
-    if (Object.keys(customQuotes).length > 0) {
-      recordProviderSuccess(customSummary.provider, Date.now() - startedAt);
+    const orderedProfiles = orderProfilesByHealth(usableProfiles);
+    const allowBuiltinFallback =
+      orderedProfiles.length === 0
+        ? shouldFallbackOnCustomError()
+        : orderedProfiles.some((p) => shouldFallbackOnCustomError(p.id));
+    for (const prof of orderedProfiles) {
+      if (!stocks.some((s) => !quotes[s.id])) break;
+      const missing = stocks.filter(
+        (s) =>
+          !quotes[s.id] &&
+          (!allowBuiltinFallback || filterCompatibleCustomProfiles([prof], s).length > 0)
+      );
+      if (missing.length === 0) continue;
+      const startedAt = Date.now();
+      const customQuotes = await fetchCustomBatchQuotes(missing, undefined, prof.id);
+      if (Object.keys(customQuotes).length > 0) {
+        recordProviderSuccess(getCustomProfileHealthKey(prof), Date.now() - startedAt);
+      }
+      Object.assign(quotes, customQuotes);
     }
-    Object.assign(quotes, customQuotes);
-    if (!shouldFallbackOnCustomError()) {
+
+    if (!allowBuiltinFallback) {
       return quotes;
     }
     pendingStocks = stocks.filter((s) => !quotes[s.id]);
@@ -1713,23 +1905,27 @@ export async function getBatchQuotes(
   }
 
   const stillAfterTc = remaining.filter((s) => !quotes[s.id]);
+  const triedCustomProfileIds = new Set<string>();
 
-  // In auto mode, optionally enrich remaining US stocks from generous quota-safe custom providers
-  if (
-    source === 'auto' &&
-    stillAfterTc.length > 0 &&
-    customReady &&
-    (customSummary.provider === 'finnhub' || customSummary.provider === 'custom-http')
-  ) {
-    const customTargets = stillAfterTc
-      .filter((s) => s.market === 'US' || customSummary.provider === 'custom-http')
-      .slice(0, 6);
-    if (customTargets.length > 0) {
+  // In auto mode, optionally enrich remaining US / custom-supported stocks from quota-safe custom profiles
+  if (source === 'auto' && stillAfterTc.length > 0) {
+    const enrichProfiles = orderProfilesByHealth(usableProfiles).filter(
+      (p) =>
+        !isCustomProfileInCooldown(p) &&
+        (p.provider === 'finnhub' || p.provider === 'custom-http')
+    );
+
+    for (const prof of enrichProfiles) {
+      triedCustomProfileIds.add(prof.id);
+      const customTargets = stillAfterTc
+        .filter((s) => !quotes[s.id] && filterCompatibleCustomProfiles([prof], s).length > 0)
+        .slice(0, 6);
+      if (customTargets.length === 0) continue;
       await Promise.allSettled(
         customTargets.map(async (st) => {
           try {
-            quotes[st.id] = await timedProviderCall(customSummary.provider, () =>
-              fetchCustomQuote(st)
+            quotes[st.id] = await timedCustomProfileCall(prof, () =>
+              fetchCustomQuote(st, undefined, prof.id)
             );
           } catch {
             // keep in remaining
@@ -1742,42 +1938,112 @@ export async function getBatchQuotes(
   const stillRemaining = stillAfterTc.filter((s) => !quotes[s.id]);
   const yahooCooled = isProviderInCooldown('yahoo');
 
-  // 2. Fallback / Yahoo stocks fetched concurrently (skipped if Yahoo is in auto cooldown)
-  if (stillRemaining.length > 0 && (source === 'yahoo' || !yahooCooled)) {
-    await Promise.allSettled(
-      stillRemaining.map(async (s) => {
+  // 2. Fallback / Yahoo stocks fetched concurrently (or backup custom profiles + single recovery probe when Yahoo is cooled)
+  if (stillRemaining.length > 0) {
+    if (source === 'auto' && yahooCooled) {
+      const backupProfiles = orderProfilesByHealth(usableProfiles).filter(
+        (p) => !triedCustomProfileIds.has(p.id) && !isCustomProfileInCooldown(p)
+      );
+      for (const prof of backupProfiles) {
+        const backupTargets = stillRemaining
+          .filter((s) => !quotes[s.id] && filterCompatibleCustomProfiles([prof], s).length > 0)
+          .slice(0, 4);
+        if (backupTargets.length === 0) continue;
+        await Promise.allSettled(
+          backupTargets.map(async (st) => {
+            try {
+              quotes[st.id] = await timedCustomProfileCall(prof, () =>
+                fetchCustomQuote(st, undefined, prof.id)
+              );
+            } catch {
+              // keep for single Yahoo recovery probe
+            }
+          })
+        );
+      }
+
+      const unserved = stillRemaining.filter((s) => !quotes[s.id]);
+      if (unserved.length > 0) {
+        let recovered = false;
         try {
-          quotes[s.id] = await timedProviderCall('yahoo', async () => {
-            const result = await fetchYahooChartRaw(s.yahooSymbol, '5d', '1h');
-            return parseYahooResult(s, result, '5D', true).quote;
+          quotes[unserved[0].id] = await timedProviderCall('yahoo', async () => {
+            const result = await fetchYahooChartRaw(unserved[0].yahooSymbol, '5d', '1h');
+            return parseYahooResult(unserved[0], result, '5D', true).quote;
           });
+          recovered = true;
         } catch {
-          // ignore individual failure
+          // Yahoo still unhealthy; avoid concurrent blast of remaining symbols
         }
-      })
-    );
+        if (recovered && unserved.length > 1) {
+          await Promise.allSettled(
+            unserved.slice(1).map(async (s) => {
+              try {
+                quotes[s.id] = await timedProviderCall('yahoo', async () => {
+                  const result = await fetchYahooChartRaw(s.yahooSymbol, '5d', '1h');
+                  return parseYahooResult(s, result, '5D', true).quote;
+                });
+              } catch {
+                // ignore individual failure
+              }
+            })
+          );
+        }
+      }
+    } else if (source === 'yahoo' || !yahooCooled) {
+      await Promise.allSettled(
+        stillRemaining.map(async (s) => {
+          try {
+            quotes[s.id] = await timedProviderCall('yahoo', async () => {
+              const result = await fetchYahooChartRaw(s.yahooSymbol, '5d', '1h');
+              return parseYahooResult(s, result, '5D', true).quote;
+            });
+          } catch {
+            // ignore individual failure
+          }
+        })
+      );
+    }
   }
 
-  // 3. Lightweight sparkline hydration for stocks missing sparkline (only for Yahoo or healthy Auto mode)
+  // 3. In-memory sparkline cache & lightweight hydration (never trips main Yahoo circuit breaker)
+  const nowMs = Date.now();
+  for (const s of pendingStocks) {
+    const q = quotes[s.id];
+    if (!q) continue;
+    if (q.sparkline && q.sparkline.length >= 2) {
+      sparklineCache.set(s.id, { ts: nowMs, points: q.sparkline });
+    } else if (includeSparkline) {
+      const cachedSpark = sparklineCache.get(s.id);
+      if (cachedSpark && nowMs - cachedSpark.ts < SPARKLINE_CACHE_TTL_MS) {
+        q.sparkline = cachedSpark.points;
+      }
+    }
+  }
+
   const allowYahooSparkline =
-    source === 'yahoo' || (source === 'auto' && !isProviderInCooldown('yahoo'));
+    source === 'yahoo' ||
+    (source === 'auto' &&
+      !isProviderInCooldown('yahoo') &&
+      (getProviderEmaLatency('yahoo') ?? 0) < 2500);
   if (includeSparkline && allowYahooSparkline) {
     const needSpark = pendingStocks
       .filter((s) => quotes[s.id] && !quotes[s.id].sparkline?.length)
-      .slice(0, 12);
+      .slice(0, 4);
     await Promise.allSettled(
       needSpark.map(async (s) => {
         try {
-          const closes = await timedProviderCall('yahoo', async () => {
-            const result = await fetchYahooChartRaw(s.yahooSymbol, '5d', '60m');
-            const rawCloses: Array<number | null> = result.indicators?.quote?.[0]?.close || [];
-            return rawCloses.filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
-          });
+          const result = await fetchYahooChartRaw(s.yahooSymbol, '5d', '60m');
+          const rawCloses: Array<number | null> = result.indicators?.quote?.[0]?.close || [];
+          const closes = rawCloses.filter(
+            (v): v is number => typeof v === 'number' && Number.isFinite(v)
+          );
           if (closes.length >= 2) {
-            quotes[s.id].sparkline = closes.slice(-24);
+            const pts = closes.slice(-24);
+            quotes[s.id].sparkline = pts;
+            sparklineCache.set(s.id, { ts: Date.now(), points: pts });
           }
         } catch {
-          // Optional sparkline
+          // Optional sparkline must not penalize main Yahoo circuit breaker
         }
       })
     );
@@ -1929,7 +2195,7 @@ export async function getStockNews(
 let cachedFx: { ts: number; rates: Record<string, number> } | null = null;
 
 export async function getFxRatesToUSD(): Promise<Record<string, number>> {
-  if (cachedFx && Date.now() - cachedFx.ts < 5 * 60 * 1000) {
+  if (cachedFx && (isProviderInCooldown('yahoo') || Date.now() - cachedFx.ts < 5 * 60 * 1000)) {
     return cachedFx.rates;
   }
 

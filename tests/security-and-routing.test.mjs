@@ -356,10 +356,329 @@ test('security/customApi: unsaved testCustomApiConnection probe does not overwri
   } finally {
     globalThis.fetch = prevFetch;
     sourceRouter.resetProviderHealth();
-    customApiService.saveCustomApiSettings({
-      provider: 'finnhub',
-      clearApiKey: true,
+    storage.writeCustomApiStore({ schemaVersion: 2, activeProfileId: null, profiles: [] });
+  }
+});
+
+test('customApi v2: legacy v1 migration, max 3 profile cap, priority/toggle/delete, and failover isolation', async () => {
+  sourceRouter.resetProviderHealth();
+  const prevFetch = globalThis.fetch;
+  const storePath = path.join(storage.getActiveStoreDir(), 'custom-market-api.json');
+
+  try {
+    // 1. Legacy v1 single-object migration
+    fs.mkdirSync(path.dirname(storePath), { recursive: true });
+    fs.writeFileSync(
+      storePath,
+      JSON.stringify({
+        provider: 'twelvedata',
+        authMode: 'query',
+        authHeaderName: 'X-API-Key',
+        authQueryParam: 'apikey',
+        fallbackToBuiltin: true,
+        hasApiKey: true,
+        maskedApiKey: '••••v199',
+        encryptedApiKeyBase64: storage.encryptApiKeyString('legacy_v1_secret_99'),
+        historyCapability: 'full',
+      }),
+      'utf-8'
+    );
+
+    const migrated = storage.readCustomApiCollection();
+    assert.equal(migrated.maxProfiles, 3);
+    assert.equal(migrated.profiles.length, 1);
+    assert.equal(migrated.activeProfileId, 'capi_default');
+    assert.equal(migrated.profiles[0].name, 'Twelve Data');
+    assert.equal(migrated.profiles[0].enabled, true);
+    assert.equal(migrated.profiles[0].hasApiKey, true);
+    assert.equal(storage.readCustomApiSummary().id, 'capi_default');
+    assert.equal(
+      storage.readCustomApiProfileDecryptedById('capi_default')?.apiKey,
+      'legacy_v1_secret_99'
+    );
+
+    // 2. Add up to 3 profiles + enforce cap of 3 + priority/toggle/delete
+    storage.writeCustomApiStore({ schemaVersion: 2, activeProfileId: null, profiles: [] });
+
+    const c1 = customApiService.saveCustomApiProfile({
+      provider: 'twelvedata',
+      apiKey: 'td_key_primary_1111',
       fallbackToBuiltin: true,
     });
+    assert.equal(c1.profiles.length, 1);
+    assert.equal(c1.profiles[0].name, 'Twelve Data');
+    const p1 = c1.profiles[0];
+
+    const c2 = customApiService.saveCustomApiProfile({
+      provider: 'twelvedata',
+      apiKey: 'td_key_backup_2222',
+      fallbackToBuiltin: true,
+    });
+    assert.equal(c2.profiles.length, 2);
+    const p2 = c2.profiles.find((p) => p.id !== p1.id);
+    assert.ok(p2, 'Expected second profile');
+    assert.equal(p2.name, 'Twelve Data #2');
+
+    const c3 = customApiService.saveCustomApiProfile({
+      name: 'Finnhub Quote',
+      provider: 'finnhub',
+      apiKey: 'fh_key_quote_3333',
+      fallbackToBuiltin: true,
+    });
+    assert.equal(c3.profiles.length, 3);
+    const p3 = c3.profiles.find((p) => p.id !== p1.id && p.id !== p2.id);
+    assert.ok(p3, 'Expected third profile');
+
+    // Reject 4th profile
+    assert.throws(
+      () =>
+        customApiService.saveCustomApiProfile({
+          provider: 'polygon',
+          apiKey: 'poly_key_4444',
+        }),
+      /Maximum 3/i
+    );
+
+    // Set primary & reorder
+    const afterSetPrimary = customApiService.setActiveCustomApiProfile(p2.id);
+    assert.equal(afterSetPrimary.activeProfileId, p2.id);
+    assert.equal(afterSetPrimary.profiles[0].id, p2.id);
+
+    const afterReorder = customApiService.reorderCustomApiProfiles([p3.id, p1.id, p2.id]);
+    assert.deepEqual(
+      afterReorder.profiles.map((p) => p.id),
+      [p3.id, p1.id, p2.id]
+    );
+    assert.equal(afterReorder.activeProfileId, p3.id);
+
+    // Pausing p1 without re-sending apiKey keeps hasApiKey intact
+    const afterPause = customApiService.saveCustomApiProfile({
+      id: p1.id,
+      name: p1.name,
+      enabled: false,
+      provider: p1.provider,
+      fallbackToBuiltin: true,
+    });
+    const pausedP1 = afterPause.profiles.find((p) => p.id === p1.id);
+    assert.equal(pausedP1?.enabled, false);
+    assert.equal(pausedP1?.hasApiKey, true);
+    assert.equal(storage.readCustomApiProfileDecryptedById(p1.id)?.apiKey, 'td_key_primary_1111');
+
+    // Deleting active profile reassigns activeProfileId cleanly
+    const afterDelete = customApiService.deleteCustomApiProfile(p3.id);
+    assert.equal(afterDelete.profiles.length, 2);
+    assert.equal(afterDelete.activeProfileId, afterDelete.profiles[0].id);
+
+    // 3. Per-profile health isolation & failover across two twelvedata profiles + quote-only finnhub
+    sourceRouter.resetProviderHealth();
+    const profA = { ...p1, enabled: true, historyCapability: 'full' };
+    const profB = { ...p2, enabled: true, historyCapability: 'full' };
+    const profC = { ...p3, enabled: true, historyCapability: 'quote-only' };
+    const usStock = {
+      id: 'US:AAPL',
+      symbol: 'AAPL',
+      yahooSymbol: 'AAPL',
+      name: 'Apple',
+      market: 'US',
+      exchange: 'NASDAQ',
+      currency: 'USD',
+    };
+
+    const keyA = sourceRouter.getCustomProfileHealthKey(profA);
+    sourceRouter.recordProviderFailure(keyA, new Error('HTTP 429 rate limit exceeded'), 50000);
+    assert.equal(sourceRouter.isCustomProfileInCooldown(profA, 50100), true);
+    assert.equal(sourceRouter.isCustomProfileInCooldown(profB, 50100), false);
+
+    const chartPlan = sourceRouter.buildAutoChartPlan(usStock, [profA, profB, profC], 50100);
+    assert.deepEqual(
+      chartPlan.customChartProfiles.map((p) => p.id),
+      [profB.id]
+    );
+    assert.deepEqual(
+      chartPlan.quoteOnlyProfiles.map((p) => p.id),
+      [profC.id]
+    );
+    assert.equal(chartPlan.enrichQuoteWithCustom, true);
+    assert.equal(chartPlan.steps[0].kind, 'custom');
+    assert.equal(chartPlan.steps[0].profile.id, profB.id);
+
+    const quotePlan = sourceRouter.buildAutoQuoteProfilePlan(usStock, [profA, profB, profC], 50100);
+    assert.deepEqual(
+      quotePlan.filter((s) => s.kind === 'custom').map((s) => s.profile.id),
+      [profB.id, profC.id]
+    );
+
+    const healthSnap = sourceRouter.getDataSourceHealthSnapshot([profA, profB, profC], 50100);
+    const snapA = healthSnap.find((e) => e.id === profA.id);
+    const snapB = healthSnap.find((e) => e.id === profB.id);
+    assert.equal(snapA?.healthy, false);
+    assert.equal(snapA?.inCooldown, true);
+    assert.equal(snapA?.label, profA.name);
+    assert.equal(snapB?.healthy, true);
+    assert.equal(snapB?.inCooldown, false);
+
+    // 4. Unsaved new-profile test probe without id or apiKey must NOT borrow any saved profile's key
+    let fetchedUrls = 0;
+    globalThis.fetch = async () => {
+      fetchedUrls++;
+      throw new Error('Should not perform HTTP call without API key');
+    };
+
+    const probeNoKey = await customApiService.testCustomApiConnection(
+      {
+        provider: 'twelvedata',
+        fallbackToBuiltin: true,
+      },
+      'AAPL'
+    );
+    assert.equal(probeNoKey.ok, false);
+    assert.equal(fetchedUrls, 0);
+    assert.match(probeNoKey.message, /API Key is required/i);
+  } finally {
+    globalThis.fetch = prevFetch;
+    sourceRouter.resetProviderHealth();
+    storage.writeCustomApiStore({ schemaVersion: 2, activeProfileId: null, profiles: [] });
+  }
+});
+
+test('smart auto hardening: not-found isolation, failure decay, latency recency, intraday Tencent demotion & index guard', () => {
+  sourceRouter.resetProviderHealth();
+  try {
+    // 1. Symbol-level not-found misses must not penalize provider health or trigger cooldown
+    assert.equal(
+      sourceRouter.classifyProviderError(new Error('HTTP 404 Not Found for DELISTED')),
+      'not-found'
+    );
+    assert.equal(
+      sourceRouter.classifyProviderError(new Error('Empty Eastmoney klines for 1.600519')),
+      'not-found'
+    );
+
+    const k1 = sourceRouter.recordProviderFailure(
+      'yahoo',
+      new Error('HTTP 404 Not Found for FOO'),
+      10_000
+    );
+    const k2 = sourceRouter.recordProviderFailure(
+      'yahoo',
+      new Error('No data found, symbol may be delisted'),
+      10_050
+    );
+    assert.equal(k1, 'not-found');
+    assert.equal(k2, 'not-found');
+    assert.equal(sourceRouter.isProviderInCooldown('yahoo', 10_100), false);
+    assert.equal(
+      sourceRouter.getDataSourceHealthSnapshot(null, 10_100).find((e) => e.provider === 'yahoo')
+        ?.consecutiveFailures,
+      0
+    );
+
+    // 2. Stale transient failures (>10 min apart) must decay instead of accumulating cooldown
+    sourceRouter.resetProviderHealth();
+    sourceRouter.recordProviderFailure('eastmoney', new Error('ECONNRESET timeout'), 10_000);
+    sourceRouter.recordProviderFailure(
+      'eastmoney',
+      new Error('ECONNRESET timeout'),
+      10_000 + 11 * 60 * 1000
+    );
+    assert.equal(
+      sourceRouter.isProviderInCooldown('eastmoney', 10_000 + 11 * 60 * 1000 + 50),
+      false
+    );
+
+    // Two transient failures closely spaced (50ms apart) still trigger cooldown
+    sourceRouter.recordProviderFailure(
+      'eastmoney',
+      new Error('ECONNRESET timeout'),
+      10_000 + 11 * 60 * 1000 + 50
+    );
+    assert.equal(
+      sourceRouter.isProviderInCooldown('eastmoney', 10_000 + 11 * 60 * 1000 + 100),
+      true
+    );
+
+    // 3. Yahoo latency tie-breaker self-heals after 5 minutes without stalling permanently
+    sourceRouter.resetProviderHealth();
+    const usStock = {
+      id: 'US:AAPL',
+      symbol: 'AAPL',
+      yahooSymbol: 'AAPL',
+      eastmoneySecid: '105.AAPL',
+      name: 'Apple Inc.',
+      market: 'US',
+      exchange: 'NASDAQ',
+      currency: 'USD',
+    };
+    sourceRouter.recordProviderSuccess('yahoo', 2500, 10_000);
+    sourceRouter.recordProviderSuccess('eastmoney', 200, 10_000);
+
+    const demotedPlan = sourceRouter.buildAutoChartPlan(usStock, null, 20_000);
+    assert.equal(demotedPlan.chartCandidates[0], 'eastmoney');
+
+    const healedPlan = sourceRouter.buildAutoChartPlan(usStock, null, 370_000);
+    assert.equal(healedPlan.chartCandidates[0], 'yahoo');
+
+    // 4. Intraday multi-bar timeframes (5D / 15m / 1H) prioritize Yahoo over daily-only Tencent
+    sourceRouter.resetProviderHealth();
+    const cnStock = {
+      id: 'SH:600519',
+      symbol: '600519',
+      yahooSymbol: '600519.SS',
+      eastmoneySecid: '1.600519',
+      name: 'Kweichow Moutai',
+      market: 'SH',
+      exchange: 'SSE',
+      currency: 'CNY',
+    };
+    const intradayPlan = sourceRouter.buildAutoChartPlan(cnStock, null, 10_000, '15m');
+    assert.deepEqual(intradayPlan.chartCandidates, ['eastmoney', 'yahoo', 'tencent']);
+
+    const dailyPlan = sourceRouter.buildAutoChartPlan(cnStock, null, 10_000, '1M');
+    assert.deepEqual(dailyPlan.chartCandidates, ['eastmoney', 'tencent', 'yahoo']);
+
+    // 5. Index symbol guard: skips non-REST custom APIs for indices while keeping custom-http
+    const spxIndex = {
+      id: 'US:SPX',
+      symbol: '^GSPC',
+      yahooSymbol: '^GSPC',
+      eastmoneySecid: '100.SPX',
+      name: 'S&P 500',
+      market: 'US',
+      exchange: 'SNP',
+      currency: 'USD',
+      assetType: 'INDEX',
+    };
+    const tdProfile = {
+      id: 'capi_td',
+      name: 'Twelve Data',
+      enabled: true,
+      provider: 'twelvedata',
+      authMode: 'query',
+      fallbackToBuiltin: true,
+      hasApiKey: true,
+      historyCapability: 'full',
+    };
+    const customHttpProfile = {
+      id: 'capi_http',
+      name: 'Custom Index REST',
+      enabled: true,
+      provider: 'custom-http',
+      chartUrlTemplate: 'https://api.example.com/chart?symbol={symbol}',
+      authMode: 'none',
+      fallbackToBuiltin: true,
+      hasApiKey: false,
+      historyCapability: 'full',
+    };
+    const indexPlan = sourceRouter.buildAutoChartPlan(
+      spxIndex,
+      [tdProfile, customHttpProfile],
+      10_000
+    );
+    assert.deepEqual(
+      indexPlan.customChartProfiles.map((p) => p.id),
+      ['capi_http']
+    );
+  } finally {
+    sourceRouter.resetProviderHealth();
   }
 });

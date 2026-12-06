@@ -186,7 +186,7 @@ export const App: React.FC = () => {
   const [storageInfo, setStorageInfo] = useState<StorageLocationInfo | null>(null);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({
     stage: 'idle',
-    currentVersion: '1.2.3',
+    currentVersion: '1.3.0',
   });
   const [activeCustomFormula, setActiveCustomFormula] = useState<string | null>(null);
   const [chartCacheMeta, setChartCacheMeta] = useState<{

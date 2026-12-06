@@ -61,6 +61,7 @@ import {
   changeStorageDirectory,
   getStorageLocationInfo,
   readAlerts,
+  readCustomApiCollection,
   readCustomApiSummary,
   readDrawings,
   readFavorites,
@@ -81,7 +82,15 @@ import {
   writeSettings,
   writeWindowState,
 } from './storage';
-import { saveCustomApiSettings, testCustomApiConnection } from './customApiService';
+import {
+  deleteCustomApiProfile,
+  listCustomApiProfiles,
+  reorderCustomApiProfiles,
+  saveCustomApiProfile,
+  saveCustomApiSettings,
+  setActiveCustomApiProfile,
+  testCustomApiConnection,
+} from './customApiService';
 import { clearHistoryCache, getHistoryCacheStats } from './historyCache';
 import { getDiagnosticLogInfo, logError, logInfo, readCombinedDiagnosticLogs } from './logger';
 import { resolvePlatformIconCandidates, syncLinuxAutostartFile } from './platformUtils';
@@ -1059,10 +1068,23 @@ function registerIpcHandlers(): void {
     return next;
   });
 
-  // Custom Stock Market Data API & Local Historical Cache IPC (v1.2)
+  // Custom Stock Market Data API & Local Historical Cache IPC (v1.2 / v1.3 multi-profile)
   ipcMain.handle('customApi:getConfig', async () => readCustomApiSummary());
   ipcMain.handle('customApi:saveConfig', async (_e, input: CustomStockApiConfigInput) =>
     saveCustomApiSettings(input)
+  );
+  ipcMain.handle('customApi:listProfiles', async () => listCustomApiProfiles());
+  ipcMain.handle('customApi:saveProfile', async (_e, input: CustomStockApiConfigInput) =>
+    saveCustomApiProfile(input)
+  );
+  ipcMain.handle('customApi:deleteProfile', async (_e, id: string) =>
+    deleteCustomApiProfile(id)
+  );
+  ipcMain.handle('customApi:setActiveProfile', async (_e, id: string) =>
+    setActiveCustomApiProfile(id)
+  );
+  ipcMain.handle('customApi:reorderProfiles', async (_e, orderedIds: string[]) =>
+    reorderCustomApiProfiles(orderedIds)
   );
   ipcMain.handle(
     'customApi:testConfig',
@@ -1076,7 +1098,7 @@ function registerIpcHandlers(): void {
     clearHistoryCache(readSettings().historyCacheEnabled !== false)
   );
   ipcMain.handle('dataSource:getHealth', async () =>
-    getDataSourceHealthSnapshot(readCustomApiSummary())
+    getDataSourceHealthSnapshot(readCustomApiCollection().profiles)
   );
   ipcMain.handle('diagnostics:getInfo', async () => getDiagnosticLogInfo());
   ipcMain.handle('diagnostics:openDir', async () => {
