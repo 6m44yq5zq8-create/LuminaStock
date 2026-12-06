@@ -155,7 +155,7 @@ export const WatchlistSidebar: React.FC<WatchlistSidebarProps> = ({
     <div className="h-full w-full flex flex-col gap-2.5 min-h-0">
       <GlassCard elevated className="flex flex-col flex-1 min-h-0 rounded-[22px] p-3 gap-2">
         {/* Watchlist Header */}
-        <div className="flex items-center justify-between gap-2 px-1">
+        <div data-tour="watchlist-views" className="flex items-center justify-between gap-2 px-1">
           <div className="flex items-center gap-2">
             <h2 className="text-[13px] font-semibold tracking-tight text-[var(--text-primary)]">
               {t.watchlist}

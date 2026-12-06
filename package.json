@@ -4,6 +4,14 @@
   "version": "1.0.0",
   "description": "Global Stock Market Desktop App — Free Multi-Market Quotes, 11 Chart Styles, Watchlist & Multi-Language",
   "author": "LuminaStock",
+  "homepage": "https://github.com/6m44yq5zq8-create/LuminaStock#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/6m44yq5zq8-create/LuminaStock.git"
+  },
+  "bugs": {
+    "url": "https://github.com/6m44yq5zq8-create/LuminaStock/issues"
+  },
   "main": "dist-electron/main.cjs",
   "scripts": {
     "dev:renderer": "vite",
@@ -55,7 +63,7 @@
     "publish": [
       {
         "provider": "github",
-        "owner": "your-github-username",
+        "owner": "6m44yq5zq8-create",
         "repo": "LuminaStock"
       }
     ],

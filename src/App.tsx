@@ -284,6 +284,9 @@ export const App: React.FC = () => {
         setSettings(loadedSettings);
         setStorageInfo(loadedStorageInfo);
         if (loadedSettings.onboardingCompleted === false) {
+          setViewMode('chart');
+          setIsChartExpanded(false);
+          if (window.innerWidth >= 1040) setSidebarOpen(true);
           setOnboardingOpen(true);
         }
         setChartStyle(loadedSettings.defaultChartStyle || 'candlestick');
@@ -375,6 +378,15 @@ export const App: React.FC = () => {
     await reloadUserDataFromStore();
     showToast(t.storageResetToast);
   }, [reloadUserDataFromStore, showToast, t.storageResetToast]);
+
+  const openOnboardingGuide = useCallback(() => {
+    setViewMode('chart');
+    setIsChartExpanded(false);
+    if (window.innerWidth >= 1040) {
+      setSidebarOpen(true);
+    }
+    setOnboardingOpen(true);
+  }, []);
 
   const handleFinishOnboarding = useCallback(() => {
     setOnboardingOpen(false);
@@ -1019,7 +1031,7 @@ export const App: React.FC = () => {
       },
       { id: 'settings', label: t.settings, run: () => setSettingsOpen(true) },
       { id: 'updates', label: t.checkForUpdates, run: () => setUpdateModalOpen(true) },
-      { id: 'guide', label: t.replayGuide, run: () => setOnboardingOpen(true) },
+      { id: 'guide', label: t.replayGuide, run: openOnboardingGuide },
     ],
     [
       t,
@@ -1028,6 +1040,7 @@ export const App: React.FC = () => {
       handleToggleMiniWidget,
       handleExportCsv,
       updateSettings,
+      openOnboardingGuide,
     ]
   );
 
@@ -1449,7 +1462,7 @@ export const App: React.FC = () => {
         onResetStorageFolder={handleResetStorageFolder}
         onReplayOnboarding={() => {
           setSettingsOpen(false);
-          setOnboardingOpen(true);
+          openOnboardingGuide();
         }}
         onExportBackup={handleExportBackup}
         onImportBackup={handleImportBackup}
@@ -1466,6 +1479,7 @@ export const App: React.FC = () => {
       <OnboardingModal
         open={onboardingOpen}
         settings={settings}
+        resolvedMode={resolvedMode}
         storageInfo={storageInfo}
         t={t}
         onUpdateSettings={updateSettings}

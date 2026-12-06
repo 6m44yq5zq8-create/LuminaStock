@@ -1006,6 +1006,17 @@ body,
   }
 }
 
+@keyframes spotlightRingPulse {
+  0%, 100% {
+    outline: 2px solid var(--accent);
+    outline-offset: 0px;
+  }
+  50% {
+    outline: 2px solid var(--accent-border);
+    outline-offset: 2px;
+  }
+}
+
 .animate-popover-in {
   animation: popoverEnter 0.17s var(--ease-spring) forwards;
 }
@@ -1094,6 +1105,28 @@ body,
     transform 0.26s var(--ease-spring);
 }
 
+.transition-spotlight {
+  transition:
+    top 0.36s var(--ease-spring),
+    left 0.36s var(--ease-spring),
+    width 0.36s var(--ease-spring),
+    height 0.36s var(--ease-spring),
+    border-radius 0.28s ease,
+    opacity 0.22s ease;
+}
+
+.transition-coachmark {
+  transition:
+    top 0.36s var(--ease-spring),
+    left 0.36s var(--ease-spring),
+    opacity 0.20s ease,
+    transform 0.24s var(--ease-spring);
+}
+
+.animate-spotlight-ring {
+  animation: spotlightRingPulse 2.4s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-popover-in,
   .animate-popover-out,
@@ -1114,6 +1147,9 @@ body,
   .animate-tick-up,
   .animate-tick-down,
   .animate-update-glow,
+  .animate-spotlight-ring,
+  .transition-spotlight,
+  .transition-coachmark,
   .transition-sidebar,
   .liquid-orb {
     animation-duration: 0.01ms !important;

@@ -260,6 +260,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       <div className="flex items-center gap-2 shrink-0">
         <button
           type="button"
+          data-tour="sidebar-toggle"
           onClick={onToggleSidebar}
           title={`${t.toggleSidebar} (Ctrl+B)`}
           className={`app-no-drag liquid-pill w-8 h-8 p-0 ${
@@ -281,7 +282,11 @@ export const TopBar: React.FC<TopBarProps> = ({
       </div>
 
       {/* Center Omnibar: Global Stock Search + `>` Command Palette */}
-      <div ref={searchBoxRef} className="app-no-drag relative flex-1 min-w-[160px] max-w-[520px] mx-1 sm:mx-2">
+      <div
+        ref={searchBoxRef}
+        data-tour="omnibar"
+        className="app-no-drag relative flex-1 min-w-[160px] max-w-[520px] mx-1 sm:mx-2"
+      >
         <div
           className={`flex items-center gap-2.5 px-3.5 py-1.5 rounded-full liquid-glass transition-all ${
             dropdownOpen ? 'border-[var(--accent-border)] bg-[var(--glass-bg-elevated)]' : ''
@@ -465,7 +470,8 @@ export const TopBar: React.FC<TopBarProps> = ({
 
       {/* Right Utility Controls + Native Window Controls */}
       <div className="app-no-drag flex items-center gap-1.5 shrink-0">
-        {/* Privacy Stealth Mode */}
+        <div data-tour="topbar-tools" className="flex items-center gap-1.5">
+          {/* Privacy Stealth Mode */}
         <button
           type="button"
           onClick={onTogglePrivacy}
@@ -655,6 +661,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         >
           <Settings className="w-3.5 h-3.5 transition-transform duration-300 group-hover:rotate-45" />
         </button>
+        </div>
 
         <div className="w-px h-4 glass-divider mx-1" />
 

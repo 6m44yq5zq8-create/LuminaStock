@@ -899,7 +899,7 @@ export const StockChart: React.FC<StockChartProps> = ({
       className="flex flex-col flex-1 min-h-0 rounded-[22px] p-3.5 gap-2.5 overflow-hidden"
     >
       {/* Top Controls Row */}
-      <div className="flex flex-wrap items-center justify-between gap-2 z-20">
+      <div data-tour="chart-tools" className="flex flex-wrap items-center justify-between gap-2 z-20">
         {/* Timeframe Pill Strip */}
         <div className="flex items-center gap-0.5 p-1 rounded-full glass-tile overflow-x-auto no-scrollbar max-w-full">
           {TIMEFRAMES.map((tf) => (

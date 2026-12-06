@@ -86,6 +86,7 @@ let isQuitting = false;
 let hasShownTrayHint = false;
 let bgMonitorTimer: NodeJS.Timeout | null = null;
 let latestQuotesCache: Record<string, StockQuote> = {};
+let notifiedUpdateVersion: string | null = null;
 
 // Single-instance lock so re-opening exe restores existing silent background process
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
@@ -901,7 +902,17 @@ app.whenReady().then(() => {
   setTimeout(() => {
     const latestSettings = readSettings();
     if (latestSettings.autoCheckUpdates !== false && resolveConfiguredGithubRepo()) {
-      checkForUpdates().catch(() => {});
+      checkForUpdates()
+        .then((st) => {
+          if (st.stage === 'available' && st.latestVersion && notifiedUpdateVersion !== st.latestVersion) {
+            notifiedUpdateVersion = st.latestVersion;
+            showDesktopNotification(
+              `LuminaStock v${st.latestVersion}`,
+              'A new update is ready to download.'
+            );
+          }
+        })
+        .catch(() => {});
     }
   }, 8000);
 

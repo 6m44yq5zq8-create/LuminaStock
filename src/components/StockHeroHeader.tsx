@@ -131,7 +131,11 @@ export const StockHeroHeader: React.FC<StockHeroHeaderProps> = ({
   }, [position, quote]);
 
   return (
-    <GlassCard elevated className="rounded-[20px] px-3.5 py-2.5 flex flex-col gap-2 shrink-0">
+    <GlassCard
+      elevated
+      data-tour="stock-hero"
+      className="rounded-[20px] px-3.5 py-2.5 flex flex-col gap-2 shrink-0"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2 relative z-10">
         {/* Left: Symbol + Name + Session + Price + Delta */}
         <div

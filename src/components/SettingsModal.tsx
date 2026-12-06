@@ -356,7 +356,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               v{updateStatus?.currentVersion || '1.0.0'}
             </span>
             {updateStatus?.stage === 'up-to-date' && (
-              <span className="text-[10px] font-medium text-emerald-500">{t.upToDate}</span>
+              <span className="text-[10px] font-medium text-emerald-500 animate-fade-scale">
+                {t.upToDate}
+              </span>
             )}
           </div>
 
@@ -404,6 +406,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {updateStatus?.stage === 'unconfigured' && (
           <div className="text-[11px] text-[var(--text-muted)] px-0.5">{t.updateUnconfigured}</div>
+        )}
+        {updateStatus?.stage === 'error' && updateStatus.error && (
+          <div className="text-[11px] text-red-500 px-0.5 animate-fade-scale">
+            {updateStatus.error}
+          </div>
         )}
       </section>
 

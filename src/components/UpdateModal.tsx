@@ -209,6 +209,18 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({ open, status, t, onClo
             </button>
           )}
 
+          {isAvailable && !status.downloadUrl && status.releaseUrl && (
+            <button
+              type="button"
+              onClick={() => api.openExternalUrl(status.releaseUrl!)}
+              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-all hover:brightness-110"
+              style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>{t.viewOnGithub}</span>
+            </button>
+          )}
+
           {isDownloaded && (
             <button
               type="button"
