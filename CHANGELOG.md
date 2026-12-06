@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.3.0 (2026-12-06)
+
+### Multi-Profile Custom Stock API & Priority Failover / 多自定义行情 API 配置（最多 3 个）与智能故障切换
+- **Up to 3 Encrypted Custom API Profiles (`shared/types.ts`, `electron/storage.ts`, `electron/customApiService.ts`)**: Upgraded `custom-market-api.json` to schema v2 supporting up to 3 independent API profiles (`MAX_CUSTOM_API_PROFILES = 3`) with automatic in-memory migration of legacy v1 single-profile configs, unique auto-disambiguated names, individual OS-encrypted API keys, and active/paused toggles.
+- **Per-Profile Circuit Breakers, Priority Failover & Cache Isolation (`electron/sourceRouter.ts`, `electron/stockService.ts`)**: Isolated circuit-breaker health tracking (`custom:<id>`), K-line cache buckets (`custom-<provider>-<id>`), and priority ordering across Smart Auto and Custom API modes (with automatic failover across backup profiles and quote-only live price overlay before built-in fallback).
+- **Smart Auto Routing Hardening (`electron/sourceRouter.ts`, `electron/stockService.ts`)**: Added symbol-level `'not-found'` error classification (isolating misses/HTTP 404 from provider cooldowns), 10-minute failure decay, 5-minute Yahoo latency tie-breaker recency self-healing, timeframe-aware `5D`/`15m`/`1H` Tencent demotion, equity/index guard for non-REST custom APIs, decoupled non-blocking Eastmoney valuation enrichment, 10-minute in-memory sparkline caching (capped at 4 uncached hydrates/tick), and single-probe cooled Yahoo recovery.
+- **Unified Multi-Profile Management UI (`src/components/SettingsModal.tsx`, `src/components/StockHeroHeader.tsx`, `src/i18n/marketApi.ts`)**: Added profile list with `#1 Primary` / `#2`–`#3 Backup` badges, priority promotion/reordering, enable/pause switches, deletion action, `+ Add API` cap enforcement across all 10 UI locales, and custom profile label tooltips in the stock header badge.
+
 ## v1.2.3 (2026-12-06)
 
 ### Responsive Window Adaptation & Resizable Splitter / 全平台窗口尺寸适配与可调侧栏分栏

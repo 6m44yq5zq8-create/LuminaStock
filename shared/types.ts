@@ -126,6 +126,7 @@ export interface StockQuote extends StockIdentifier {
   fiftyTwoWeekLow?: number;
   timestamp: number;
   provider: MarketDataProviderId;
+  providerLabel?: string;
   sparkline?: number[];
   fromCache?: boolean;
 }
@@ -147,6 +148,7 @@ export interface StockChartResponse {
   candles: CandlePoint[];
   provider: MarketDataProviderId;
   historyProvider?: MarketDataProviderId;
+  customProfileId?: string;
   hybridMerged?: boolean;
   isIntraday: boolean;
   fromCache?: boolean;
@@ -314,7 +316,12 @@ export interface AppSettings {
   splitPanes?: SplitPaneConfig[];
 }
 
+export const MAX_CUSTOM_API_PROFILES = 3;
+
 export interface CustomStockApiConfigSummary {
+  id: string;
+  name: string;
+  enabled: boolean;
   provider: CustomStockApiProvider;
   baseUrl?: string;
   quoteUrlTemplate?: string;
@@ -333,6 +340,9 @@ export interface CustomStockApiConfigSummary {
 }
 
 export interface CustomStockApiConfigInput {
+  id?: string;
+  name?: string;
+  enabled?: boolean;
   provider: CustomStockApiProvider;
   apiKey?: string;
   clearApiKey?: boolean;
@@ -344,6 +354,12 @@ export interface CustomStockApiConfigInput {
   authHeaderName?: string;
   authQueryParam?: string;
   fallbackToBuiltin?: boolean;
+}
+
+export interface CustomStockApiCollection {
+  activeProfileId: string | null;
+  profiles: CustomStockApiConfigSummary[];
+  maxProfiles: number;
 }
 
 export interface CustomStockApiTestResult {
@@ -358,6 +374,8 @@ export interface CustomStockApiTestResult {
 }
 
 export interface DataSourceHealthEntry {
+  id?: string;
+  label?: string;
   provider: MarketDataProviderId;
   healthy: boolean;
   inCooldown: boolean;
@@ -485,9 +503,14 @@ export interface ElectronStockAPI {
   }>;
   resetStorageLocation: () => Promise<StorageLocationInfo>;
 
-  // Custom Stock Market Data API & Local Historical Cache (v1.2)
+  // Custom Stock Market Data API & Local Historical Cache (v1.2 / v1.3 multi-profile)
   getCustomApiConfig: () => Promise<CustomStockApiConfigSummary>;
   saveCustomApiConfig: (input: CustomStockApiConfigInput) => Promise<CustomStockApiConfigSummary>;
+  listCustomApiProfiles: () => Promise<CustomStockApiCollection>;
+  saveCustomApiProfile: (input: CustomStockApiConfigInput) => Promise<CustomStockApiCollection>;
+  deleteCustomApiProfile: (id: string) => Promise<CustomStockApiCollection>;
+  setActiveCustomApiProfile: (id: string) => Promise<CustomStockApiCollection>;
+  reorderCustomApiProfiles: (orderedIds: string[]) => Promise<CustomStockApiCollection>;
   testCustomApiConfig: (
     input: CustomStockApiConfigInput,
     symbol?: string

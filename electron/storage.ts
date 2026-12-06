@@ -2,23 +2,26 @@ import { app, safeStorage } from 'electron';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type {
-  AppSettings,
-  BrokerConnectionSummary,
-  CustomPriceLine,
-  CustomStockApiConfigSummary,
-  FavoriteStock,
-  GlassTheme,
-  JournalEntry,
-  LanguageCode,
-  PortfolioCurrency,
-  PriceAlert,
-  StockIdentifier,
-  StockPosition,
-  StorageLocationInfo,
-  DiagnosticLogInfo,
-  WatchlistGroup,
-  WindowBoundsState,
+import {
+  MAX_CUSTOM_API_PROFILES,
+  type AppSettings,
+  type BrokerConnectionSummary,
+  type CustomPriceLine,
+  type CustomStockApiCollection,
+  type CustomStockApiConfigSummary,
+  type CustomStockApiProvider,
+  type FavoriteStock,
+  type GlassTheme,
+  type JournalEntry,
+  type LanguageCode,
+  type PortfolioCurrency,
+  type PriceAlert,
+  type StockIdentifier,
+  type StockPosition,
+  type StorageLocationInfo,
+  type DiagnosticLogInfo,
+  type WatchlistGroup,
+  type WindowBoundsState,
 } from '../shared/types';
 import { POPULAR_STOCKS } from './catalog';
 
@@ -542,10 +545,34 @@ export interface StoredCustomApiRecord extends CustomStockApiConfigSummary {
   encryptedApiKeyBase64?: string;
 }
 
+export interface StoredCustomApiStore {
+  schemaVersion: 2;
+  activeProfileId: string | null;
+  profiles: StoredCustomApiRecord[];
+}
+
 const CUSTOM_API_FILE = 'custom-market-api.json';
+
+export function getDefaultCustomApiProfileName(provider: CustomStockApiProvider): string {
+  switch (provider) {
+    case 'twelvedata':
+      return 'Twelve Data';
+    case 'finnhub':
+      return 'Finnhub';
+    case 'alphavantage':
+      return 'Alpha Vantage';
+    case 'polygon':
+      return 'Polygon.io';
+    case 'custom-http':
+      return 'Custom REST';
+  }
+}
 
 export function getDefaultCustomApiSummary(): CustomStockApiConfigSummary {
   return {
+    id: 'capi_default',
+    name: 'Twelve Data',
+    enabled: true,
     provider: 'twelvedata',
     baseUrl: '',
     quoteUrlTemplate: '',
@@ -577,27 +604,230 @@ export function decryptApiKeyString(encryptedBase64?: string): string {
   return unsealSecretString(encryptedBase64);
 }
 
-export function readCustomApiRecord(): StoredCustomApiRecord {
+function normalizeStoredProfile(
+  raw: Partial<StoredCustomApiRecord>,
+  fallbackId: string
+): StoredCustomApiRecord {
   const defaults = getDefaultCustomApiSummary();
+  const provider = raw.provider || defaults.provider;
+  const id = (raw.id || '').trim() || fallbackId;
+  const name = (raw.name || '').trim() || getDefaultCustomApiProfileName(provider);
+  return {
+    ...defaults,
+    ...raw,
+    id,
+    name,
+    enabled: raw.enabled !== false,
+    provider,
+    baseUrl: raw.baseUrl?.trim() || '',
+    quoteUrlTemplate: raw.quoteUrlTemplate?.trim() || '',
+    chartUrlTemplate: raw.chartUrlTemplate?.trim() || '',
+    searchUrlTemplate: raw.searchUrlTemplate?.trim() || '',
+    authMode: raw.authMode || 'query',
+    authHeaderName: raw.authHeaderName?.trim() || 'X-API-Key',
+    authQueryParam: raw.authQueryParam?.trim() || 'apikey',
+    fallbackToBuiltin: raw.fallbackToBuiltin !== false,
+    hasApiKey: Boolean(raw.hasApiKey && raw.encryptedApiKeyBase64),
+    maskedApiKey: raw.hasApiKey && raw.encryptedApiKeyBase64 ? raw.maskedApiKey || '' : '',
+    historyCapability: raw.historyCapability ?? 'unknown',
+  };
+}
+
+function isLegacyProfileConfigured(raw: Partial<StoredCustomApiRecord>): boolean {
+  return Boolean(
+    raw.hasApiKey ||
+      raw.encryptedApiKeyBase64 ||
+      raw.baseUrl?.trim() ||
+      raw.chartUrlTemplate?.trim() ||
+      raw.quoteUrlTemplate?.trim() ||
+      raw.searchUrlTemplate?.trim() ||
+      (raw.provider && raw.provider !== 'twelvedata') ||
+      raw.lastTestedAt !== undefined
+  );
+}
+
+function orderStoreProfiles(store: StoredCustomApiStore): StoredCustomApiRecord[] {
+  if (!store.activeProfileId || store.profiles.length <= 1) {
+    return store.profiles;
+  }
+  const activeIdx = store.profiles.findIndex((p) => p.id === store.activeProfileId);
+  if (activeIdx <= 0) return store.profiles;
+  const active = store.profiles[activeIdx];
+  return [active, ...store.profiles.filter((_p, i) => i !== activeIdx)];
+}
+
+export function readCustomApiStore(): StoredCustomApiStore {
   const filePath = path.join(getStoreDir(), CUSTOM_API_FILE);
   try {
-    if (!fs.existsSync(filePath)) return { ...defaults };
-    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as Partial<StoredCustomApiRecord>;
-    return { ...defaults, ...(parsed || {}) };
+    if (!fs.existsSync(filePath)) {
+      return { schemaVersion: 2, activeProfileId: null, profiles: [] };
+    }
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as any;
+    if (parsed && Array.isArray(parsed.profiles)) {
+      const seen = new Set<string>();
+      const profiles: StoredCustomApiRecord[] = [];
+      for (let i = 0; i < parsed.profiles.length; i++) {
+        const raw = parsed.profiles[i];
+        if (!raw || typeof raw !== 'object') continue;
+        const norm = normalizeStoredProfile(raw, i === 0 ? 'capi_default' : `capi_${i + 1}`);
+        if (seen.has(norm.id)) continue;
+        seen.add(norm.id);
+        profiles.push(norm);
+        if (profiles.length >= MAX_CUSTOM_API_PROFILES) break;
+      }
+      const rawActive =
+        typeof parsed.activeProfileId === 'string' ? parsed.activeProfileId.trim() : '';
+      const activeProfileId = profiles.some((p) => p.id === rawActive)
+        ? rawActive
+        : profiles[0]?.id ?? null;
+      return {
+        schemaVersion: 2,
+        activeProfileId,
+        profiles,
+      };
+    }
+
+    if (parsed && typeof parsed.provider === 'string') {
+      if (!isLegacyProfileConfigured(parsed)) {
+        return { schemaVersion: 2, activeProfileId: null, profiles: [] };
+      }
+      const migrated = normalizeStoredProfile(parsed, 'capi_default');
+      return {
+        schemaVersion: 2,
+        activeProfileId: migrated.id,
+        profiles: [migrated],
+      };
+    }
+
+    return { schemaVersion: 2, activeProfileId: null, profiles: [] };
   } catch {
-    return { ...defaults };
+    return { schemaVersion: 2, activeProfileId: null, profiles: [] };
   }
 }
 
-export function writeCustomApiRecord(record: StoredCustomApiRecord): CustomStockApiConfigSummary {
-  writeJsonFile(CUSTOM_API_FILE, record);
-  const { encryptedApiKeyBase64: _ignored, ...summary } = record;
+function toSummary(rec: StoredCustomApiRecord): CustomStockApiConfigSummary {
+  const { encryptedApiKeyBase64: _ignored, ...summary } = rec;
   return summary;
 }
 
+export function writeCustomApiStore(store: StoredCustomApiStore): CustomStockApiCollection {
+  const seen = new Set<string>();
+  const normalized: StoredCustomApiRecord[] = [];
+  for (let i = 0; i < store.profiles.length; i++) {
+    const rec = normalizeStoredProfile(store.profiles[i], `capi_${i + 1}`);
+    if (seen.has(rec.id)) continue;
+    seen.add(rec.id);
+    normalized.push(rec);
+    if (normalized.length >= MAX_CUSTOM_API_PROFILES) break;
+  }
+
+  const activeProfileId = normalized.some((p) => p.id === store.activeProfileId)
+    ? store.activeProfileId
+    : normalized[0]?.id ?? null;
+
+  const ordered = orderStoreProfiles({
+    schemaVersion: 2,
+    activeProfileId,
+    profiles: normalized,
+  });
+
+  const nextStore: StoredCustomApiStore = {
+    schemaVersion: 2,
+    activeProfileId,
+    profiles: ordered,
+  };
+  writeJsonFile(CUSTOM_API_FILE, nextStore);
+
+  return {
+    activeProfileId,
+    profiles: ordered.map(toSummary),
+    maxProfiles: MAX_CUSTOM_API_PROFILES,
+  };
+}
+
+export function readCustomApiCollection(): CustomStockApiCollection {
+  const store = readCustomApiStore();
+  const ordered = orderStoreProfiles(store);
+  return {
+    activeProfileId: store.activeProfileId,
+    profiles: ordered.map(toSummary),
+    maxProfiles: MAX_CUSTOM_API_PROFILES,
+  };
+}
+
+export function readCustomApiProfileDecryptedById(
+  id: string
+): { summary: CustomStockApiConfigSummary; apiKey: string } | null {
+  const rec = readCustomApiStore().profiles.find((p) => p.id === id);
+  if (!rec) return null;
+  let apiKey = '';
+  if (rec.encryptedApiKeyBase64) {
+    try {
+      apiKey = decryptApiKeyString(rec.encryptedApiKeyBase64);
+    } catch {
+      apiKey = '';
+    }
+  }
+  return { summary: toSummary(rec), apiKey };
+}
+
+export function readCustomApiProfilesDecrypted(): Array<{
+  summary: CustomStockApiConfigSummary;
+  apiKey: string;
+}> {
+  const ordered = orderStoreProfiles(readCustomApiStore());
+  return ordered.map((rec) => {
+    let apiKey = '';
+    if (rec.encryptedApiKeyBase64) {
+      try {
+        apiKey = decryptApiKeyString(rec.encryptedApiKeyBase64);
+      } catch {
+        apiKey = '';
+      }
+    }
+    return { summary: toSummary(rec), apiKey };
+  });
+}
+
+export function readCustomApiRecord(): StoredCustomApiRecord {
+  const store = readCustomApiStore();
+  const ordered = orderStoreProfiles(store);
+  if (ordered.length > 0) return ordered[0];
+  return { ...getDefaultCustomApiSummary() };
+}
+
+export function writeCustomApiRecord(record: StoredCustomApiRecord): CustomStockApiConfigSummary {
+  const store = readCustomApiStore();
+  const targetId = record.id?.trim() || store.activeProfileId || 'capi_default';
+  const normalized = normalizeStoredProfile({ ...record, id: targetId }, targetId);
+  const existingIdx = store.profiles.findIndex((p) => p.id === targetId);
+  let profiles: StoredCustomApiRecord[];
+  let activeProfileId = store.activeProfileId;
+
+  if (existingIdx >= 0) {
+    profiles = store.profiles.map((p, idx) => (idx === existingIdx ? normalized : p));
+  } else if (store.profiles.length < MAX_CUSTOM_API_PROFILES) {
+    profiles = [...store.profiles, normalized];
+    if (!activeProfileId) activeProfileId = normalized.id;
+  } else {
+    const activeIdx = Math.max(
+      0,
+      store.profiles.findIndex((p) => p.id === store.activeProfileId)
+    );
+    profiles = store.profiles.map((p, idx) => (idx === activeIdx ? normalized : p));
+    activeProfileId = normalized.id;
+  }
+
+  const savedCollection = writeCustomApiStore({
+    schemaVersion: 2,
+    activeProfileId,
+    profiles,
+  });
+  return savedCollection.profiles.find((p) => p.id === normalized.id) ?? toSummary(normalized);
+}
+
 export function readCustomApiSummary(): CustomStockApiConfigSummary {
-  const { encryptedApiKeyBase64: _ignored, ...summary } = readCustomApiRecord();
-  return summary;
+  return toSummary(readCustomApiRecord());
 }
 
 export function readCustomApiDecrypted(): {
@@ -605,14 +835,13 @@ export function readCustomApiDecrypted(): {
   apiKey: string;
 } {
   const rec = readCustomApiRecord();
-  const { encryptedApiKeyBase64, ...summary } = rec;
   let apiKey = '';
-  if (encryptedApiKeyBase64) {
+  if (rec.encryptedApiKeyBase64) {
     try {
-      apiKey = decryptApiKeyString(encryptedApiKeyBase64);
+      apiKey = decryptApiKeyString(rec.encryptedApiKeyBase64);
     } catch {
       apiKey = '';
     }
   }
-  return { summary, apiKey };
+  return { summary: toSummary(rec), apiKey };
 }
