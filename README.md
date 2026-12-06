@@ -29,7 +29,10 @@
 </div>
 
 <p align="center">
-  <img src="docs/screenshots/01-terminal-light.png" alt="LuminaStock Minimalist Liquid Glass Terminal" width="96%" />
+  <img src="docs/screenshots/luminastock-demo.gif" alt="LuminaStock 15s Walkthrough: 4-Split Charts, Resizable Sidebar, AST Formula Backtest & Privacy Mode" width="96%" />
+</p>
+<p align="center">
+  <em>15s Walkthrough: 4-Split Workspace → Draggable Sidebar/Chart Ratio → AST Formula Overlay &amp; Backtest → Privacy Stealth Mode</em>
 </p>
 
 ---
@@ -109,8 +112,9 @@ LuminaStock follows a **local-first, zero-telemetry, sandboxed, read-only** desi
 Highlights live workspace sections one by one with a gliding pointer card and instant preference switches:
 ![Spotlight Guided Tour](docs/screenshots/11-spotlight-guided-tour.png)
 
-### Quantitative Technical Consensus, Auto Pivot S/R & Custom Lines (`量化共识与支撑阻力`)
+### Quantitative Technical Consensus, Auto Pivot S/R & AST Script Lab (`量化共识、支撑阻力与公式回测`)
 ![Quant Analysis & Pivot S/R](docs/screenshots/07-quant-analysis-sr.png)
+![AST Formula Overlay & Strategy Backtest](docs/screenshots/13-script-lab-backtest.png)
 
 ### Free 2-Split & 4-Grid Multi-Chart Workspace (`免费多窗专业分屏监控`)
 ![Quad Split Workspace](docs/screenshots/08-quad-split-workspace.png)
@@ -149,12 +153,16 @@ Highlights live workspace sections one by one with a gliding pointer card and in
 ## Download & Build / 下载与构建
 
 ### Install Prebuilt Binaries (Windows · macOS · Linux)
-Download the matching installer for your OS from **[GitHub Releases](https://github.com/6m44yq5zq8-create/LuminaStock/releases/latest)**:
-- **Windows (`x64`)**: Run `LuminaStock-Setup-x.y.z.exe`.
-- **macOS (`arm64` Apple Silicon / `x64` Intel)**: Open `LuminaStock-x.y.z-mac-<arch>.dmg` and drag **LuminaStock** into **Applications**. *(First launch for unsigned/ad-hoc builds: if Gatekeeper warns about an unidentified developer, right-click the app → Open, or run `xattr -cr /Applications/LuminaStock.app`.)*
-- **Linux (`x64` / `arm64`)**:
-  - **AppImage**: `chmod +x LuminaStock-x.y.z-linux-<arch>.AppImage && ./LuminaStock-x.y.z-linux-<arch>.AppImage`
-  - **Debian / Ubuntu (`.deb`)**: `sudo dpkg -i LuminaStock-x.y.z-linux-<arch>.deb`
+- **macOS Homebrew Cask** *(once tap `6m44yq5zq8-create/homebrew-tap` is pushed from [`packaging/homebrew-tap/`](packaging/homebrew-tap/))*:
+  ```bash
+  brew install --cask 6m44yq5zq8-create/tap/luminastock --no-quarantine
+  ```
+- **Direct Download** from **[GitHub Releases](https://github.com/6m44yq5zq8-create/LuminaStock/releases/latest)** *(verified via `SHA256SUMS.txt`)*:
+  - **Windows (`x64`)**: Run `LuminaStock-Setup-x.y.z.exe`.
+  - **macOS (`arm64` Apple Silicon / `x64` Intel)**: Open `LuminaStock-x.y.z-mac-<arch>.dmg` and drag **LuminaStock** into **Applications**. *(First launch for unsigned/ad-hoc builds: if Gatekeeper warns about an unidentified developer, right-click the app → Open, or run `xattr -cr /Applications/LuminaStock.app`.)*
+  - **Linux (`x64` / `arm64`)**:
+    - **AppImage**: `chmod +x LuminaStock-x.y.z-linux-<arch>.AppImage && ./LuminaStock-x.y.z-linux-<arch>.AppImage`
+    - **Debian / Ubuntu (`.deb`)**: `sudo dpkg -i LuminaStock-x.y.z-linux-<arch>.deb`
 
 ### Local Development
 Requires **Node.js 20+** and **npm**:
