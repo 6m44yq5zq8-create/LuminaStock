@@ -84,6 +84,7 @@ export const WatchlistSidebar: React.FC<WatchlistSidebarProps> = ({
   const [newGroupName, setNewGroupName] = useState('');
   const [groupMenuStockId, setGroupMenuStockId] = useState<string | null>(null);
   const groupAnchorRef = useRef<HTMLElement | null>(null);
+  const filterInputRef = useRef<HTMLInputElement>(null);
 
   const palette = useMemo(() => getTrendPalette(colorScheme, resolvedMode), [colorScheme, resolvedMode]);
 
@@ -175,8 +176,14 @@ export const WatchlistSidebar: React.FC<WatchlistSidebarProps> = ({
             >
               <FolderPlus className="w-3 h-3" />
             </GlassPill>
-            <GlassPill size="xs" onClick={cycleSort} title={sortLabel} className="px-2 py-1">
-              <ArrowUpDown className="w-3 h-3" />
+            <GlassPill
+              size="xs"
+              active={sortMode !== 'custom'}
+              onClick={cycleSort}
+              title={sortLabel}
+              className="px-2 py-1"
+            >
+              <ArrowUpDown className={`w-3 h-3 ${sortMode !== 'custom' ? 'text-[var(--accent)]' : ''}`} />
             </GlassPill>
             <GlassPill
               size="xs"
@@ -281,15 +288,34 @@ export const WatchlistSidebar: React.FC<WatchlistSidebarProps> = ({
         )}
 
         {/* Mini Filter */}
-        <div className="flex items-center gap-2 px-3 py-1.5 rounded-full glass-tile">
+        <div className="flex items-center gap-2 px-3 py-1.5 rounded-full glass-tile focus-within:border-[var(--accent-border)]">
           <Search className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
           <input
+            ref={filterInputRef}
             type="text"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && filter) {
+                setFilter('');
+              }
+            }}
             placeholder={t.filterWatchlist}
             className="w-full bg-transparent border-none outline-none text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
           />
+          {filter && (
+            <button
+              type="button"
+              onClick={() => {
+                setFilter('');
+                filterInputRef.current?.focus();
+              }}
+              aria-label="Clear filter"
+              className="p-0.5 rounded-full hover:bg-[var(--glass-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer animate-fade-scale"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          )}
         </div>
 
         {/* Watchlist Items */}
@@ -376,8 +402,10 @@ export const WatchlistSidebar: React.FC<WatchlistSidebarProps> = ({
 
                   {/* Hover Actions */}
                   <div
-                    className={`absolute right-1.5 top-1.5 items-center gap-0.5 p-0.5 rounded-full liquid-popover z-10 ${
-                      groupMenuStockId === fav.id ? 'flex' : 'hidden group-hover:flex'
+                    className={`flex items-center gap-0.5 p-0.5 rounded-full liquid-popover z-10 absolute right-1.5 top-1.5 transition-all duration-150 ${
+                      groupMenuStockId === fav.id
+                        ? 'opacity-100 scale-100 pointer-events-auto'
+                        : 'opacity-0 scale-95 pointer-events-none group-hover:opacity-100 group-hover:scale-100 group-hover:pointer-events-auto'
                     }`}
                   >
                     {groups.length > 0 && (

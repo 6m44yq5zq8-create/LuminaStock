@@ -197,7 +197,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
     },
     theme: 'Theme & Backdrop',
     themeGroupSystem: 'Minimal & System',
-    themeGroupVivid: 'Colorful Glass',
+    themeGroupVivid: 'Soft Tints',
     themes: {
       'minimal-slate': 'Minimal Gradient',
       'system-graphite': 'Graphite',
@@ -339,7 +339,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
     },
     theme: '主题与背景',
     themeGroupSystem: '简约渐变 / 系统主题',
-    themeGroupVivid: '五彩光影背景',
+    themeGroupVivid: '柔彩渐变',
     themes: {
       'minimal-slate': '简约渐变',
       'system-graphite': '系统石墨',
@@ -481,7 +481,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
     },
     theme: '主題與背景',
     themeGroupSystem: '簡約漸層 / 系統主題',
-    themeGroupVivid: '五彩光影背景',
+    themeGroupVivid: '柔彩漸層',
     themes: {
       'minimal-slate': '簡約漸層',
       'system-graphite': '系統石墨',
@@ -623,7 +623,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
     },
     theme: 'テーマ・背景',
     themeGroupSystem: 'ミニマル / システム',
-    themeGroupVivid: 'カラフルグラス',
+    themeGroupVivid: 'ソフトカラー',
     themes: {
       'minimal-slate': 'ミニマルグラデ',
       'system-graphite': 'グラファイト',
@@ -765,7 +765,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
     },
     theme: '테마 및 배경',
     themeGroupSystem: '미니멀 / 시스템',
-    themeGroupVivid: '컬러풀 글래스',
+    themeGroupVivid: '소프트 컬러',
     themes: {
       'minimal-slate': '미니멀 그라데이션',
       'system-graphite': '그래파이트',
@@ -907,7 +907,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
     },
     theme: 'Design & Hintergrund',
     themeGroupSystem: 'Minimal & System',
-    themeGroupVivid: 'Farbglas',
+    themeGroupVivid: 'Farbverlauf',
     themes: {
       'minimal-slate': 'Minimal Verlauf',
       'system-graphite': 'Graphit',
@@ -1049,7 +1049,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
     },
     theme: 'Thème & Arrière-plan',
     themeGroupSystem: 'Minimal & Système',
-    themeGroupVivid: 'Verre Coloré',
+    themeGroupVivid: 'Teintes Douces',
     themes: {
       'minimal-slate': 'Dégradé Minimal',
       'system-graphite': 'Graphite',
@@ -1191,7 +1191,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
     },
     theme: 'Tema y Fondo',
     themeGroupSystem: 'Minimal y Sistema',
-    themeGroupVivid: 'Vidrio Colorido',
+    themeGroupVivid: 'Tonos Suaves',
     themes: {
       'minimal-slate': 'Degradado Minimal',
       'system-graphite': 'Grafito',
@@ -1333,7 +1333,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
     },
     theme: 'Tema e Fundo',
     themeGroupSystem: 'Minimal e Sistema',
-    themeGroupVivid: 'Vidro Colorido',
+    themeGroupVivid: 'Tons Suaves',
     themes: {
       'minimal-slate': 'Gradiente Minimal',
       'system-graphite': 'Grafite',
@@ -1475,7 +1475,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
     },
     theme: 'Тема и фон',
     themeGroupSystem: 'Минимализм и система',
-    themeGroupVivid: 'Цветное стекло',
+    themeGroupVivid: 'Мягкие тона',
     themes: {
       'minimal-slate': 'Минимал градиент',
       'system-graphite': 'Графит',

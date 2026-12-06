@@ -81,6 +81,13 @@ const stockAPI: ElectronStockAPI = {
     return () => ipcRenderer.removeListener('quotes:updated', listener);
   },
 
+  onFavoritesUpdated: (callback: (favorites: FavoriteStock[]) => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, favorites: FavoriteStock[]) =>
+      callback(favorites);
+    ipcRenderer.on('favorites:updated', listener);
+    return () => ipcRenderer.removeListener('favorites:updated', listener);
+  },
+
   onAlertsUpdated: (callback: (alerts: PriceAlert[]) => void) => {
     const listener = (_e: Electron.IpcRendererEvent, alerts: PriceAlert[]) => callback(alerts);
     ipcRenderer.on('alerts:updated', listener);

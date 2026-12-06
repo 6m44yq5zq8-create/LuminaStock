@@ -1017,6 +1017,145 @@ body,
   }
 }
 
+@keyframes spinCcwOnce {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
+@keyframes iconPop {
+  0% {
+    transform: scale(0.84);
+  }
+  50% {
+    transform: scale(1.12);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes cameraShutterFlash {
+  0% {
+    opacity: 0;
+  }
+  30% {
+    opacity: 0.34;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes chartSettle {
+  from {
+    opacity: 0.72;
+    transform: translate3d(0, 3px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes tickerSwapIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 5px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+/* Gliding spring indicator for segmented pills (Timeframe strip, Appearance, Glass) */
+.sliding-pill-indicator {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  z-index: 0;
+  border-radius: 9999px;
+  will-change: transform, width;
+}
+
+.sliding-pill-indicator[data-animate='true'] {
+  transition:
+    transform 0.28s var(--ease-spring),
+    width 0.28s var(--ease-spring),
+    height 0.28s var(--ease-spring),
+    opacity 0.18s ease;
+}
+
+/* Floating Mini-Widget surface synced 1:1 with main app CSS theme tokens */
+.mini-widget-shell {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(148deg, var(--bg-c1) 0%, var(--bg-c2) 55%, var(--bg-c3) 100%);
+  border: 1px solid var(--glass-border-side);
+  border-top-color: var(--glass-border-top);
+  border-bottom-color: var(--glass-border-bottom);
+  box-shadow:
+    0 6px 16px -4px rgba(0, 0, 0, 0.22),
+    inset 0 1px 0.5px 0 var(--glass-inner-glow);
+  transition:
+    border-color 0.24s ease,
+    box-shadow 0.24s ease;
+}
+
+[data-mode='dark'] .mini-widget-shell {
+  box-shadow:
+    0 8px 20px -4px rgba(0, 0, 0, 0.48),
+    inset 0 1px 0.5px 0 var(--glass-inner-glow);
+}
+
+.mini-widget-wash {
+  position: relative;
+  background: var(--glass-bg);
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  transition: background-color 0.25s ease;
+}
+
+.mini-widget-orb {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(26px);
+  pointer-events: none;
+  opacity: 0.9;
+  animation: orbFloat 18s ease-in-out infinite alternate;
+}
+
+.mini-widget-orb-1 {
+  width: 140px;
+  height: 140px;
+  top: -54px;
+  left: -34px;
+  background: radial-gradient(circle, var(--orb-1) 0%, transparent 70%);
+}
+
+.mini-widget-orb-2 {
+  width: 130px;
+  height: 130px;
+  top: -18px;
+  right: -36px;
+  background: radial-gradient(circle, var(--orb-2) 0%, transparent 70%);
+  animation-delay: -5s;
+}
+
+.mini-widget-orb-3 {
+  width: 120px;
+  height: 120px;
+  bottom: -48px;
+  left: 32%;
+  background: radial-gradient(circle, var(--orb-3) 0%, transparent 70%);
+  animation-delay: -9s;
+}
+
 .animate-popover-in {
   animation: popoverEnter 0.17s var(--ease-spring) forwards;
 }
@@ -1127,6 +1266,26 @@ body,
   animation: spotlightRingPulse 2.4s ease-in-out infinite;
 }
 
+.animate-spin-ccw-once {
+  animation: spinCcwOnce 0.42s var(--ease-spring) forwards;
+}
+
+.animate-icon-pop {
+  animation: iconPop 0.28s var(--ease-spring);
+}
+
+.animate-camera-flash {
+  animation: cameraShutterFlash 0.30s ease-out forwards;
+}
+
+.animate-chart-settle {
+  animation: chartSettle 0.22s var(--ease-spring) both;
+}
+
+.animate-ticker-swap {
+  animation: tickerSwapIn 0.22s var(--ease-spring) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-popover-in,
   .animate-popover-out,
@@ -1148,6 +1307,13 @@ body,
   .animate-tick-down,
   .animate-update-glow,
   .animate-spotlight-ring,
+  .animate-spin-ccw-once,
+  .animate-icon-pop,
+  .animate-camera-flash,
+  .animate-chart-settle,
+  .animate-ticker-swap,
+  .sliding-pill-indicator,
+  .mini-widget-orb,
   .transition-spotlight,
   .transition-coachmark,
   .transition-sidebar,

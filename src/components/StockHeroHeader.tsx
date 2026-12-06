@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDownRight, ArrowUpRight, Bell, Briefcase, Clock, Star } from 'lucide-react';
+import { ArrowDownRight, ArrowUpRight, Bell, Briefcase, Check, Clock, Star } from 'lucide-react';
 import type {
   ColorScheme,
   LanguageCode,
@@ -63,6 +63,21 @@ export const StockHeroHeader: React.FC<StockHeroHeaderProps> = ({
 
   const prevTickRef = useRef<{ stockId: string; price: number } | null>(null);
   const [tickClass, setTickClass] = useState<'animate-tick-up' | 'animate-tick-down' | ''>('');
+  const [copiedSymbol, setCopiedSymbol] = useState(false);
+
+  useEffect(() => {
+    setCopiedSymbol(false);
+  }, [stock.id]);
+
+  const handleCopySymbol = () => {
+    try {
+      navigator.clipboard?.writeText(stock.symbol);
+      setCopiedSymbol(true);
+      setTimeout(() => setCopiedSymbol(false), 1400);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
 
   useEffect(() => {
     const curPrice = quote?.price;
@@ -143,9 +158,19 @@ export const StockHeroHeader: React.FC<StockHeroHeaderProps> = ({
           className="flex flex-wrap items-baseline gap-x-3 gap-y-1 min-w-0 animate-fade-scale"
         >
           <div className="flex items-center gap-2 min-w-0">
-            <h1 className="font-num text-xl font-bold tracking-tight text-[var(--text-primary)]">
-              {stock.symbol}
-            </h1>
+            <button
+              type="button"
+              onClick={handleCopySymbol}
+              title={stock.symbol}
+              className="group inline-flex items-center gap-1 bg-transparent border-none p-0 text-left cursor-pointer hover:opacity-80 transition-opacity active:scale-95"
+            >
+              <h1 className="font-num text-xl font-bold tracking-tight text-[var(--text-primary)]">
+                {stock.symbol}
+              </h1>
+              {copiedSymbol && (
+                <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0 animate-fade-scale" />
+              )}
+            </button>
             <span className="text-[13px] font-medium text-[var(--text-secondary)] truncate max-w-[180px] lg:max-w-[240px]">
               {displayName}
             </span>

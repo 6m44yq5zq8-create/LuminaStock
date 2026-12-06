@@ -74,6 +74,7 @@ import { AnchoredPopover } from './AnchoredPopover';
 import { ChartStyleIcon } from './ChartStyleIcon';
 import { ChartStyleMenuBody } from './ChartStylePicker';
 import { GlassCard, GlassPill } from './LiquidGlass';
+import { useSlidingIndicator } from '../hooks/useSlidingIndicator';
 
 const TIMEFRAMES: Timeframe[] = [
   '1D',
@@ -195,11 +196,33 @@ export const StockChart: React.FC<StockChartProps> = ({
   const styleMenuRef = useRef<HTMLDivElement>(null);
   const compareMenuRef = useRef<HTMLDivElement>(null);
   const compareInputRef = useRef<HTMLInputElement>(null);
+  const tfScrollRef = useRef<HTMLDivElement>(null);
+  const prevChartViewRef = useRef<string | null>(null);
 
   const [styleMenuOpen, setStyleMenuOpen] = useState(false);
   const [compareMenuOpen, setCompareMenuOpen] = useState(false);
   const [compareQuery, setCompareQuery] = useState('');
   const [compareResults, setCompareResults] = useState<StockIdentifier[]>([]);
+
+  const [resetSpinning, setResetSpinning] = useState(false);
+  const [snapshotFlash, setSnapshotFlash] = useState(false);
+  const [csvPulse, setCsvPulse] = useState(false);
+  const [chartSettling, setChartSettling] = useState(false);
+
+  const tfIndicator = useSlidingIndicator(timeframe, [language]);
+
+  useEffect(() => {
+    const viewSig = `${stock.id}:${timeframe}:${chartStyle}`;
+    if (prevChartViewRef.current === null) {
+      prevChartViewRef.current = viewSig;
+      return;
+    }
+    if (prevChartViewRef.current === viewSig) return;
+    prevChartViewRef.current = viewSig;
+    setChartSettling(true);
+    const timer = setTimeout(() => setChartSettling(false), 230);
+    return () => clearTimeout(timer);
+  }, [stock.id, timeframe, chartStyle]);
 
   const [activeOverlays, setActiveOverlays] = useState<OverlayIndicator[]>(['MA']);
   const [activeSubs, setActiveSubs] = useState<SubIndicator[]>(['VOL']);
@@ -879,14 +902,24 @@ export const StockChart: React.FC<StockChartProps> = ({
   const isCandleUp = activeDisplayCandle ? activeDisplayCandle.close >= activeDisplayCandle.open : true;
 
   const handleResetZoom = () => {
+    setResetSpinning(true);
+    setTimeout(() => setResetSpinning(false), 430);
     chartRef.current?.timeScale().fitContent();
   };
 
   const handleSnapshot = () => {
     if (!chartRef.current) return;
+    setSnapshotFlash(true);
+    setTimeout(() => setSnapshotFlash(false), 320);
     const canvas = chartRef.current.takeScreenshot();
     const dataUrl = canvas.toDataURL('image/png');
     onExportPng(dataUrl);
+  };
+
+  const handleExportCsvClick = () => {
+    setCsvPulse(true);
+    setTimeout(() => setCsvPulse(false), 300);
+    onExportCsv();
   };
 
   const comparePickCandidates = compareQuery.trim()
@@ -900,22 +933,46 @@ export const StockChart: React.FC<StockChartProps> = ({
     >
       {/* Top Controls Row */}
       <div data-tour="chart-tools" className="flex flex-wrap items-center justify-between gap-2 z-20">
-        {/* Timeframe Pill Strip */}
-        <div className="flex items-center gap-0.5 p-1 rounded-full glass-tile overflow-x-auto no-scrollbar max-w-full">
-          {TIMEFRAMES.map((tf) => (
-            <button
-              key={tf}
-              type="button"
-              onClick={() => onTimeframeChange(tf)}
-              className={`px-2.5 py-1 rounded-full text-[11px] font-medium tracking-wide transition-all cursor-pointer whitespace-nowrap ${
-                timeframe === tf
-                  ? 'liquid-pill-active text-[var(--text-primary)]'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              {t.timeframes[tf]}
-            </button>
-          ))}
+        {/* Gliding Spring Timeframe Pill Strip */}
+        <div
+          ref={tfScrollRef}
+          onWheel={(e) => {
+            const scroller = tfScrollRef.current;
+            if (!scroller || scroller.scrollWidth <= scroller.clientWidth) return;
+            if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+              scroller.scrollLeft += e.deltaY;
+            }
+          }}
+          className="p-1 rounded-full glass-tile overflow-x-auto no-scrollbar max-w-full"
+        >
+          <div ref={tfIndicator.containerRef} className="relative inline-flex items-center gap-0.5 min-w-max">
+            <div
+              aria-hidden="true"
+              className="sliding-pill-indicator liquid-pill-active"
+              data-animate={tfIndicator.animate ? 'true' : 'false'}
+              style={tfIndicator.indicatorStyle}
+            />
+            {TIMEFRAMES.map((tf) => {
+              const active = timeframe === tf;
+              return (
+                <button
+                  key={tf}
+                  ref={tfIndicator.registerItem(tf)}
+                  type="button"
+                  onClick={() => onTimeframeChange(tf)}
+                  className={`relative z-10 px-2.5 py-1 rounded-full text-[11px] font-medium tracking-wide transition-all duration-150 active:scale-95 cursor-pointer whitespace-nowrap ${
+                    active
+                      ? tfIndicator.ready
+                        ? 'text-[var(--text-primary)] font-semibold'
+                        : 'liquid-pill-active text-[var(--text-primary)] font-semibold'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {t.timeframes[tf]}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* Right Controls: Style, Replay, Compare, News, Scale, Export, Expand */}
@@ -929,13 +986,19 @@ export const StockChart: React.FC<StockChartProps> = ({
                 setCompareMenuOpen(false);
                 setStyleMenuOpen((o) => !o);
               }}
-              className="gap-1.5 pr-2 whitespace-nowrap"
+              className="group gap-1.5 pr-2 whitespace-nowrap"
               title={t.chartStyle}
             >
-              <ChartStyleIcon styleType={chartStyle} className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+              <ChartStyleIcon
+                key={chartStyle}
+                styleType={chartStyle}
+                className="w-3.5 h-3.5 text-[var(--accent)] shrink-0 animate-icon-pop"
+              />
               <span>{t.chartStyles[chartStyle]}</span>
               <ChevronDown
-                className={`w-3.5 h-3.5 shrink-0 transition-transform ${styleMenuOpen ? 'rotate-180' : ''}`}
+                className={`w-3.5 h-3.5 shrink-0 transition-transform duration-200 ease-out ${
+                  styleMenuOpen ? 'rotate-180' : ''
+                }`}
               />
             </GlassPill>
 
@@ -966,8 +1029,13 @@ export const StockChart: React.FC<StockChartProps> = ({
             active={replayActive}
             onClick={() => (replayActive ? exitReplay() : startReplay())}
             title={t.replay}
+            className="group"
           >
-            <History className="w-3.5 h-3.5" />
+            <History
+              className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                replayActive ? '-rotate-12 text-[var(--accent)]' : 'group-hover:-rotate-12'
+              }`}
+            />
             <span className="hidden 2xl:inline">{t.replay}</span>
           </GlassPill>
 
@@ -977,14 +1045,24 @@ export const StockChart: React.FC<StockChartProps> = ({
             active={drawMode}
             onClick={() => setDrawMode((d) => !d)}
             title={t.drawLineHint}
+            className="group"
           >
-            <PenLine className="w-3.5 h-3.5" />
+            <PenLine
+              className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                drawMode ? '-rotate-12 scale-105 text-[var(--accent)]' : 'group-hover:-rotate-12'
+              }`}
+            />
             <span className="hidden 2xl:inline">{t.drawLine}</span>
           </GlassPill>
 
           {customLines.length > 0 && (
-            <GlassPill size="xs" onClick={onClearCustomLines} title={t.clearLines}>
-              <Trash2 className="w-3 h-3" />
+            <GlassPill
+              size="xs"
+              onClick={onClearCustomLines}
+              title={t.clearLines}
+              className="group animate-fade-scale hover:text-red-500"
+            >
+              <Trash2 className="w-3 h-3 transition-transform duration-150 group-hover:scale-110" />
               <span className="font-num text-[10px]">{customLines.length}</span>
             </GlassPill>
           )}
@@ -994,8 +1072,9 @@ export const StockChart: React.FC<StockChartProps> = ({
             size="xs"
             onClick={() => onSwitchViewMode('split-4')}
             title={`${t.layoutSplit2} / ${t.layoutSplit4}`}
+            className="group"
           >
-            <Columns2 className="w-3.5 h-3.5" />
+            <Columns2 className="w-3.5 h-3.5 transition-transform duration-200 group-hover:scale-110" />
           </GlassPill>
 
           {/* Multi-Stock Compare Popover (Viewport-Aware Portal) */}
@@ -1008,11 +1087,16 @@ export const StockChart: React.FC<StockChartProps> = ({
                 setCompareMenuOpen((o) => !o);
               }}
               title={t.compare}
+              className="group"
             >
-              <GitCompare className="w-3.5 h-3.5" />
+              <GitCompare
+                className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                  hasCompare ? 'text-[var(--accent)]' : 'group-hover:rotate-12'
+                }`}
+              />
               <span className="hidden 2xl:inline">{t.compare}</span>
               {hasCompare && (
-                <span className="font-num text-[10px] px-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent)]">
+                <span className="font-num text-[10px] px-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] animate-fade-scale">
                   {compareSeries.length}
                 </span>
               )}
@@ -1036,14 +1120,14 @@ export const StockChart: React.FC<StockChartProps> = ({
                   <button
                     type="button"
                     onClick={onClearCompare}
-                    className="text-[10.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                    className="text-[10.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
                   >
                     {t.clearCompare}
                   </button>
                 )}
               </div>
 
-              <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-full glass-tile shrink-0">
+              <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-full glass-tile shrink-0 focus-within:border-[var(--accent-border)]">
                 <Search className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
                 <input
                   ref={compareInputRef}
@@ -1053,6 +1137,18 @@ export const StockChart: React.FC<StockChartProps> = ({
                   placeholder={t.compareAddPlaceholder}
                   className="w-full bg-transparent border-none outline-none text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
                 />
+                {compareQuery && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCompareQuery('');
+                      compareInputRef.current?.focus();
+                    }}
+                    className="p-0.5 rounded-full hover:bg-[var(--glass-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer animate-fade-scale"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
               </div>
 
               <div className="max-h-[200px] overflow-y-auto flex flex-col gap-0.5">
@@ -1093,13 +1189,33 @@ export const StockChart: React.FC<StockChartProps> = ({
             </AnchoredPopover>
           </div>
 
-          <GlassPill size="xs" active={quantOpen} onClick={onToggleQuant} title={t.quantAnalysis}>
-            <Activity className="w-3.5 h-3.5" />
+          <GlassPill
+            size="xs"
+            active={quantOpen}
+            onClick={onToggleQuant}
+            title={t.quantAnalysis}
+            className="group"
+          >
+            <Activity
+              className={`w-3.5 h-3.5 transition-transform duration-200 group-hover:scale-110 ${
+                quantOpen ? 'text-[var(--accent)]' : ''
+              }`}
+            />
             <span className="hidden 2xl:inline">{t.quantAnalysis}</span>
           </GlassPill>
 
-          <GlassPill size="xs" active={newsOpen} onClick={onToggleNews} title={t.news}>
-            <Newspaper className="w-3.5 h-3.5" />
+          <GlassPill
+            size="xs"
+            active={newsOpen}
+            onClick={onToggleNews}
+            title={t.news}
+            className="group"
+          >
+            <Newspaper
+              className={`w-3.5 h-3.5 transition-transform duration-200 group-hover:scale-110 ${
+                newsOpen ? 'text-[var(--accent)]' : ''
+              }`}
+            />
             <span className="hidden 2xl:inline">{t.news}</span>
           </GlassPill>
 
@@ -1119,16 +1235,28 @@ export const StockChart: React.FC<StockChartProps> = ({
             {t.percentScale}
           </GlassPill>
 
-          <GlassPill size="xs" onClick={handleResetZoom} title={t.resetZoom}>
-            <RotateCcw className="w-3.5 h-3.5" />
+          <GlassPill size="xs" onClick={handleResetZoom} title={t.resetZoom} className="group">
+            <RotateCcw
+              className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                resetSpinning ? 'animate-spin-ccw-once text-[var(--accent)]' : 'group-hover:-rotate-45'
+              }`}
+            />
           </GlassPill>
 
-          <GlassPill size="xs" onClick={onExportCsv} title={t.exportCsv}>
-            <Download className="w-3.5 h-3.5" />
+          <GlassPill size="xs" onClick={handleExportCsvClick} title={t.exportCsv} className="group">
+            <Download
+              className={`w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-y-[1.5px] ${
+                csvPulse ? 'animate-icon-pop text-[var(--accent)]' : ''
+              }`}
+            />
           </GlassPill>
 
-          <GlassPill size="xs" onClick={handleSnapshot} title={t.exportPng}>
-            <Camera className="w-3.5 h-3.5" />
+          <GlassPill size="xs" onClick={handleSnapshot} title={t.exportPng} className="group">
+            <Camera
+              className={`w-3.5 h-3.5 transition-transform duration-200 group-hover:scale-110 ${
+                snapshotFlash ? 'animate-icon-pop text-[var(--accent)]' : ''
+              }`}
+            />
           </GlassPill>
 
           <GlassPill
@@ -1136,8 +1264,13 @@ export const StockChart: React.FC<StockChartProps> = ({
             active={isExpanded}
             onClick={onToggleExpand}
             title={isExpanded ? t.exitFullscreen : t.fullscreenChart}
+            className="group"
           >
-            {isExpanded ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+            {isExpanded ? (
+              <Minimize2 className="w-3.5 h-3.5 transition-transform duration-200 group-hover:scale-90" />
+            ) : (
+              <Maximize2 className="w-3.5 h-3.5 transition-transform duration-200 group-hover:scale-110" />
+            )}
           </GlassPill>
         </div>
       </div>
@@ -1150,20 +1283,24 @@ export const StockChart: React.FC<StockChartProps> = ({
               <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mr-0.5">
                 {t.overlays}
               </span>
-              {OVERLAYS.map((ov) => (
-                <button
-                  key={ov}
-                  type="button"
-                  onClick={() => toggleOverlay(ov)}
-                  className={`px-2 py-0.5 rounded-full text-[11px] font-medium transition-all cursor-pointer border ${
-                    activeOverlays.includes(ov)
-                      ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--text-primary)]'
-                      : 'glass-tile text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  {ov}
-                </button>
-              ))}
+              {OVERLAYS.map((ov) => {
+                const active = activeOverlays.includes(ov);
+                return (
+                  <button
+                    key={ov}
+                    type="button"
+                    onClick={() => toggleOverlay(ov)}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium transition-all duration-150 active:scale-95 cursor-pointer border ${
+                      active
+                        ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--text-primary)]'
+                        : 'glass-tile text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {active && <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] animate-fade-scale" />}
+                    <span>{ov}</span>
+                  </button>
+                );
+              })}
               <span className="w-px h-3.5 glass-divider mx-1" />
             </>
           )}
@@ -1171,24 +1308,29 @@ export const StockChart: React.FC<StockChartProps> = ({
           <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mr-0.5">
             {t.indicators}
           </span>
-          {(hasCompare ? (['VOL'] as SubIndicator[]) : SUB_INDICATORS).map((sub) => (
-            <button
-              key={sub}
-              type="button"
-              onClick={() => toggleSub(sub)}
-              className={`px-2 py-0.5 rounded-full text-[11px] font-medium transition-all cursor-pointer border ${
-                activeSubs.includes(sub)
-                  ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--text-primary)]'
-                  : 'glass-tile text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              {sub}
-            </button>
-          ))}
+          {(hasCompare ? (['VOL'] as SubIndicator[]) : SUB_INDICATORS).map((sub) => {
+            const active = activeSubs.includes(sub);
+            return (
+              <button
+                key={sub}
+                type="button"
+                onClick={() => toggleSub(sub)}
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium transition-all duration-150 active:scale-95 cursor-pointer border ${
+                  active
+                    ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--text-primary)]'
+                    : 'glass-tile text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {active && <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] animate-fade-scale" />}
+                <span>{sub}</span>
+              </button>
+            );
+          })}
 
           {periodReturnPct !== null && (
             <span
-              className="ml-1 px-2 py-0.5 rounded-full font-num text-[10.5px] font-semibold"
+              key={`${stock.id}-${timeframe}`}
+              className="ml-1 px-2 py-0.5 rounded-full font-num text-[10.5px] font-semibold animate-fade-scale"
               style={{
                 color: periodReturnPct >= 0 ? palette.up : palette.down,
                 backgroundColor: periodReturnPct >= 0 ? palette.upBg : palette.downBg,
@@ -1239,13 +1381,21 @@ export const StockChart: React.FC<StockChartProps> = ({
         }`}
       >
         {drawMode && (
-          <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-20 px-3 py-1 rounded-full liquid-popover text-[11px] font-medium text-[var(--accent)] animate-bar-up">
-            {t.drawLineHint}
+          <div className="pointer-events-auto absolute top-2 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-2 pl-3 pr-1.5 py-1 rounded-full liquid-popover text-[11px] font-medium text-[var(--accent)] animate-bar-up">
+            <span>{t.drawLineHint}</span>
+            <button
+              type="button"
+              onClick={() => setDrawMode(false)}
+              className="p-0.5 rounded-full hover:bg-[var(--glass-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              aria-label={t.close}
+            >
+              <X className="w-3 h-3" />
+            </button>
           </div>
         )}
         {hasCompare ? (
           <div className="absolute top-1.5 left-2 z-10 flex flex-wrap items-center gap-1.5">
-            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full liquid-popover text-[10.5px] font-num font-semibold">
+            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full liquid-popover text-[10.5px] font-num font-semibold animate-fade-scale">
               <span
                 className="w-2 h-2 rounded-full"
                 style={{ background: getThemeAccent(theme, resolvedMode, accentPreset) }}
@@ -1260,7 +1410,7 @@ export const StockChart: React.FC<StockChartProps> = ({
             {compareSeries.map((cmp) => (
               <span
                 key={cmp.stock.id}
-                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full liquid-popover text-[10.5px] font-num font-semibold"
+                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full liquid-popover text-[10.5px] font-num font-semibold animate-fade-scale"
               >
                 <span className="w-2 h-2 rounded-full" style={{ background: cmp.color }} />
                 <span>{cmp.stock.symbol}</span>
@@ -1280,7 +1430,7 @@ export const StockChart: React.FC<StockChartProps> = ({
         ) : (
           activeOverlays.includes('MA') &&
           visibleCandles.length > 0 && (
-            <div className="pointer-events-none absolute top-1.5 left-2 z-10 flex items-center gap-2.5 text-[10px] font-num font-medium opacity-85">
+            <div className="pointer-events-none absolute top-1.5 left-2 z-10 flex items-center gap-2.5 text-[10px] font-num font-medium opacity-85 animate-fade-scale">
               <span style={{ color: isLight ? '#d97706' : '#fbbf24' }}>MA5</span>
               <span style={{ color: isLight ? '#0284c7' : '#38bdf8' }}>MA10</span>
               <span style={{ color: isLight ? '#7c3aed' : '#a78bfa' }}>MA20</span>
@@ -1289,10 +1439,14 @@ export const StockChart: React.FC<StockChartProps> = ({
           )
         )}
 
-        <div ref={containerRef} className="w-full h-full" />
+        <div ref={containerRef} className={`w-full h-full ${chartSettling ? 'animate-chart-settle' : ''}`} />
+
+        {snapshotFlash && (
+          <div className="pointer-events-none absolute inset-0 z-30 bg-white dark:bg-sky-100 rounded-[16px] animate-camera-flash" />
+        )}
 
         {loading && (
-          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 backdrop-blur-sm bg-[var(--glass-bg)] rounded-[16px]">
+          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 backdrop-blur-sm bg-[var(--glass-bg)] rounded-[16px] animate-fade-scale">
             <div className="w-8 h-8 rounded-full border-2 border-[var(--accent)] border-t-transparent animate-spin" />
             <span className="text-xs font-medium text-[var(--text-secondary)]">{t.loadingChart}</span>
           </div>

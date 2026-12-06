@@ -206,11 +206,11 @@ function createMiniWidgetWindow(): void {
   const iconPath = resolveIconPath();
 
   widgetWindow = new BrowserWindow({
-    width: 300,
-    height: 238,
-    minWidth: 236,
-    minHeight: 68,
-    x: Math.max(40, sw - 340),
+    width: 316,
+    height: 300,
+    minWidth: 260,
+    minHeight: 62,
+    x: Math.max(40, sw - 356),
     y: 72,
     frame: false,
     transparent: true,
@@ -615,6 +615,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle('store:saveFavorites', async (_e, favorites: FavoriteStock[]) => {
     writeFavorites(favorites);
     updateTrayMenu();
+    broadcastToAllWindows('favorites:updated', favorites);
   });
 
   ipcMain.handle('store:getGroups', async () => readGroups());

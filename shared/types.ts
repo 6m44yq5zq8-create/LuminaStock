@@ -379,6 +379,7 @@ export interface ElectronStockAPI {
 
   // Live background sync events (between main process monitor, main window, and mini-widget)
   onBackgroundQuotes: (callback: (quotes: Record<string, StockQuote>) => void) => () => void;
+  onFavoritesUpdated: (callback: (favorites: FavoriteStock[]) => void) => () => void;
   onAlertsUpdated: (callback: (alerts: PriceAlert[]) => void) => () => void;
   onSettingsUpdated: (callback: (settings: AppSettings) => void) => () => void;
   onSelectStockFromSystem: (callback: (stock: StockIdentifier) => void) => () => void;
