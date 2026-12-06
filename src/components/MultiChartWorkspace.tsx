@@ -48,6 +48,7 @@ interface SingleSplitPaneProps {
   theme: GlassTheme;
   accentPreset?: AccentPreset;
   resolvedMode: ResolvedAppearance;
+  compactVertical?: boolean;
   t: FullTranslationDict;
   onFocus: () => void;
   onUpdateConfig: (patch: Partial<SplitPaneConfig>) => void;
@@ -63,6 +64,7 @@ const SplitChartPane: React.FC<SingleSplitPaneProps> = ({
   theme,
   accentPreset = 'auto',
   resolvedMode,
+  compactVertical = false,
   t,
   onFocus,
   onUpdateConfig,
@@ -297,7 +299,11 @@ const SplitChartPane: React.FC<SingleSplitPaneProps> = ({
       </div>
 
       {/* Pane Canvas */}
-      <div className="relative flex-1 min-h-[150px] w-full rounded-[12px] overflow-hidden">
+      <div
+        className={`relative flex-1 w-full rounded-[12px] overflow-hidden ${
+          compactVertical ? 'min-h-[112px]' : 'min-h-[150px]'
+        }`}
+      >
         <div ref={containerRef} className="w-full h-full" />
         {loading && (
           <div className="absolute inset-0 flex items-center justify-center backdrop-blur-[2px] bg-[var(--glass-bg)]">
@@ -318,6 +324,8 @@ interface MultiChartWorkspaceProps {
   theme: GlassTheme;
   accentPreset?: AccentPreset;
   resolvedMode: ResolvedAppearance;
+  containerWidth?: number;
+  compactVertical?: boolean;
   t: FullTranslationDict;
   onFocusPane: (idx: number) => void;
   onUpdatePane: (idx: number, patch: Partial<SplitPaneConfig>) => void;
@@ -334,6 +342,8 @@ export const MultiChartWorkspace: React.FC<MultiChartWorkspaceProps> = ({
   theme,
   accentPreset = 'auto',
   resolvedMode,
+  containerWidth,
+  compactVertical = false,
   t,
   onFocusPane,
   onUpdatePane,
@@ -341,6 +351,7 @@ export const MultiChartWorkspace: React.FC<MultiChartWorkspaceProps> = ({
   onSwitchLayout,
 }) => {
   const visiblePanes = panes.slice(0, paneCount);
+  const twoCol = (containerWidth ?? 1000) >= 700;
 
   return (
     <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-2.5 overflow-hidden animate-view-in">
@@ -361,12 +372,16 @@ export const MultiChartWorkspace: React.FC<MultiChartWorkspaceProps> = ({
         </div>
       </GlassCard>
 
-      {/* Responsive Split Grid: 2-split stacks cleanly on narrow windows (< 900px); 4-grid uses 2x2 */}
+      {/* Responsive Split Grid: container-width aware 2-col vs stacked layout */}
       <div
         className={`flex-1 min-h-0 grid gap-2.5 ${
           paneCount === 2
-            ? 'grid-cols-1 md:grid-cols-2 grid-rows-2 md:grid-rows-1'
-            : 'grid-cols-1 md:grid-cols-2 grid-rows-4 md:grid-rows-2'
+            ? twoCol
+              ? 'grid-cols-2 grid-rows-1'
+              : 'grid-cols-1 grid-rows-2'
+            : twoCol
+            ? 'grid-cols-2 grid-rows-2'
+            : 'grid-cols-1 grid-rows-4'
         }`}
       >
         {visiblePanes.map((pane, idx) => (
@@ -380,6 +395,7 @@ export const MultiChartWorkspace: React.FC<MultiChartWorkspaceProps> = ({
             theme={theme}
             accentPreset={accentPreset}
             resolvedMode={resolvedMode}
+            compactVertical={compactVertical}
             t={t}
             onFocus={() => onFocusPane(idx)}
             onUpdateConfig={(patch) => onUpdatePane(idx, patch)}

@@ -217,7 +217,7 @@ function createMiniWidgetWindow(): void {
   }
 
   const primaryDisplay = screen.getPrimaryDisplay();
-  const { width: sw } = primaryDisplay.workAreaSize;
+  const workArea = primaryDisplay.workArea;
   const iconPath = resolveIconPath();
 
   widgetWindow = new BrowserWindow({
@@ -225,8 +225,8 @@ function createMiniWidgetWindow(): void {
     height: 300,
     minWidth: 260,
     minHeight: 62,
-    x: Math.max(40, sw - 356),
-    y: 72,
+    x: Math.max(workArea.x + 20, workArea.x + workArea.width - 344),
+    y: Math.max(workArea.y + 20, workArea.y + 44),
     frame: false,
     transparent: true,
     backgroundColor: '#00000000',
@@ -562,15 +562,17 @@ function showDesktopNotification(title: string, body: string, stockToOpen?: Stoc
 
 function resolveSafeWindowBounds(): { x?: number; y?: number; width: number; height: number; isMaximized: boolean } {
   const workArea = screen.getPrimaryDisplay().workArea;
-  const defaultW = Math.max(760, Math.min(1440, workArea.width - 36));
-  const defaultH = Math.max(540, Math.min(900, workArea.height - 36));
+  const minW = Math.min(680, workArea.width);
+  const minH = Math.min(500, workArea.height);
+  const defaultW = Math.max(minW, Math.min(1480, Math.round(workArea.width * 0.88)));
+  const defaultH = Math.max(minH, Math.min(920, Math.round(workArea.height * 0.88)));
   const saved = readWindowState();
   if (!saved) {
     return { width: defaultW, height: defaultH, isMaximized: false };
   }
 
-  const width = Math.max(760, Math.min(saved.width, workArea.width));
-  const height = Math.max(540, Math.min(saved.height, workArea.height));
+  const width = Math.max(minW, Math.min(saved.width, workArea.width));
+  const height = Math.max(minH, Math.min(saved.height, workArea.height));
 
   if (typeof saved.x === 'number' && typeof saved.y === 'number') {
     const displays = screen.getAllDisplays();
@@ -604,8 +606,8 @@ function createMainWindow(startHidden = false): void {
     y: bounds.y,
     width: bounds.width,
     height: bounds.height,
-    minWidth: 760,
-    minHeight: 540,
+    minWidth: 680,
+    minHeight: 500,
     skipTaskbar: false,
     frame: isMac,
     ...(isMac

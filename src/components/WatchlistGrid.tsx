@@ -32,6 +32,7 @@ interface WatchlistGridProps {
   colorScheme: ColorScheme;
   resolvedMode: ResolvedAppearance;
   language: LanguageCode;
+  containerWidth?: number;
   t: FullTranslationDict;
   onBaseCurrencyChange: (curr: PortfolioCurrency) => void;
   onSelectStock: (stock: StockIdentifier) => void;
@@ -51,6 +52,7 @@ export const WatchlistGrid: React.FC<WatchlistGridProps> = ({
   colorScheme,
   resolvedMode,
   language,
+  containerWidth,
   t,
   onBaseCurrencyChange,
   onSelectStock,
@@ -60,6 +62,8 @@ export const WatchlistGrid: React.FC<WatchlistGridProps> = ({
   onBackToChart,
 }) => {
   const palette = useMemo(() => getTrendPalette(colorScheme, resolvedMode), [colorScheme, resolvedMode]);
+  const w = containerWidth ?? 1000;
+  const gridColsClass = w >= 960 ? 'grid-cols-3' : w >= 560 ? 'grid-cols-2' : 'grid-cols-1';
 
   // Unified multi-currency portfolio valuation converted via live FX rates into baseCurrency
   const unifiedPortfolio = useMemo(() => {
@@ -172,7 +176,7 @@ export const WatchlistGrid: React.FC<WatchlistGridProps> = ({
             </div>
           </GlassCard>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 pb-4">
+          <div className={`grid ${gridColsClass} gap-3 pb-4`}>
             {favorites.map((fav) => {
               const q = quotes[fav.id];
               const pos = positions[fav.id];

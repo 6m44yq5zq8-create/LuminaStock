@@ -5,7 +5,7 @@
   <p>免费双引擎 + 自建/自有股票 API 桌面终端 · 本地历史数据缓存省额度 · 液态玻璃原生质感 · 多窗专业分屏 · 组合归因与只读券商同步</p>
   <p>
     <a href="https://github.com/6m44yq5zq8-create/LuminaStock/releases/latest">
-      <img src="https://img.shields.io/badge/Version-v1.2.2-0A84FF.svg" alt="LuminaStock v1.2.2" />
+      <img src="https://img.shields.io/badge/Version-v1.2.3-0A84FF.svg" alt="LuminaStock v1.2.3" />
     </a>
     <a href="https://github.com/6m44yq5zq8-create/LuminaStock/releases/latest">
       <img src="https://img.shields.io/github/v/release/6m44yq5zq8-create/LuminaStock?display_name=tag&sort=semver" alt="GitHub Release" />
@@ -38,7 +38,7 @@
 
 Most open-source stock tools force a trade-off: terminal-only CLIs without real charting, single-market scripts requiring paid API keys, or self-hosted portfolio trackers without live technical analysis. **LuminaStock** works out of the box on desktop with **zero API keys and zero account registration**:
 
-| Capability | Typical Open-Source Stock Viewers | **LuminaStock v1.2.2** |
+| Capability | Typical Open-Source Stock Viewers | **LuminaStock v1.2.3** |
 | :--- | :---: | :---: |
 | **Market Data Feeds** | Single paid API key only OR brittle scraper | **3-Engine Smart Auto (`Eastmoney Multi-Host + Tencent Backup + Yahoo`) + Custom API (`Twelve Data / Finnhub Free / Alpha Vantage / Polygon / Custom REST`)** |
 | **Quota & Offline Resilience** | Re-fetches identical history on every click | **Per-Provider Isolated Historical K-Line Cache (`Daily / Intraday TTL`, Offline Stale Fallback, `Ctrl+R` Live Force)** |
@@ -54,11 +54,10 @@ Most open-source stock tools force a trade-off: terminal-only CLIs without real 
 | **Data Ownership & Updates** | Fixed AppData / manual zip replacement | **Relocatable Local Storage Folder + Receipt-Verified GitHub Releases Auto-Updater (`Win / macOS / Linux`)** |
 | **Themes & Localization** | Static dark/light in 1–2 languages | **10 Minimal & Soft-Tint Glass Themes (`System / Light / Dark`) × 10 Languages** |
 
-> **What's New in v1.2.2** · See [CHANGELOG.md](CHANGELOG.md) and [docs/RELEASE_NOTES_v1.2.2.md](docs/RELEASE_NOTES_v1.2.2.md):
-> - **Security Hardening & Checksums**: Enabled `sandbox: true` on all Chromium renderers, isolated Linux AES-256-GCM fallback `.luminastock-keystore` under `userData`, blocked unencrypted remote `http://` endpoints in Custom API settings, and published automated `SHA256SUMS.txt` manifests on every release.
-> - **Data Resilience & Per-Provider Cache**: Added multi-host Eastmoney failover + native **Tencent Finance (`qt.gtimg.cn` / `web.ifzq.gtimg.cn`)** CN/HK/US backup engine, provider-isolated K-line disk cache buckets (`v2`), and live quote currency/spike compatibility guards.
-> - **Quant Script Lab, Valuation Snapshot & Diagnostics**: Added **Valuation & 52W Range Snapshot**, zero-`eval` AST **Custom Formula Overlay & Strategy Backtest Studio**, and rolling secret-redacted **Diagnostic Logs** (`Settings → Data & Storage`).
-> - **Quality, CI/CD & Cross-Platform**: Removed unused `git` package, enforced Node `>=20`, added automated financial-math & security unit test suites + 3-OS GitHub Actions CI matrix + `skipTaskbar: false` Linux window recovery.
+> **What's New in v1.2.3** · See [CHANGELOG.md](CHANGELOG.md) and [docs/RELEASE_NOTES_v1.2.3.md](docs/RELEASE_NOTES_v1.2.3.md):
+> - **Cross-Platform Responsive Windowing & Draggable Sidebar/Chart Splitter**: Drag the vertical glass splitter between the left Watchlist and Chart workspace to adjust proportions persistently (`188px–460px`, double-click to reset, `ArrowLeft`/`ArrowRight` fine-tune). Lowered minimum usable bounds to `680×500` across Windows Snap, macOS Split View (with safe `workArea` notch/Dock clearance), and Linux tiling WMs.
+> - **Container-Width Adaptive UI**: Sidebar density (compact hides sparklines/pills cleanly, wide expands sparklines & intraday delta), Hero Header, Chart Toolbar & OHLCV pill, Multi-Chart Split Grids (`700px` container threshold), Watchlist Grid, and Portfolio X-Ray all respond dynamically to available panel width & short HiDPI heights (`≤ 680px`).
+> - **Includes All v1.2.2 Security & Resilience Upgrades**: Chromium `sandbox: true`, isolated Linux `.luminastock-keystore`, HTTPS-only remote APIs, multi-host Eastmoney + native Tencent Finance failover, per-provider v2 history cache, AST Script Lab, and `SHA256SUMS.txt`.
 
 ---
 
@@ -176,8 +175,8 @@ npm run dist:linux   # Linux AppImage + DEB (run on Linux) -> release/LuminaStoc
 ### Publish Multi-Platform Releases (CI/CD)
 Pre-configured for [`6m44yq5zq8-create/LuminaStock`](https://github.com/6m44yq5zq8-create/LuminaStock) via [`.github/workflows/release.yml`](.github/workflows/release.yml): pushing a `v*` tag automatically synchronizes `package.json`, builds Windows (`nsis`), macOS (`dmg`/`zip` arm64 & x64), and Linux (`AppImage`/`deb` x64 & arm64) in parallel, publishes platform manifests (`latest.yml`, `latest-mac.yml`, `latest-linux.yml`, `latest-linux-arm64.yml`), and generates `SHA256SUMS.txt`:
 ```bash
-git tag v1.2.2
-git push origin v1.2.2
+git tag v1.2.3
+git push origin v1.2.3
 ```
 
 ---

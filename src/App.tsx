@@ -32,6 +32,11 @@ import { getTranslations } from './i18n/extra';
 import { formatPrice } from './utils/format';
 import { computeQuantReport } from './utils/quant';
 import { evaluateFormulaSeries, type CustomFormulaOverlay } from './utils/customScript';
+import {
+  INLINE_SIDEBAR_BREAKPOINT,
+  clampSidebarRatio,
+  computeWorkspaceLayout,
+} from './utils/layoutMetrics';
 import { api } from './services/api';
 import { LiquidBackdrop } from './components/LiquidGlass';
 import { TopBar, type CommandItem } from './components/TopBar';
@@ -94,29 +99,27 @@ export const App: React.FC = () => {
   );
   const [settingsReady, setSettingsReady] = useState(false);
 
-  // Responsive viewport tracking (adapts cleanly to half-screen 800-960px & 720p/150% DPI laptops)
-  const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
-  const isCompactScreen = viewportWidth < 1040;
-  const isRightDrawerOverlay = viewportWidth < 1360;
-  const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 1040);
+  // Responsive viewport tracking (adapts cleanly across Windows/macOS/Linux half-screen & HiDPI screens)
+  const [viewportSize, setViewportSize] = useState(() => ({
+    width: window.innerWidth,
+    height: window.innerHeight,
+  }));
+  const [sidebarOpen, setSidebarOpen] = useState(
+    () => window.innerWidth >= INLINE_SIDEBAR_BREAKPOINT
+  );
+  const [dragSidebarPx, setDragSidebarPx] = useState<number | null>(null);
+  const [isResizingSidebar, setIsResizingSidebar] = useState(false);
 
   useEffect(() => {
     const onResize = () => {
-      const w = window.innerWidth;
-      setViewportWidth(w);
+      setViewportSize({
+        width: window.innerWidth,
+        height: window.innerHeight,
+      });
     };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
-
-  // Auto-collapse sidebar when shrinking into compact / half-screen width
-  const prevCompactRef = useRef(isCompactScreen);
-  useEffect(() => {
-    if (prevCompactRef.current !== isCompactScreen) {
-      prevCompactRef.current = isCompactScreen;
-      setSidebarOpen(!isCompactScreen);
-    }
-  }, [isCompactScreen]);
 
   const [favorites, setFavorites] = useState<FavoriteStock[]>([]);
   const [groups, setGroups] = useState<WatchlistGroup[]>([]);
@@ -175,7 +178,7 @@ export const App: React.FC = () => {
   const [storageInfo, setStorageInfo] = useState<StorageLocationInfo | null>(null);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({
     stage: 'idle',
-    currentVersion: '1.2.2',
+    currentVersion: '1.2.3',
   });
   const [activeCustomFormula, setActiveCustomFormula] = useState<string | null>(null);
   const [chartCacheMeta, setChartCacheMeta] = useState<{
@@ -196,6 +199,37 @@ export const App: React.FC = () => {
     settings.appearance === 'system' ? systemMode : settings.appearance;
 
   const t = useMemo(() => getTranslations(settings.language), [settings.language]);
+
+  const layout = useMemo(() => {
+    const outerPad = viewportSize.width >= 640 ? 32 : 24;
+    const approxContent = Math.max(320, viewportSize.width - outerPad);
+    const activeRatio =
+      dragSidebarPx !== null ? dragSidebarPx / approxContent : settings.sidebarRatio;
+    return computeWorkspaceLayout({
+      viewportWidth: viewportSize.width,
+      viewportHeight: viewportSize.height,
+      sidebarOpen,
+      sidebarRatio: activeRatio,
+      rightPanelOpen: rightPanel !== 'none',
+      isChartExpanded,
+    });
+  }, [
+    viewportSize.width,
+    viewportSize.height,
+    sidebarOpen,
+    dragSidebarPx,
+    settings.sidebarRatio,
+    rightPanel,
+    isChartExpanded,
+  ]);
+
+  const prevCompactRef = useRef(layout.isCompactScreen);
+  useEffect(() => {
+    if (prevCompactRef.current !== layout.isCompactScreen) {
+      prevCompactRef.current = layout.isCompactScreen;
+      setSidebarOpen(!layout.isCompactScreen);
+    }
+  }, [layout.isCompactScreen]);
 
   const quantReport = useMemo(
     () => computeQuantReport(candles, isIntraday),
@@ -311,7 +345,7 @@ export const App: React.FC = () => {
         if (loadedSettings.onboardingCompleted === false) {
           setViewMode('chart');
           setIsChartExpanded(false);
-          if (window.innerWidth >= 1040) setSidebarOpen(true);
+          if (window.innerWidth >= INLINE_SIDEBAR_BREAKPOINT) setSidebarOpen(true);
           setOnboardingOpen(true);
         }
         setChartStyle(loadedSettings.defaultChartStyle || 'candlestick');
@@ -407,11 +441,88 @@ export const App: React.FC = () => {
   const openOnboardingGuide = useCallback(() => {
     setViewMode('chart');
     setIsChartExpanded(false);
-    if (window.innerWidth >= 1040) {
+    if (window.innerWidth >= INLINE_SIDEBAR_BREAKPOINT) {
       setSidebarOpen(true);
     }
     setOnboardingOpen(true);
   }, []);
+
+  const handleStartSidebarResize = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0 || layout.isCompactScreen || isChartExpanded) return;
+      e.preventDefault();
+      const startX = e.clientX;
+      const startWidth = layout.sidebarWidthPx;
+      const { contentWidth, minSidebarPx, maxSidebarPx } = layout;
+      let latestPx = startWidth;
+
+      setIsResizingSidebar(true);
+      setDragSidebarPx(startWidth);
+
+      const prevCursor = document.body.style.cursor;
+      const prevSelect = document.body.style.userSelect;
+      document.body.style.cursor = 'col-resize';
+      document.body.style.userSelect = 'none';
+
+      const onMove = (ev: PointerEvent) => {
+        const nextPx = Math.max(
+          minSidebarPx,
+          Math.min(maxSidebarPx, Math.round(startWidth + (ev.clientX - startX)))
+        );
+        latestPx = nextPx;
+        setDragSidebarPx(nextPx);
+      };
+
+      const finish = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', finish);
+        window.removeEventListener('pointercancel', finish);
+        document.body.style.cursor = prevCursor;
+        document.body.style.userSelect = prevSelect;
+        setIsResizingSidebar(false);
+        setDragSidebarPx(null);
+        updateSettings({
+          sidebarRatio: clampSidebarRatio(latestPx, contentWidth, minSidebarPx, maxSidebarPx),
+        });
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', finish);
+      window.addEventListener('pointercancel', finish);
+    },
+    [layout, isChartExpanded, updateSettings]
+  );
+
+  const handleResetSidebarRatio = useCallback(() => {
+    updateSettings({ sidebarRatio: undefined });
+    showToast(t.resizeSidebarResetToast);
+  }, [updateSettings, showToast, t.resizeSidebarResetToast]);
+
+  const handleResizerKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        e.preventDefault();
+        const step = e.shiftKey ? 40 : 16;
+        const delta = e.key === 'ArrowLeft' ? -step : step;
+        const nextPx = Math.max(
+          layout.minSidebarPx,
+          Math.min(layout.maxSidebarPx, layout.sidebarWidthPx + delta)
+        );
+        updateSettings({
+          sidebarRatio: clampSidebarRatio(
+            nextPx,
+            layout.contentWidth,
+            layout.minSidebarPx,
+            layout.maxSidebarPx
+          ),
+        });
+      } else if (e.key === 'Enter' || e.key === '0') {
+        e.preventDefault();
+        handleResetSidebarRatio();
+      }
+    },
+    [layout, updateSettings, handleResetSidebarRatio]
+  );
 
   const handleFinishOnboarding = useCallback(() => {
     setOnboardingOpen(false);
@@ -678,7 +789,7 @@ export const App: React.FC = () => {
   // Selecting a stock updates focused split pane when in Split mode, or main chart otherwise!
   const handleSelectStock = useCallback(
     (stock: StockIdentifier) => {
-      if (isCompactScreen) setSidebarOpen(false);
+      if (layout.isCompactScreen) setSidebarOpen(false);
 
       setRecentStocks((prev) => {
         const next = [stock, ...prev.filter((x) => x.id !== stock.id)].slice(0, 10);
@@ -697,7 +808,7 @@ export const App: React.FC = () => {
       setCompareStocks((prev) => prev.filter((c) => c.id !== stock.id));
       setViewMode('chart');
     },
-    [viewMode, activeSplitIdx, isCompactScreen]
+    [viewMode, activeSplitIdx, layout.isCompactScreen]
   );
 
   // Custom chart line drawings CRUD
@@ -1099,7 +1210,7 @@ export const App: React.FC = () => {
           setIsChartExpanded(false);
         } else if (rightPanel !== 'none') {
           setRightPanel('none');
-        } else if (isCompactScreen && sidebarOpen) {
+        } else if (layout.isCompactScreen && sidebarOpen) {
           setSidebarOpen(false);
         }
       }
@@ -1112,7 +1223,7 @@ export const App: React.FC = () => {
     handleRefreshAll,
     isChartExpanded,
     rightPanel,
-    isCompactScreen,
+    layout.isCompactScreen,
     sidebarOpen,
   ]);
 
@@ -1152,6 +1263,8 @@ export const App: React.FC = () => {
       colorScheme={settings.colorScheme}
       resolvedMode={resolvedMode}
       viewMode={viewMode}
+      panelWidth={layout.isCompactScreen ? 292 : layout.sidebarWidthPx}
+      compactVertical={layout.isShortViewport}
       t={t}
       onSelectStock={handleSelectStock}
       onRemoveFavorite={removeFavorite}
@@ -1161,7 +1274,7 @@ export const App: React.FC = () => {
       onToggleFavoriteGroup={handleToggleFavoriteGroup}
       onChangeViewMode={(m) => {
         setViewMode(m);
-        if (isCompactScreen) setSidebarOpen(false);
+        if (layout.isCompactScreen) setSidebarOpen(false);
       }}
     />
   );
@@ -1183,6 +1296,8 @@ export const App: React.FC = () => {
         privacyMode={settings.privacyMode}
         miniWidgetOpen={miniWidgetOpen}
         sidebarOpen={sidebarOpen}
+        viewportWidth={viewportSize.width}
+        compactVertical={layout.isShortViewport}
         popularStocks={popularStocks}
         recentStocks={recentStocks}
         favoriteIds={favoriteIds}
@@ -1217,28 +1332,57 @@ export const App: React.FC = () => {
           indices={indices}
           colorScheme={settings.colorScheme}
           resolvedMode={resolvedMode}
+          compactVertical={layout.isShortViewport}
           t={t}
           onSelectIndex={handleSelectStock}
         />
       )}
 
-      <main className="relative z-10 flex-1 min-h-0 flex gap-3 px-3 sm:px-4 pb-3 sm:pb-4 pt-1 overflow-hidden">
-        {/* Desktop Inline Watchlist Sidebar (smooth animated glide collapse) */}
-        {!isChartExpanded && !isCompactScreen && (
+      <main className="relative z-10 flex-1 min-h-0 flex gap-0 px-3 sm:px-4 pb-3 sm:pb-4 pt-1 overflow-hidden">
+        {/* Desktop Inline Watchlist Sidebar (adjustable ratio + smooth animated collapse) */}
+        {!isChartExpanded && !layout.isCompactScreen && (
           <aside
-            className={`transition-sidebar shrink-0 min-h-0 overflow-hidden ${
+            className={`${isResizingSidebar ? '' : 'transition-sidebar'} shrink-0 min-h-0 overflow-hidden ${
               sidebarOpen
-                ? 'w-[276px] xl:w-[304px] opacity-100 translate-x-0'
-                : 'w-0 -mr-3 opacity-0 -translate-x-3 pointer-events-none'
+                ? 'opacity-100 translate-x-0'
+                : 'opacity-0 -translate-x-3 pointer-events-none'
             }`}
+            style={{ width: sidebarOpen ? `${layout.sidebarWidthPx}px` : '0px' }}
             aria-hidden={!sidebarOpen}
           >
-            <div className="w-[276px] xl:w-[304px] h-full min-h-0">{sidebarNode}</div>
+            <div className="w-full h-full min-h-0">{sidebarNode}</div>
           </aside>
         )}
 
+        {/* Draggable Liquid Glass Resizer between Sidebar & Workspace */}
+        {!isChartExpanded && !layout.isCompactScreen && sidebarOpen && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-valuemin={layout.minSidebarPx}
+            aria-valuemax={layout.maxSidebarPx}
+            aria-valuenow={layout.sidebarWidthPx}
+            aria-label={t.resizeSidebarHint}
+            title={t.resizeSidebarHint}
+            data-testid="sidebar-resizer"
+            data-dragging={isResizingSidebar ? 'true' : 'false'}
+            tabIndex={0}
+            onPointerDown={handleStartSidebarResize}
+            onDoubleClick={handleResetSidebarRatio}
+            onKeyDown={handleResizerKeyDown}
+            className="app-no-drag sidebar-resizer-handle"
+          >
+            <div className="sidebar-resizer-pill" />
+            {isResizingSidebar && (
+              <div className="pointer-events-none absolute top-3 left-3.5 z-50 px-2.5 py-1 rounded-full liquid-popover text-[10.5px] font-num font-semibold text-[var(--text-primary)] whitespace-nowrap animate-fade-scale">
+                {layout.sidebarRatioPct}% · {layout.mainRatioPct}% · {layout.sidebarWidthPx}px
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Compact / Half-Screen Slide-Over Liquid Glass Watchlist Drawer */}
-        {!isChartExpanded && isCompactScreen && sidebarOpen && (
+        {!isChartExpanded && layout.isCompactScreen && sidebarOpen && (
           <div
             className="fixed inset-0 top-[46px] z-40 flex bg-black/22 backdrop-blur-[2px] p-3 animate-modal-backdrop-in"
             onClick={() => setSidebarOpen(false)}
@@ -1267,6 +1411,8 @@ export const App: React.FC = () => {
             theme={settings.theme}
             accentPreset={settings.accentPreset || 'auto'}
             resolvedMode={resolvedMode}
+            containerWidth={layout.mainWidthPx}
+            compactVertical={layout.isShortViewport}
             t={t}
             onFocusPane={setActiveSplitIdx}
             onUpdatePane={(idx, patch) =>
@@ -1290,6 +1436,7 @@ export const App: React.FC = () => {
             colorScheme={settings.colorScheme}
             resolvedMode={resolvedMode}
             language={settings.language}
+            containerWidth={layout.mainWidthPx}
             t={t}
             onBaseCurrencyChange={(baseCurrency: PortfolioCurrency) =>
               updateSettings({ baseCurrency })
@@ -1314,6 +1461,7 @@ export const App: React.FC = () => {
             resolvedMode={resolvedMode}
             selectedStock={selectedStock}
             journal={journal}
+            containerWidth={layout.mainWidthPx}
             t={t}
             onBaseCurrencyChange={(baseCurrency: PortfolioCurrency) =>
               updateSettings({ baseCurrency })
@@ -1337,7 +1485,11 @@ export const App: React.FC = () => {
             onBackToChart={() => setViewMode('chart')}
           />
         ) : (
-          <section className="flex-1 min-w-0 min-h-0 flex flex-col gap-2.5 overflow-hidden animate-view-in">
+          <section
+            className={`flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden animate-view-in ${
+              layout.isShortViewport ? 'gap-1.5' : 'gap-2.5'
+            }`}
+          >
             {!isChartExpanded && (
               <StockHeroHeader
                 stock={selectedStock}
@@ -1353,6 +1505,8 @@ export const App: React.FC = () => {
                 colorScheme={settings.colorScheme}
                 resolvedMode={resolvedMode}
                 language={settings.language}
+                containerWidth={layout.effectiveChartWidthPx}
+                compactVertical={layout.isShortViewport}
                 t={t}
                 onToggleFavorite={() => toggleFavorite(selectedStock)}
                 onOpenPosition={() => setPositionOpen(true)}
@@ -1403,12 +1557,14 @@ export const App: React.FC = () => {
                 position={positions[selectedStock.id]}
                 activeAlerts={activeAlertsForStock}
                 customOverlay={customOverlay}
+                containerWidth={layout.effectiveChartWidthPx}
+                compactVertical={layout.isShortViewport}
               />
 
-              {/* Right Context Drawer (Quant Analytics or Live News): Inline on wide screens, frosted floating overlay on compact/laptop screens */}
+              {/* Right Context Drawer (Quant Analytics or Live News): Inline when chart area is roomy, frosted floating overlay when narrow */}
               {rightPanel !== 'none' && !isChartExpanded && (
                 <>
-                  {isRightDrawerOverlay && (
+                  {layout.isRightDrawerOverlay && (
                     <div
                       className="absolute inset-0 z-20 rounded-[22px] bg-black/14 backdrop-blur-[2px] animate-modal-backdrop-in"
                       onClick={() => setRightPanel('none')}
@@ -1416,10 +1572,11 @@ export const App: React.FC = () => {
                   )}
                   <aside
                     key={rightPanel}
+                    style={{ width: `${layout.rightDrawerWidthPx}px` }}
                     className={
-                      isRightDrawerOverlay
-                        ? 'absolute right-0 top-0 bottom-0 z-30 w-[312px] max-w-[90%] liquid-drawer animate-drawer-right'
-                        : 'w-[300px] xl:w-[322px] shrink-0 h-full min-h-0 animate-drawer-right'
+                      layout.isRightDrawerOverlay
+                        ? 'absolute right-0 top-0 bottom-0 z-30 max-w-[90%] liquid-drawer animate-drawer-right'
+                        : 'shrink-0 h-full min-h-0 animate-drawer-right'
                     }
                   >
                     {rightPanel === 'news' ? (

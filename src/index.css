@@ -1317,10 +1317,48 @@ body,
   .transition-spotlight,
   .transition-coachmark,
   .transition-sidebar,
+  .sidebar-resizer-pill,
   .liquid-orb {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* Resizable Left Sidebar / Chart Splitter */
+.sidebar-resizer-handle {
+  position: relative;
+  width: 10px;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sidebar-resizer-pill {
+  width: 3px;
+  height: 34px;
+  border-radius: 9999px;
+  background: var(--glass-border-side);
+  opacity: 0.48;
+  transition:
+    width 0.16s var(--ease-spring),
+    height 0.16s var(--ease-spring),
+    opacity 0.16s ease,
+    background-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+.sidebar-resizer-handle:hover .sidebar-resizer-pill,
+.sidebar-resizer-handle:focus-visible .sidebar-resizer-pill,
+.sidebar-resizer-handle[data-dragging='true'] .sidebar-resizer-pill {
+  width: 4px;
+  height: 58px;
+  background: var(--accent);
+  opacity: 0.95;
+  box-shadow: 0 0 12px var(--accent-soft);
 }
 
 /* Subtle Hairline Dividers */

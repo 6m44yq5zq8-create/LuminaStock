@@ -7,7 +7,7 @@ function getUserDataDir() {
 
 const app = {
   isPackaged: false,
-  getVersion: () => '1.2.2',
+  getVersion: () => '1.2.3',
   getAppPath: () => process.cwd(),
   getPath: (name) => {
     if (name === 'userData') return getUserDataDir();

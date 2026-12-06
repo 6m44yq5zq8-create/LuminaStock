@@ -63,6 +63,8 @@ interface TopBarProps {
   privacyMode: boolean;
   miniWidgetOpen: boolean;
   sidebarOpen: boolean;
+  viewportWidth?: number;
+  compactVertical?: boolean;
   popularStocks: StockIdentifier[];
   recentStocks: StockIdentifier[];
   favoriteIds: Set<string>;
@@ -105,6 +107,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   privacyMode,
   miniWidgetOpen,
   sidebarOpen,
+  viewportWidth,
+  compactVertical,
   popularStocks,
   recentStocks,
   favoriteIds,
@@ -251,14 +255,21 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   const isMac = api?.platform === 'darwin';
   const currentLangMeta = LANGUAGES.find((l) => l.code === language) ?? LANGUAGES[0];
+  const vpWidth = viewportWidth ?? 1280;
+  const hideBrandIcon = !isMac && vpWidth < 740;
+  const compactControls = vpWidth < 780;
 
   const AppearanceIcon =
     appearance === 'system' ? Monitor : appearance === 'light' ? Sun : Moon;
 
   return (
-    <header className="app-drag relative z-40 flex items-center justify-between gap-3 px-4 pt-2.5 pb-1.5 shrink-0">
+    <header
+      className={`app-drag relative z-40 flex items-center justify-between gap-1.5 sm:gap-2.5 px-2.5 sm:px-4 shrink-0 ${
+        compactVertical ? 'pt-1.5 pb-1' : 'pt-2.5 pb-1.5'
+      }`}
+    >
       {/* Left Brand Mark + Responsive Sidebar Toggle */}
-      <div className={`flex items-center gap-2 shrink-0 ${isMac ? 'pl-[72px]' : ''}`}>
+      <div className={`flex items-center gap-1.5 sm:gap-2 shrink-0 ${isMac ? 'pl-[72px]' : ''}`}>
         <button
           type="button"
           data-tour="sidebar-toggle"
@@ -270,13 +281,15 @@ export const TopBar: React.FC<TopBarProps> = ({
         >
           <PanelLeft className="w-3.5 h-3.5" />
         </button>
-        <div className="w-7 h-7 rounded-[9px] liquid-glass-elevated flex items-center justify-center shrink-0">
-          <svg viewBox="0 0 20 20" fill="none" className="w-4 h-4 text-[var(--text-primary)]">
-            <rect x="3" y="11" width="2.6" height="5.5" rx="0.8" fill="currentColor" opacity="0.45" />
-            <rect x="8.7" y="7.5" width="2.6" height="9" rx="0.8" fill="currentColor" opacity="0.72" />
-            <rect x="14.4" y="3.5" width="2.6" height="13" rx="0.8" fill="currentColor" />
-          </svg>
-        </div>
+        {!hideBrandIcon && (
+          <div className="w-7 h-7 rounded-[9px] liquid-glass-elevated flex items-center justify-center shrink-0">
+            <svg viewBox="0 0 20 20" fill="none" className="w-4 h-4 text-[var(--text-primary)]">
+              <rect x="3" y="11" width="2.6" height="5.5" rx="0.8" fill="currentColor" opacity="0.45" />
+              <rect x="8.7" y="7.5" width="2.6" height="9" rx="0.8" fill="currentColor" opacity="0.72" />
+              <rect x="14.4" y="3.5" width="2.6" height="13" rx="0.8" fill="currentColor" />
+            </svg>
+          </div>
+        )}
         <span className="text-[14px] font-semibold tracking-tight text-[var(--text-primary)] hidden lg:inline">
           {t.appName}
         </span>
@@ -286,7 +299,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       <div
         ref={searchBoxRef}
         data-tour="omnibar"
-        className="app-no-drag relative flex-1 min-w-[160px] max-w-[520px] mx-1 sm:mx-2"
+        className="app-no-drag relative flex-1 min-w-[104px] max-w-[520px] mx-0.5 sm:mx-2"
       >
         <div
           className={`flex items-center gap-2.5 px-3.5 py-1.5 rounded-full liquid-glass transition-all ${
@@ -472,12 +485,12 @@ export const TopBar: React.FC<TopBarProps> = ({
       {/* Right Utility Controls + Native Window Controls */}
       <div className="app-no-drag flex items-center gap-1.5 shrink-0">
         <div data-tour="topbar-tools" className="flex items-center gap-1.5">
-          {/* Privacy Stealth Mode */}
+        {/* Privacy Stealth Mode */}
         <button
           type="button"
           onClick={onTogglePrivacy}
           title={t.privacyMode}
-          className={`liquid-pill w-8 h-8 p-0 hidden sm:inline-flex ${privacyMode ? 'liquid-pill-active text-[var(--accent)]' : ''}`}
+          className={`liquid-pill w-8 h-8 p-0 hidden md:inline-flex ${privacyMode ? 'liquid-pill-active text-[var(--accent)]' : ''}`}
         >
           {privacyMode ? <EyeOff className="w-3.5 h-3.5 text-[var(--accent)]" /> : <Eye className="w-3.5 h-3.5" />}
         </button>
@@ -593,7 +606,9 @@ export const TopBar: React.FC<TopBarProps> = ({
             }`}
           >
             <Globe className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-            <span>{currentLangMeta.shortLabel}</span>
+            <span className={compactControls ? 'hidden' : 'hidden md:inline'}>
+              {currentLangMeta.shortLabel}
+            </span>
           </button>
 
           <AnchoredPopover
@@ -666,13 +681,13 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         {!isMac && (
           <>
-            <div className="w-px h-4 glass-divider mx-1" />
+            <div className="w-px h-4 glass-divider mx-0.5 sm:mx-1" />
 
             {/* Window Controls (Windows / Linux) */}
             <button
               type="button"
               onClick={() => api.windowMinimize()}
-              className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--glass-subtle)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+              className="w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--glass-subtle)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
               aria-label="Minimize"
             >
               <Minus className="w-3.5 h-3.5" />
@@ -680,7 +695,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               type="button"
               onClick={() => api.windowMaximizeToggle()}
-              className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--glass-subtle)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+              className="w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--glass-subtle)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
               aria-label="Maximize"
             >
               {isMaximized ? <Copy className="w-3 h-3" /> : <Square className="w-3 h-3" />}
@@ -688,7 +703,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               type="button"
               onClick={() => api.windowClose()}
-              className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-red-500/85 hover:text-white transition-colors cursor-pointer"
+              className="w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-red-500/85 hover:text-white transition-colors cursor-pointer"
               aria-label="Close"
             >
               <X className="w-4 h-4" />

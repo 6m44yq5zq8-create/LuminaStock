@@ -30,6 +30,8 @@ export interface ScriptLabTranslations {
   openLogFolderBtn: string;
   exportLogsBtn: string;
   logsExportedToast: string;
+  resizeSidebarHint: string;
+  resizeSidebarResetToast: string;
 }
 
 export const SCRIPT_LAB_TRANSLATIONS: Record<LanguageCode, ScriptLabTranslations> = {
@@ -63,6 +65,8 @@ export const SCRIPT_LAB_TRANSLATIONS: Record<LanguageCode, ScriptLabTranslations
     openLogFolderBtn: 'Open Logs',
     exportLogsBtn: 'Export Log',
     logsExportedToast: 'Diagnostic log exported',
+    resizeSidebarHint: 'Drag to resize sidebar · Double-click to reset',
+    resizeSidebarResetToast: 'Sidebar ratio reset to default',
   },
   'zh-CN': {
     quantTabOverview: '量化与估值',
@@ -94,6 +98,8 @@ export const SCRIPT_LAB_TRANSLATIONS: Record<LanguageCode, ScriptLabTranslations
     openLogFolderBtn: '打开日志目录',
     exportLogsBtn: '导出诊断日志',
     logsExportedToast: '已导出脱敏诊断日志',
+    resizeSidebarHint: '拖动调整自选栏与图表宽度占比 · 双击重置默认比例',
+    resizeSidebarResetToast: '已恢复侧栏与图表默认比例',
   },
   'zh-TW': {
     quantTabOverview: '量化與估值',
@@ -125,6 +131,8 @@ export const SCRIPT_LAB_TRANSLATIONS: Record<LanguageCode, ScriptLabTranslations
     openLogFolderBtn: '開啟日誌目錄',
     exportLogsBtn: '匯出日誌',
     logsExportedToast: '已匯出診斷日誌',
+    resizeSidebarHint: '拖動調整側欄與圖表比例 · 雙擊重設預設',
+    resizeSidebarResetToast: '已重設側欄預設比例',
   },
   ja: {
     quantTabOverview: '定量・バリュエーション',
@@ -156,6 +164,8 @@ export const SCRIPT_LAB_TRANSLATIONS: Record<LanguageCode, ScriptLabTranslations
     openLogFolderBtn: 'フォルダを開く',
     exportLogsBtn: 'ログ保存',
     logsExportedToast: '診断ログを保存しました',
+    resizeSidebarHint: 'ドラッグで幅比率を調整 · ダブルクリックでリセット',
+    resizeSidebarResetToast: 'サイドバー比率を初期化しました',
   },
   ko: {
     quantTabOverview: '퀀트 및 가치',
@@ -187,6 +197,8 @@ export const SCRIPT_LAB_TRANSLATIONS: Record<LanguageCode, ScriptLabTranslations
     openLogFolderBtn: '폴더 열기',
     exportLogsBtn: '로그 내보내기',
     logsExportedToast: '진단 로그를 저장했습니다',
+    resizeSidebarHint: '드래그하여 너비 비율 조정 · 더블클릭으로 초기화',
+    resizeSidebarResetToast: '사이드바 비율이 초기화되었습니다',
   },
   de: {
     quantTabOverview: 'Quant & Wert',
@@ -218,6 +230,8 @@ export const SCRIPT_LAB_TRANSLATIONS: Record<LanguageCode, ScriptLabTranslations
     openLogFolderBtn: 'Ordner öffnen',
     exportLogsBtn: 'Exportieren',
     logsExportedToast: 'Diagnoseprotokoll exportiert',
+    resizeSidebarHint: 'Ziehen zum Anpassen der Breite · Doppelklick zum Zurücksetzen',
+    resizeSidebarResetToast: 'Seitenleistenbreite zurückgesetzt',
   },
   fr: {
     quantTabOverview: 'Quant & Valeur',
@@ -249,6 +263,8 @@ export const SCRIPT_LAB_TRANSLATIONS: Record<LanguageCode, ScriptLabTranslations
     openLogFolderBtn: 'Ouvrir dossier',
     exportLogsBtn: 'Exporter',
     logsExportedToast: 'Journal exporté',
+    resizeSidebarHint: 'Glisser pour ajuster la largeur · Double-clic pour réinitialiser',
+    resizeSidebarResetToast: 'Largeur du panneau réinitialisée',
   },
   es: {
     quantTabOverview: 'Quant y Valor',
@@ -280,6 +296,8 @@ export const SCRIPT_LAB_TRANSLATIONS: Record<LanguageCode, ScriptLabTranslations
     openLogFolderBtn: 'Abrir carpeta',
     exportLogsBtn: 'Exportar log',
     logsExportedToast: 'Registro exportado',
+    resizeSidebarHint: 'Arrastra para ajustar el ancho · Doble clic para restablecer',
+    resizeSidebarResetToast: 'Ancho del panel restablecido',
   },
   pt: {
     quantTabOverview: 'Quant e Valor',
@@ -311,6 +329,8 @@ export const SCRIPT_LAB_TRANSLATIONS: Record<LanguageCode, ScriptLabTranslations
     openLogFolderBtn: 'Abrir pasta',
     exportLogsBtn: 'Exportar log',
     logsExportedToast: 'Log exportado',
+    resizeSidebarHint: 'Arraste para ajustar a largura · Clique duplo para redefinir',
+    resizeSidebarResetToast: 'Proporção da barra lateral redefinida',
   },
   ru: {
     quantTabOverview: 'Квант и Оценка',
@@ -342,5 +362,7 @@ export const SCRIPT_LAB_TRANSLATIONS: Record<LanguageCode, ScriptLabTranslations
     openLogFolderBtn: 'Папка логов',
     exportLogsBtn: 'Экспорт',
     logsExportedToast: 'Журнал сохранён',
+    resizeSidebarHint: 'Тяните для изменения ширины · Двойной клик для сброса',
+    resizeSidebarResetToast: 'Ширина панели сброшена',
   },
 };

@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.2.3 (2026-12-06)
+
+### Responsive Window Adaptation & Resizable Splitter / 全平台窗口尺寸适配与可调侧栏分栏
+- **Draggable & Persisted Sidebar/Chart Splitter**: Added an accessible Liquid Glass vertical splitter (`role="separator"`, `data-testid="sidebar-resizer"`) between `WatchlistSidebar` and the main chart workspace (`src/App.tsx`, `src/utils/layoutMetrics.ts`). Supports pointer dragging with live `sidebar% · chart% · px` HUD pill, persisted `sidebarRatio` in `AppSettings`, double-click reset to default proportions, and `ArrowLeft` / `ArrowRight` (`Shift` 40px) keyboard nudging.
+- **Cross-Platform Window & WorkArea Bounds (`electron/main.ts`)**: Lowered minimum window dimensions to `680×500`, scaled first-launch defaults proportionally (`88%` of `workArea`), and aligned initial Floating Mini-Widget coordinates relative to `primaryDisplay.workArea` (`workArea.x` / `workArea.y`) so Windows Snap, macOS Split View / Notch / Dock, and Linux tiling WMs fit cleanly without clipping.
+- **Container-Width Adaptive UI Components**:
+  - `WatchlistSidebar`: Driven by `panelWidth` across compact (`<236px` hides sparklines, tightens padding/chips), ultra-narrow (`<210px`), standard, and wide (`>=340px` wider 70px sparklines + signed delta).
+  - `StockHeroHeader` & `StockChart`: Driven by `effectiveChartWidthPx` and `isShortViewport` (`<= 680px` height) — compact vertical paddings, proportional typography, adaptive toolbar button labels (`>= 1040px`), responsive OHLCV telemetry, and preserved compact cache badges even when the sidebar is dragged wide.
+  - `TopBar`, `MarketTickerBar`, `MultiChartWorkspace`, `WatchlistGrid`, `PortfolioAnalytics`: Driven cleanly by container width (`mainWidthPx` / `viewportWidth`) and short-height mode across 680px compact drawers, 720p/150% DPI laptops, and ultrawide monitors.
+
 ## v1.2.2 (2026-12-06)
 
 ### Security & Isolation / 安全与权限隔离

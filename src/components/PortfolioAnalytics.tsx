@@ -66,6 +66,7 @@ interface PortfolioAnalyticsProps {
   resolvedMode: ResolvedAppearance;
   selectedStock: StockIdentifier;
   journal: JournalEntry[];
+  containerWidth?: number;
   t: FullTranslationDict;
   onBaseCurrencyChange: (c: PortfolioCurrency) => void;
   onAddJournalEntry: (entry: Omit<JournalEntry, 'id' | 'createdAt'>) => void;
@@ -88,6 +89,7 @@ export const PortfolioAnalytics: React.FC<PortfolioAnalyticsProps> = ({
   resolvedMode,
   selectedStock,
   journal,
+  containerWidth,
   t,
   onBaseCurrencyChange,
   onAddJournalEntry,
@@ -482,7 +484,15 @@ export const PortfolioAnalytics: React.FC<PortfolioAnalyticsProps> = ({
       ) : (
         <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 flex flex-col gap-2.5">
           {/* 6-Tile KPI Strip */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 shrink-0">
+          <div
+            className={`grid gap-2 shrink-0 ${
+              (containerWidth ?? 1000) >= 920
+                ? 'grid-cols-6'
+                : (containerWidth ?? 1000) >= 580
+                ? 'grid-cols-3'
+                : 'grid-cols-2'
+            }`}
+          >
             <GlassCard
               className="rounded-[16px] px-3 py-2.5 animate-stagger-in hover:-translate-y-0.5"
               style={{ '--stagger-i': 0 } as React.CSSProperties}
@@ -571,9 +581,18 @@ export const PortfolioAnalytics: React.FC<PortfolioAnalyticsProps> = ({
           </div>
 
           {/* Middle Grid: Equity Curve vs Benchmark & Allocation X-Ray Donut */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 shrink-0">
+          <div
+            className={`grid gap-2.5 shrink-0 ${
+              (containerWidth ?? 1000) >= 860 ? 'grid-cols-12' : 'grid-cols-1'
+            }`}
+          >
             {/* Equity Curve Card */}
-            <GlassCard elevated className="lg:col-span-7 rounded-[20px] p-3.5 flex flex-col gap-2.5 min-h-[268px]">
+            <GlassCard
+              elevated
+              className={`${
+                (containerWidth ?? 1000) >= 860 ? 'col-span-7' : 'col-span-1'
+              } rounded-[20px] p-3.5 flex flex-col gap-2.5 min-h-[268px]`}
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-xs font-semibold text-[var(--text-primary)]">
@@ -644,7 +663,12 @@ export const PortfolioAnalytics: React.FC<PortfolioAnalyticsProps> = ({
             </GlassCard>
 
             {/* Allocation X-Ray Card */}
-            <GlassCard elevated className="lg:col-span-5 rounded-[20px] p-3.5 flex flex-col gap-2.5 min-h-[268px]">
+            <GlassCard
+              elevated
+              className={`${
+                (containerWidth ?? 1000) >= 860 ? 'col-span-5' : 'col-span-1'
+              } rounded-[20px] p-3.5 flex flex-col gap-2.5 min-h-[268px]`}
+            >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-[var(--text-primary)]">{t.allocation}</span>
                 <div className="flex items-center gap-0.5 p-0.5 rounded-full glass-tile text-[10.5px]">
@@ -671,7 +695,11 @@ export const PortfolioAnalytics: React.FC<PortfolioAnalyticsProps> = ({
                 </div>
               </div>
 
-              <div className="flex-1 flex flex-col sm:flex-row items-center gap-3 min-h-0">
+              <div
+                className={`flex-1 flex items-center gap-3 min-h-0 ${
+                  (containerWidth ?? 1000) >= 480 ? 'flex-row' : 'flex-col'
+                }`}
+              >
                 {/* Crisp Vector Donut Chart */}
                 <svg viewBox="0 0 120 120" className="w-[126px] h-[126px] shrink-0">
                   <circle

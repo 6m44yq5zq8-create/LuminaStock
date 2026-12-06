@@ -138,6 +138,8 @@ interface StockChartProps {
   position?: StockPosition;
   activeAlerts: PriceAlert[];
   customOverlay?: CustomFormulaOverlay | null;
+  containerWidth?: number;
+  compactVertical?: boolean;
 }
 
 function formatCandleTime(ts: number, isIntraday: boolean): string {
@@ -193,6 +195,8 @@ export const StockChart: React.FC<StockChartProps> = ({
   position,
   activeAlerts,
   customOverlay,
+  containerWidth,
+  compactVertical = false,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -951,10 +955,19 @@ export const StockChart: React.FC<StockChartProps> = ({
     ? compareResults
     : favorites.filter((f) => f.id !== stock.id);
 
+  const cw = containerWidth ?? 1000;
+  const showToolLabels = cw >= 1040;
+  const showStyleLabel = cw >= 600;
+  const showFullOhlc = cw >= 560;
+  const showVolumeOhlc = cw >= 860;
+  const compactCard = compactVertical || cw < 620;
+
   return (
     <GlassCard
       elevated
-      className="flex flex-col flex-1 min-h-0 rounded-[22px] p-3.5 gap-2.5 overflow-hidden"
+      className={`flex flex-col flex-1 min-h-0 rounded-[22px] overflow-hidden ${
+        compactCard ? 'p-2.5 gap-1.5' : 'p-3.5 gap-2.5'
+      }`}
     >
       {/* Top Controls Row */}
       <div data-tour="chart-tools" className="flex flex-wrap items-center justify-between gap-2 z-20">
@@ -1019,7 +1032,7 @@ export const StockChart: React.FC<StockChartProps> = ({
                 styleType={chartStyle}
                 className="w-3.5 h-3.5 text-[var(--accent)] shrink-0 animate-icon-pop"
               />
-              <span>{t.chartStyles[chartStyle]}</span>
+              {showStyleLabel && <span>{t.chartStyles[chartStyle]}</span>}
               <ChevronDown
                 className={`w-3.5 h-3.5 shrink-0 transition-transform duration-200 ease-out ${
                   styleMenuOpen ? 'rotate-180' : ''
@@ -1061,7 +1074,7 @@ export const StockChart: React.FC<StockChartProps> = ({
                 replayActive ? '-rotate-12 text-[var(--accent)]' : 'group-hover:-rotate-12'
               }`}
             />
-            <span className="hidden 2xl:inline">{t.replay}</span>
+            {showToolLabels && <span>{t.replay}</span>}
           </GlassPill>
 
           {/* Draw Custom Price Level */}
@@ -1077,7 +1090,7 @@ export const StockChart: React.FC<StockChartProps> = ({
                 drawMode ? '-rotate-12 scale-105 text-[var(--accent)]' : 'group-hover:-rotate-12'
               }`}
             />
-            <span className="hidden 2xl:inline">{t.drawLine}</span>
+            {showToolLabels && <span>{t.drawLine}</span>}
           </GlassPill>
 
           {customLines.length > 0 && (
@@ -1119,7 +1132,7 @@ export const StockChart: React.FC<StockChartProps> = ({
                   hasCompare ? 'text-[var(--accent)]' : 'group-hover:rotate-12'
                 }`}
               />
-              <span className="hidden 2xl:inline">{t.compare}</span>
+              {showToolLabels && <span>{t.compare}</span>}
               {hasCompare && (
                 <span className="font-num text-[10px] px-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] animate-fade-scale">
                   {compareSeries.length}
@@ -1226,7 +1239,7 @@ export const StockChart: React.FC<StockChartProps> = ({
                 quantOpen ? 'text-[var(--accent)]' : ''
               }`}
             />
-            <span className="hidden 2xl:inline">{t.quantAnalysis}</span>
+            {showToolLabels && <span>{t.quantAnalysis}</span>}
           </GlassPill>
 
           <GlassPill
@@ -1241,7 +1254,7 @@ export const StockChart: React.FC<StockChartProps> = ({
                 newsOpen ? 'text-[var(--accent)]' : ''
               }`}
             />
-            <span className="hidden 2xl:inline">{t.news}</span>
+            {showToolLabels && <span>{t.news}</span>}
           </GlassPill>
 
           <GlassPill
@@ -1367,22 +1380,26 @@ export const StockChart: React.FC<StockChartProps> = ({
         </div>
 
         {activeDisplayCandle && (
-          <div className="flex items-center gap-2.5 px-3 py-1 rounded-full glass-tile font-num text-[11px]">
+          <div className="flex items-center gap-2 px-2.5 sm:px-3 py-1 rounded-full glass-tile font-num text-[11px]">
             <span className="text-[var(--text-muted)]">
               {formatCandleTime(activeDisplayCandle.time, isIntraday)}
             </span>
-            <span>
-              <b className="text-[var(--text-muted)] font-normal mr-1">O</b>
-              {formatPlainPrice(activeDisplayCandle.open)}
-            </span>
-            <span>
-              <b className="text-[var(--text-muted)] font-normal mr-1">H</b>
-              <span style={{ color: palette.up }}>{formatPlainPrice(activeDisplayCandle.high)}</span>
-            </span>
-            <span>
-              <b className="text-[var(--text-muted)] font-normal mr-1">L</b>
-              <span style={{ color: palette.down }}>{formatPlainPrice(activeDisplayCandle.low)}</span>
-            </span>
+            {showFullOhlc && (
+              <>
+                <span>
+                  <b className="text-[var(--text-muted)] font-normal mr-1">O</b>
+                  {formatPlainPrice(activeDisplayCandle.open)}
+                </span>
+                <span>
+                  <b className="text-[var(--text-muted)] font-normal mr-1">H</b>
+                  <span style={{ color: palette.up }}>{formatPlainPrice(activeDisplayCandle.high)}</span>
+                </span>
+                <span>
+                  <b className="text-[var(--text-muted)] font-normal mr-1">L</b>
+                  <span style={{ color: palette.down }}>{formatPlainPrice(activeDisplayCandle.low)}</span>
+                </span>
+              </>
+            )}
             <span>
               <b className="text-[var(--text-muted)] font-normal mr-1">C</b>
               <span style={{ color: isCandleUp ? palette.up : palette.down }} className="font-semibold">
@@ -1392,18 +1409,20 @@ export const StockChart: React.FC<StockChartProps> = ({
             <span className="font-semibold" style={{ color: isCandleUp ? palette.up : palette.down }}>
               {formatSigned(candleDeltaPct, '%')}
             </span>
-            <span className="text-[var(--text-secondary)] hidden xl:inline">
-              V {formatCompactNumber(activeDisplayCandle.volume, language)}
-            </span>
+            {showVolumeOhlc && (
+              <span className="text-[var(--text-secondary)]">
+                V {formatCompactNumber(activeDisplayCandle.volume, language)}
+              </span>
+            )}
           </div>
         )}
       </div>
 
       {/* Main Chart Viewport */}
       <div
-        className={`relative flex-1 min-h-[210px] w-full rounded-[16px] overflow-hidden ${
-          drawMode ? 'cursor-crosshair ring-1 ring-[var(--accent)]' : ''
-        }`}
+        className={`relative flex-1 w-full rounded-[16px] overflow-hidden ${
+          compactVertical ? 'min-h-[150px]' : 'min-h-[210px]'
+        } ${drawMode ? 'cursor-crosshair ring-1 ring-[var(--accent)]' : ''}`}
       >
         {drawMode && (
           <div className="pointer-events-auto absolute top-2 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-2 pl-3 pr-1.5 py-1 rounded-full liquid-popover text-[11px] font-medium text-[var(--accent)] animate-bar-up">
@@ -1498,7 +1517,7 @@ export const StockChart: React.FC<StockChartProps> = ({
       {replayActive && candles.length >= 12 && (
         <div className="rounded-[16px] px-3.5 py-2 glass-tile flex flex-wrap items-center justify-between gap-3 shrink-0 z-20 animate-bar-up">
           {/* Playback Controls + Timeline Scrubber */}
-          <div className="flex items-center gap-2 flex-1 min-w-[260px]">
+          <div className={`flex items-center gap-2 flex-1 ${cw < 640 ? 'min-w-[180px]' : 'min-w-[260px]'}`}>
             <GlassPill
               size="xs"
               onClick={() => {

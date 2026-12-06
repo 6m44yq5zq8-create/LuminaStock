@@ -28,6 +28,7 @@ const utilEntries = [
   'src/utils/portfolioAnalytics.ts',
   'src/utils/statementParser.ts',
   'src/utils/customScript.ts',
+  'src/utils/layoutMetrics.ts',
 ];
 
 const electronEntries = [
@@ -72,6 +73,7 @@ try {
       '--test',
       path.join(ROOT, 'tests', 'financial-math.test.mjs'),
       path.join(ROOT, 'tests', 'security-and-routing.test.mjs'),
+      path.join(ROOT, 'tests', 'layout-metrics.test.mjs'),
     ],
     {
       stdio: 'inherit',

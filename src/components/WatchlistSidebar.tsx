@@ -47,6 +47,8 @@ interface WatchlistSidebarProps {
   colorScheme: ColorScheme;
   resolvedMode: ResolvedAppearance;
   viewMode: WorkspaceViewMode;
+  panelWidth?: number;
+  compactVertical?: boolean;
   t: FullTranslationDict;
   onSelectStock: (stock: StockIdentifier) => void;
   onRemoveFavorite: (id: string) => void;
@@ -68,6 +70,8 @@ export const WatchlistSidebar: React.FC<WatchlistSidebarProps> = ({
   colorScheme,
   resolvedMode,
   viewMode,
+  panelWidth,
+  compactVertical = false,
   t,
   onSelectStock,
   onRemoveFavorite,
@@ -87,6 +91,10 @@ export const WatchlistSidebar: React.FC<WatchlistSidebarProps> = ({
   const filterInputRef = useRef<HTMLInputElement>(null);
 
   const palette = useMemo(() => getTrendPalette(colorScheme, resolvedMode), [colorScheme, resolvedMode]);
+  const w = panelWidth ?? 280;
+  const isCompact = w < 236;
+  const isUltraNarrow = w < 210;
+  const isWide = w >= 340;
 
   const activeAlertStockIds = useMemo(
     () => new Set(alerts.filter((a) => a.enabled && !a.triggered).map((a) => a.stockId)),
@@ -154,25 +162,37 @@ export const WatchlistSidebar: React.FC<WatchlistSidebarProps> = ({
 
   return (
     <div className="h-full w-full flex flex-col gap-2.5 min-h-0">
-      <GlassCard elevated className="flex flex-col flex-1 min-h-0 rounded-[22px] p-3 gap-2">
+      <GlassCard
+        elevated
+        className={`flex flex-col flex-1 min-h-0 rounded-[22px] ${
+          isCompact || compactVertical ? 'p-2.5 gap-1.5' : 'p-3 gap-2'
+        }`}
+      >
         {/* Watchlist Header */}
-        <div data-tour="watchlist-views" className="flex items-center justify-between gap-2 px-1">
-          <div className="flex items-center gap-2">
-            <h2 className="text-[13px] font-semibold tracking-tight text-[var(--text-primary)]">
+        <div
+          data-tour="watchlist-views"
+          className={`flex items-center justify-between gap-1.5 px-0.5 ${
+            w < 268 ? 'flex-wrap' : ''
+          }`}
+        >
+          <div className="flex items-center gap-1.5 min-w-0">
+            <h2 className="text-[13px] font-semibold tracking-tight text-[var(--text-primary)] whitespace-nowrap">
               {t.watchlist}
             </h2>
-            <span className="text-[10px] font-num font-semibold px-1.5 py-0.5 rounded-full glass-tile text-[var(--text-muted)]">
-              {displayedFavorites.length}
-            </span>
+            {!isUltraNarrow && (
+              <span className="text-[10px] font-num font-semibold px-1.5 py-0.5 rounded-full glass-tile text-[var(--text-muted)] shrink-0">
+                {displayedFavorites.length}
+              </span>
+            )}
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className={`flex items-center shrink-0 ${w < 320 ? 'gap-0.5' : 'gap-1'}`}>
             <GlassPill
               size="xs"
               active={addingGroup}
               onClick={() => setAddingGroup((v) => !v)}
               title={t.newGroup}
-              className="px-2 py-1"
+              className={w < 320 ? 'px-1.5 py-1' : 'px-2 py-1'}
             >
               <FolderPlus className="w-3 h-3" />
             </GlassPill>
@@ -181,7 +201,7 @@ export const WatchlistSidebar: React.FC<WatchlistSidebarProps> = ({
               active={sortMode !== 'custom'}
               onClick={cycleSort}
               title={sortLabel}
-              className="px-2 py-1"
+              className={w < 320 ? 'px-1.5 py-1' : 'px-2 py-1'}
             >
               <ArrowUpDown className={`w-3 h-3 ${sortMode !== 'custom' ? 'text-[var(--accent)]' : ''}`} />
             </GlassPill>
@@ -190,7 +210,7 @@ export const WatchlistSidebar: React.FC<WatchlistSidebarProps> = ({
               active={viewMode === 'grid'}
               onClick={() => onChangeViewMode(viewMode === 'grid' ? 'chart' : 'grid')}
               title={viewMode === 'grid' ? t.backToChart : t.watchlistOverview}
-              className="px-2 py-1"
+              className={w < 320 ? 'px-1.5 py-1' : 'px-2 py-1'}
             >
               {viewMode === 'grid' ? (
                 <LineChart className="w-3.5 h-3.5" />
@@ -203,7 +223,7 @@ export const WatchlistSidebar: React.FC<WatchlistSidebarProps> = ({
               active={viewMode === 'heatmap'}
               onClick={() => onChangeViewMode(viewMode === 'heatmap' ? 'chart' : 'heatmap')}
               title={t.heatmap}
-              className="px-2 py-1"
+              className={w < 320 ? 'px-1.5 py-1' : 'px-2 py-1'}
             >
               <Grid3X3 className="w-3.5 h-3.5" />
             </GlassPill>
@@ -212,7 +232,7 @@ export const WatchlistSidebar: React.FC<WatchlistSidebarProps> = ({
               active={viewMode === 'portfolio'}
               onClick={() => onChangeViewMode(viewMode === 'portfolio' ? 'chart' : 'portfolio')}
               title={t.portfolioXray}
-              className="px-2 py-1"
+              className={w < 320 ? 'px-1.5 py-1' : 'px-2 py-1'}
             >
               <PieChart className="w-3.5 h-3.5" />
             </GlassPill>
@@ -288,7 +308,11 @@ export const WatchlistSidebar: React.FC<WatchlistSidebarProps> = ({
         )}
 
         {/* Mini Filter */}
-        <div className="flex items-center gap-2 px-3 py-1.5 rounded-full glass-tile focus-within:border-[var(--accent-border)]">
+        <div
+          className={`flex items-center gap-2 rounded-full glass-tile focus-within:border-[var(--accent-border)] ${
+            isCompact ? 'px-2.5 py-1' : 'px-3 py-1.5'
+          }`}
+        >
           <Search className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
           <input
             ref={filterInputRef}
@@ -346,7 +370,9 @@ export const WatchlistSidebar: React.FC<WatchlistSidebarProps> = ({
                     setGroupMenuStockId(null);
                     onSelectStock(fav);
                   }}
-                  className={`group relative rounded-[15px] px-3 py-2.5 cursor-pointer transition-all duration-180 border hover:-translate-y-[1px] ${
+                  className={`group relative rounded-[15px] cursor-pointer transition-all duration-180 border hover:-translate-y-[1px] ${
+                    isCompact || compactVertical ? 'px-2 py-1.5' : 'px-3 py-2.5'
+                  } ${
                     isSelected
                       ? 'liquid-pill-active border-[var(--glass-border-side)]'
                       : 'glass-tile hover:bg-[var(--glass-bg-hover)]'
@@ -358,12 +384,18 @@ export const WatchlistSidebar: React.FC<WatchlistSidebarProps> = ({
                         {fav.pinned && (
                           <Pin className="w-2.5 h-2.5 text-[var(--accent)] shrink-0 -rotate-45" />
                         )}
-                        <span className="font-num font-semibold text-[12.5px] text-[var(--text-primary)] truncate">
+                        <span
+                          className={`font-num font-semibold text-[var(--text-primary)] truncate ${
+                            isCompact ? 'text-[11.5px]' : 'text-[12.5px]'
+                          }`}
+                        >
                           {fav.symbol}
                         </span>
-                        <span className="text-[9px] font-semibold px-1.5 py-[1px] rounded glass-tile text-[var(--text-muted)] shrink-0">
-                          {t.markets[fav.market]}
-                        </span>
+                        {!isUltraNarrow && (
+                          <span className="text-[9px] font-semibold px-1.5 py-[1px] rounded glass-tile text-[var(--text-muted)] shrink-0">
+                            {t.markets[fav.market]}
+                          </span>
+                        )}
                         {hasPos && (
                           <Briefcase className="w-2.5 h-2.5 text-[var(--accent)] shrink-0" />
                         )}
@@ -376,26 +408,45 @@ export const WatchlistSidebar: React.FC<WatchlistSidebarProps> = ({
                       </div>
                     </div>
 
-                    <Sparkline
-                      data={q?.sparkline}
-                      color={trendColor}
-                      width={50}
-                      height={22}
-                      className="hidden sm:block"
-                    />
+                    {!isCompact && (
+                      <Sparkline
+                        data={q?.sparkline}
+                        color={trendColor}
+                        width={isWide ? 70 : 48}
+                        height={isWide ? 24 : 22}
+                      />
+                    )}
 
-                    <div className="text-right shrink-0 min-w-[66px]">
-                      <div className="font-num font-semibold text-[12.5px] text-[var(--text-primary)]">
+                    <div
+                      className={`text-right shrink-0 ${
+                        isCompact ? 'min-w-[54px]' : isWide ? 'min-w-[82px]' : 'min-w-[66px]'
+                      }`}
+                    >
+                      <div
+                        className={`font-num font-semibold text-[var(--text-primary)] ${
+                          isCompact ? 'text-[11.5px]' : 'text-[12.5px]'
+                        }`}
+                      >
                         {q ? formatPlainPrice(q.price) : '—'}
                       </div>
-                      <div
-                        className="inline-flex items-center justify-end font-num text-[10px] font-semibold px-1.5 py-[1px] rounded-full mt-0.5"
-                        style={{
-                          color: trendColor,
-                          backgroundColor: q ? (isUp ? palette.upBg : palette.downBg) : 'transparent',
-                        }}
-                      >
-                        {q ? formatSigned(q.changePercent, '%') : '—'}
+                      <div className="flex items-center justify-end gap-1 mt-0.5">
+                        {isWide && q && (
+                          <span
+                            className="font-num text-[10px] font-medium opacity-80"
+                            style={{ color: trendColor }}
+                          >
+                            {formatSigned(q.change)}
+                          </span>
+                        )}
+                        <span
+                          className="inline-flex items-center justify-end font-num text-[10px] font-semibold px-1.5 py-[1px] rounded-full"
+                          style={{
+                            color: trendColor,
+                            backgroundColor: q ? (isUp ? palette.upBg : palette.downBg) : 'transparent',
+                          }}
+                        >
+                          {q ? formatSigned(q.changePercent, '%') : '—'}
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -497,7 +548,11 @@ export const WatchlistSidebar: React.FC<WatchlistSidebarProps> = ({
                   className="px-2 py-1 rounded-lg text-[10.5px] font-medium glass-tile hover:bg-[var(--glass-bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer flex items-center gap-1"
                 >
                   <span className="font-num font-semibold text-[var(--text-primary)]">{s.symbol}</span>
-                  <span className="opacity-70 max-w-[54px] truncate">{s.name}</span>
+                  {!isCompact && (
+                    <span className={`opacity-70 truncate ${isWide ? 'max-w-[96px]' : 'max-w-[54px]'}`}>
+                      {s.name}
+                    </span>
+                  )}
                 </button>
               ))}
             </div>

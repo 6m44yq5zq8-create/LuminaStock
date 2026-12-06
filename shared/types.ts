@@ -302,6 +302,8 @@ export interface AppSettings {
   historyCacheTtlHours?: number;
   historyCacheIntradayMin?: number;
   historyCacheMaxMb?: number;
+  // v1.2.3 Resizable left-sidebar / chart ratio (0..1 of workspace width)
+  sidebarRatio?: number;
 }
 
 export interface CustomStockApiConfigSummary {

@@ -13,6 +13,7 @@ interface MarketTickerBarProps {
   indices: StockQuote[];
   colorScheme: ColorScheme;
   resolvedMode: ResolvedAppearance;
+  compactVertical?: boolean;
   t: FullTranslationDict;
   onSelectIndex: (stock: StockIdentifier) => void;
 }
@@ -21,6 +22,7 @@ export const MarketTickerBar: React.FC<MarketTickerBarProps> = ({
   indices,
   colorScheme,
   resolvedMode,
+  compactVertical = false,
   t,
   onSelectIndex,
 }) => {
@@ -40,7 +42,7 @@ export const MarketTickerBar: React.FC<MarketTickerBarProps> = ({
   const now = new Date(clockTick);
 
   return (
-    <div className="px-3 sm:px-4 pb-1 shrink-0 z-20">
+    <div className={`px-3 sm:px-4 shrink-0 z-20 ${compactVertical ? 'pb-0.5' : 'pb-1'}`}>
       <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
         {indices.map((idx) => {
           const isUp = idx.change >= 0;
@@ -53,7 +55,9 @@ export const MarketTickerBar: React.FC<MarketTickerBarProps> = ({
               type="button"
               onClick={() => onSelectIndex(idx)}
               title={`${label} · ${session.isOpen ? t.marketOpen : t.marketClosed} (${session.localTime})`}
-              className="liquid-glass rounded-full px-2.5 py-1 flex items-center gap-1.5 text-[11px] shrink-0 hover:bg-[var(--glass-bg-hover)] hover:-translate-y-[1px] cursor-pointer transition-all duration-150"
+              className={`liquid-glass rounded-full flex items-center gap-1.5 shrink-0 hover:bg-[var(--glass-bg-hover)] hover:-translate-y-[1px] cursor-pointer transition-all duration-150 ${
+                compactVertical ? 'px-2 py-0.5 text-[10.5px]' : 'px-2.5 py-1 text-[11px]'
+              }`}
             >
               <span
                 className={`w-1.5 h-1.5 rounded-full shrink-0 ${

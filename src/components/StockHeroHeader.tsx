@@ -35,6 +35,8 @@ interface StockHeroHeaderProps {
   colorScheme: ColorScheme;
   resolvedMode: ResolvedAppearance;
   language: LanguageCode;
+  containerWidth?: number;
+  compactVertical?: boolean;
   t: FullTranslationDict;
   onToggleFavorite: () => void;
   onOpenPosition: () => void;
@@ -55,6 +57,8 @@ export const StockHeroHeader: React.FC<StockHeroHeaderProps> = ({
   colorScheme,
   resolvedMode,
   language,
+  containerWidth,
+  compactVertical = false,
   t,
   onToggleFavorite,
   onOpenPosition,
@@ -154,17 +158,23 @@ export const StockHeroHeader: React.FC<StockHeroHeaderProps> = ({
     return { value, totalPnl, totalPnlPct, todayPnl };
   }, [position, quote]);
 
+  const cw = containerWidth ?? 1000;
+  const isNarrowCard = cw < 640;
+  const compactCard = compactVertical || isNarrowCard;
+
   return (
     <GlassCard
       elevated
       data-tour="stock-hero"
-      className="rounded-[20px] px-3.5 py-2.5 flex flex-col gap-2 shrink-0"
+      className={`rounded-[20px] flex flex-col shrink-0 ${
+        compactCard ? 'px-3 py-2 gap-1.5' : 'px-3.5 py-2.5 gap-2'
+      }`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2 relative z-10">
         {/* Left: Symbol + Name + Session + Price + Delta */}
         <div
           key={stock.id}
-          className="flex flex-wrap items-baseline gap-x-3 gap-y-1 min-w-0 animate-fade-scale"
+          className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 min-w-0 animate-fade-scale"
         >
           <div className="flex items-center gap-2 min-w-0">
             <button
@@ -173,32 +183,40 @@ export const StockHeroHeader: React.FC<StockHeroHeaderProps> = ({
               title={stock.symbol}
               className="group inline-flex items-center gap-1 bg-transparent border-none p-0 text-left cursor-pointer hover:opacity-80 transition-opacity active:scale-95"
             >
-              <h1 className="font-num text-xl font-bold tracking-tight text-[var(--text-primary)]">
+              <h1
+                className={`font-num font-bold tracking-tight text-[var(--text-primary)] ${
+                  compactVertical || cw < 620 ? 'text-lg' : 'text-xl'
+                }`}
+              >
                 {stock.symbol}
               </h1>
               {copiedSymbol && (
                 <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0 animate-fade-scale" />
               )}
             </button>
-            <span className="text-[13px] font-medium text-[var(--text-secondary)] truncate max-w-[180px] lg:max-w-[240px]">
+            <span className="text-[13px] font-medium text-[var(--text-secondary)] truncate max-w-[160px] lg:max-w-[240px]">
               {displayName}
             </span>
-            <span className="hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-semibold glass-tile text-[var(--text-secondary)] shrink-0">
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  session.isOpen ? 'bg-emerald-500 animate-pulse-live' : 'bg-slate-400/60'
-                }`}
-              />
-              <span>
-                {t.markets[stock.market]} · {session.isOpen ? t.marketOpen : t.marketClosed}
+            {cw >= 540 && (
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-semibold glass-tile text-[var(--text-secondary)] shrink-0">
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    session.isOpen ? 'bg-emerald-500 animate-pulse-live' : 'bg-slate-400/60'
+                  }`}
+                />
+                <span>
+                  {t.markets[stock.market]} · {session.isOpen ? t.marketOpen : t.marketClosed}
+                </span>
+                <span className="font-num opacity-70">{session.localTime}</span>
               </span>
-              <span className="font-num opacity-70">{session.localTime}</span>
-            </span>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
             <span
-              className={`font-num text-2xl leading-none font-bold tracking-tight text-[var(--text-primary)] px-1 -mx-1 transition-colors ${tickClass}`}
+              className={`font-num leading-none font-bold tracking-tight text-[var(--text-primary)] px-1 -mx-1 transition-colors ${
+                compactVertical || cw < 620 ? 'text-xl' : 'text-2xl'
+              } ${tickClass}`}
             >
               {quote ? formatPrice(quote.price, quote.currency || stock.currency) : '—'}
             </span>
@@ -225,10 +243,10 @@ export const StockHeroHeader: React.FC<StockHeroHeaderProps> = ({
 
         {/* Right: Feed Timestamp + Cache Status + Alert + Position + Watchlist */}
         <div className="flex items-center gap-1.5 shrink-0">
-          {quote && (
+          {quote && cw >= 820 && (
             <div
               title={hybridMerged ? t.hybridHistoryHint : undefined}
-              className="hidden xl:flex items-center gap-1.5 text-[10.5px] text-[var(--text-muted)] px-2.5 py-1 rounded-full glass-tile mr-0.5"
+              className="flex items-center gap-1.5 text-[10.5px] text-[var(--text-muted)] px-2.5 py-1 rounded-full glass-tile mr-0.5"
             >
               <span className="uppercase font-medium">{quote.provider}</span>
               {hybridMerged && historyProvider && historyProvider !== quote.provider && (
@@ -251,6 +269,19 @@ export const StockHeroHeader: React.FC<StockHeroHeaderProps> = ({
             </div>
           )}
 
+          {quote && cw < 820 && (fromCache || quote.fromCache) && (
+            <span
+              title={`${quote.provider} · ${formatTimeLabel(quote.timestamp)}`}
+              className={`text-[9.5px] font-semibold px-2 py-0.5 rounded-full animate-fade-scale ${
+                cacheStale
+                  ? 'bg-amber-500/15 text-amber-500'
+                  : 'bg-[var(--accent-soft)] text-[var(--accent)]'
+              }`}
+            >
+              {cacheStale ? t.cacheStaleBadge : t.cacheBadge}
+            </span>
+          )}
+
           <GlassPill
             size="xs"
             active={stockAlertsCount > 0}
@@ -259,7 +290,7 @@ export const StockHeroHeader: React.FC<StockHeroHeaderProps> = ({
             className="px-2.5 py-1"
           >
             <Bell className={`w-3.5 h-3.5 ${stockAlertsCount > 0 ? 'text-amber-500' : ''}`} />
-            <span className="hidden md:inline">{t.alerts}</span>
+            {cw >= 660 && <span>{t.alerts}</span>}
             {stockAlertsCount > 0 && (
               <span className="font-num text-[10px] font-bold text-amber-500">
                 {stockAlertsCount}
@@ -275,7 +306,7 @@ export const StockHeroHeader: React.FC<StockHeroHeaderProps> = ({
             className="px-2.5 py-1"
           >
             <Briefcase className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">{t.position}</span>
+            {cw >= 660 && <span>{t.position}</span>}
           </GlassPill>
 
           <GlassPill size="xs" active={isFavorite} onClick={onToggleFavorite} className="px-2.5 py-1">
@@ -286,7 +317,7 @@ export const StockHeroHeader: React.FC<StockHeroHeaderProps> = ({
               }`}
               fill={isFavorite ? 'currentColor' : 'none'}
             />
-            <span className="hidden sm:inline">{isFavorite ? t.favorited : t.favorite}</span>
+            {cw >= 500 && <span>{isFavorite ? t.favorited : t.favorite}</span>}
           </GlassPill>
         </div>
       </div>
@@ -296,7 +327,9 @@ export const StockHeroHeader: React.FC<StockHeroHeaderProps> = ({
         {metrics.map((m) => (
           <div
             key={m.label}
-            className="shrink-0 min-w-[88px] flex-1 rounded-[11px] px-2.5 py-1 glass-tile flex flex-col justify-between"
+            className={`shrink-0 flex-1 rounded-[11px] glass-tile flex flex-col justify-between ${
+              compactVertical || cw < 680 ? 'min-w-[74px] px-2 py-0.5' : 'min-w-[88px] px-2.5 py-1'
+            }`}
           >
             <span className="text-[9.5px] text-[var(--text-muted)] whitespace-nowrap">{m.label}</span>
             <span
@@ -333,24 +366,28 @@ export const StockHeroHeader: React.FC<StockHeroHeaderProps> = ({
                 {privacyMode ? '••••' : formatPrice(position.avgCost, quote?.currency)}
               </b>
             </span>
-            <span className="text-[var(--text-secondary)] hidden sm:inline">
-              {t.marketValue}:{' '}
-              <b className="font-num text-[var(--text-primary)]">
-                {privacyMode ? '••••••' : formatPrice(posSummary.value, quote?.currency)}
-              </b>
-            </span>
+            {cw >= 540 && (
+              <span className="text-[var(--text-secondary)]">
+                {t.marketValue}:{' '}
+                <b className="font-num text-[var(--text-primary)]">
+                  {privacyMode ? '••••••' : formatPrice(posSummary.value, quote?.currency)}
+                </b>
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-3 font-num font-semibold">
-            <span className="text-[var(--text-muted)] font-sans font-normal hidden md:inline">
-              {t.todayPnl}:{' '}
-              <b
-                className="font-num"
-                style={{ color: posSummary.todayPnl >= 0 ? palette.up : palette.down }}
-              >
-                {privacyMode ? '••••' : formatSigned(posSummary.todayPnl)}
-              </b>
-            </span>
+            {cw >= 680 && (
+              <span className="text-[var(--text-muted)] font-sans font-normal">
+                {t.todayPnl}:{' '}
+                <b
+                  className="font-num"
+                  style={{ color: posSummary.todayPnl >= 0 ? palette.up : palette.down }}
+                >
+                  {privacyMode ? '••••' : formatSigned(posSummary.todayPnl)}
+                </b>
+              </span>
+            )}
             <span style={{ color: posSummary.totalPnl >= 0 ? palette.up : palette.down }}>
               {t.totalPnl}: {privacyMode ? '••••' : formatSigned(posSummary.totalPnl)} (
               {formatSigned(posSummary.totalPnlPct, '%')})
