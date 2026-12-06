@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ColorType,
   createChart,
@@ -6,17 +6,19 @@ import {
   HistogramSeries,
   LineStyle,
   type IChartApi,
+  type ISeriesApi,
+  type LogicalRange,
   type UTCTimestamp,
 } from 'lightweight-charts';
 import { Maximize2, RefreshCw } from 'lucide-react';
 import type {
   AccentPreset,
   CandlePoint,
-  ChartStyle,
   ColorScheme,
   DataSourceMode,
   GlassTheme,
   ResolvedAppearance,
+  SplitPaneConfig,
   StockIdentifier,
   StockQuote,
   Timeframe,
@@ -24,7 +26,11 @@ import type {
 import type { FullTranslationDict } from '../i18n/extra';
 import { getThemeAccent } from '../theme/themes';
 import { formatPlainPrice, formatSigned, getTrendPalette } from '../utils/format';
-import { addMainPriceSeries } from '../utils/chartSeries';
+import {
+  createMainPriceSeriesHandle,
+  type MainPriceSeriesHandle,
+  type SeriesTrendColors,
+} from '../utils/chartSeries';
 import { api } from '../services/api';
 import { AnchoredPopover } from './AnchoredPopover';
 import { ChartStyleIcon } from './ChartStyleIcon';
@@ -33,17 +39,15 @@ import { GlassCard, GlassPill } from './LiquidGlass';
 
 const QUICK_TFS: Timeframe[] = ['1D', '5D', '1M', '3M', '1Y'];
 
-export interface SplitPaneConfig {
-  stock: StockIdentifier;
-  timeframe: Timeframe;
-  style: ChartStyle;
-}
+export type { SplitPaneConfig };
 
 interface SingleSplitPaneProps {
   paneIndex: number;
   config: SplitPaneConfig;
   isActive: boolean;
   dataSource: DataSourceMode;
+  refreshIntervalSec?: number;
+  liveQuote?: StockQuote;
   colorScheme: ColorScheme;
   theme: GlassTheme;
   accentPreset?: AccentPreset;
@@ -60,6 +64,8 @@ const SplitChartPane: React.FC<SingleSplitPaneProps> = ({
   config,
   isActive,
   dataSource,
+  refreshIntervalSec = 30,
+  liveQuote,
   colorScheme,
   theme,
   accentPreset = 'auto',
@@ -72,6 +78,14 @@ const SplitChartPane: React.FC<SingleSplitPaneProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
+  const mainHandleRef = useRef<MainPriceSeriesHandle | null>(null);
+  const volSeriesRef = useRef<ISeriesApi<'Histogram'> | null>(null);
+  const savedLogicalRangeRef = useRef<LogicalRange | null>(null);
+  const lastContextSigRef = useRef('');
+  const lastFetchKeyRef = useRef('');
+  const justCreatedRef = useRef(false);
+  const reqIdRef = useRef(0);
+  const candlesRef = useRef<CandlePoint[]>([]);
   const styleBtnRef = useRef<HTMLDivElement>(null);
 
   const [styleMenuOpen, setStyleMenuOpen] = useState(false);
@@ -79,6 +93,7 @@ const SplitChartPane: React.FC<SingleSplitPaneProps> = ({
   const [quote, setQuote] = useState<StockQuote | null>(null);
   const [isIntraday, setIsIntraday] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
 
   const palette = useMemo(
@@ -86,31 +101,105 @@ const SplitChartPane: React.FC<SingleSplitPaneProps> = ({
     [colorScheme, resolvedMode]
   );
   const isLight = resolvedMode === 'light';
+  const accent = getThemeAccent(theme, resolvedMode, accentPreset);
 
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    (async () => {
+  const displayQuote = useMemo(() => {
+    if (liveQuote && (!quote || liveQuote.timestamp >= quote.timestamp)) {
+      return liveQuote;
+    }
+    return quote;
+  }, [liveQuote, quote]);
+
+  const latestDataRef = useRef<{
+    candles: CandlePoint[];
+    quote: StockQuote | null;
+    isIntraday: boolean;
+    palette: SeriesTrendColors & { upBg: string; downBg: string };
+    accentColor: string;
+  }>({
+    candles: [],
+    quote: null,
+    isIntraday: false,
+    palette,
+    accentColor: accent,
+  });
+  latestDataRef.current = {
+    candles,
+    quote: displayQuote,
+    isIntraday,
+    palette,
+    accentColor: accent,
+  };
+
+  const fetchPaneData = useCallback(
+    async (silent = false, forceRefresh = false) => {
+      const reqId = ++reqIdRef.current;
+      if (!silent) {
+        setLoading(true);
+        setError(null);
+      }
       try {
-        const res = await api.getChartData(config.stock, config.timeframe, dataSource);
-        if (cancelled) return;
+        const res = await api.getChartData(
+          config.stock,
+          config.timeframe,
+          dataSource,
+          forceRefresh
+        );
+        if (reqId !== reqIdRef.current) return;
+        candlesRef.current = res.candles;
         setCandles(res.candles);
         setQuote(res.quote);
         setIsIntraday(res.isIntraday);
-      } catch {
-        if (!cancelled) setCandles([]);
+        setError(null);
+      } catch (err: any) {
+        if (reqId !== reqIdRef.current) return;
+        if (!silent && candlesRef.current.length === 0) {
+          setError(err?.message || 'Network error');
+        }
       } finally {
-        if (!cancelled) setLoading(false);
+        if (reqId === reqIdRef.current) {
+          setLoading(false);
+        }
       }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [config.stock.id, config.timeframe, dataSource, reloadNonce]);
+    },
+    [config.stock, config.timeframe, dataSource]
+  );
 
   useEffect(() => {
+    const fetchKey = `${config.stock.id}:${config.timeframe}:${dataSource}`;
+    const isContextSwitch = lastFetchKeyRef.current !== fetchKey;
+    if (isContextSwitch) {
+      lastFetchKeyRef.current = fetchKey;
+      candlesRef.current = [];
+      setCandles([]);
+    }
+    fetchPaneData(false, !isContextSwitch && reloadNonce > 0);
+  }, [fetchPaneData, config.stock.id, config.timeframe, dataSource, reloadNonce]);
+
+  useEffect(() => {
+    if (!refreshIntervalSec || refreshIntervalSec <= 0) return;
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      fetchPaneData(true, false);
+    }, refreshIntervalSec * 1000);
+    return () => clearInterval(timer);
+  }, [refreshIntervalSec, fetchPaneData]);
+
+  const hasCandles = candles.length > 0;
+
+  // Effect 1: Chart & Series Structure Lifecycle (preserves zoom/pan across live updates)
+  useEffect(() => {
     const el = containerRef.current;
-    if (!el || candles.length === 0) return;
+    if (!el || !hasCandles) return;
+
+    const contextSig = `${config.stock.id}:${config.timeframe}:${isIntraday ? 1 : 0}`;
+    if (lastContextSigRef.current !== contextSig) {
+      lastContextSigRef.current = contextSig;
+      savedLogicalRangeRef.current = null;
+    }
+
+    const snap = latestDataRef.current;
+    if (snap.candles.length === 0) return;
 
     const textColor = isLight ? '#475569' : 'rgba(194, 203, 218, 0.78)';
     const gridColor = isLight ? 'rgba(15, 23, 42, 0.055)' : 'rgba(255, 255, 255, 0.05)';
@@ -148,24 +237,24 @@ const SplitChartPane: React.FC<SingleSplitPaneProps> = ({
     chartRef.current = chart;
 
     const isUpOverall =
-      (quote?.change ?? candles[candles.length - 1].close - candles[0].open) >= 0;
-    const primaryColor = isUpOverall ? palette.up : palette.down;
-    const accentColor = getThemeAccent(theme, resolvedMode, accentPreset);
+      (snap.quote?.change ?? snap.candles[snap.candles.length - 1].close - snap.candles[0].open) >= 0;
+    const primaryColor = isUpOverall ? snap.palette.up : snap.palette.down;
     const baselineValue =
-      isIntraday && quote?.prevClose ? quote.prevClose : candles[0].open || candles[0].close;
+      snap.isIntraday && snap.quote?.prevClose
+        ? snap.quote.prevClose
+        : snap.candles[0].open || snap.candles[0].close;
 
-    addMainPriceSeries(
+    mainHandleRef.current = createMainPriceSeriesHandle(
       chart,
-      candles,
+      snap.candles,
       config.style,
-      palette,
-      accentColor,
+      snap.palette,
+      snap.accentColor,
       primaryColor,
       baselineValue,
       isUpOverall
     );
 
-    // Subtle integrated bottom volume overlay so each pane stays ultra-clean
     const vol = chart.addSeries(HistogramSeries, {
       priceFormat: { type: 'volume' },
       priceScaleId: '',
@@ -174,24 +263,100 @@ const SplitChartPane: React.FC<SingleSplitPaneProps> = ({
     });
     vol.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
     vol.setData(
-      candles.map((c) => ({
+      snap.candles.map((c) => ({
         time: c.time as UTCTimestamp,
         value: c.volume,
-        color: c.close >= c.open ? palette.upBg : palette.downBg,
+        color: c.close >= c.open ? snap.palette.upBg : snap.palette.downBg,
       }))
     );
+    volSeriesRef.current = vol;
 
-    chart.timeScale().fitContent();
+    if (savedLogicalRangeRef.current) {
+      try {
+        chart.timeScale().setVisibleLogicalRange(savedLogicalRangeRef.current);
+      } catch {
+        chart.timeScale().fitContent();
+      }
+    } else {
+      chart.timeScale().fitContent();
+    }
+    justCreatedRef.current = true;
+
+    chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+      if (range) savedLogicalRangeRef.current = range;
+    });
 
     return () => {
+      const range = chart.timeScale().getVisibleLogicalRange();
+      if (range) savedLogicalRangeRef.current = range;
+      mainHandleRef.current = null;
+      volSeriesRef.current = null;
       chart.remove();
       chartRef.current = null;
     };
-  }, [candles, config.style, isIntraday, isLight, palette, quote?.change, quote?.prevClose, theme, accentPreset, resolvedMode]);
+  }, [
+    hasCandles,
+    config.stock.id,
+    config.timeframe,
+    config.style,
+    isIntraday,
+    isLight,
+    palette,
+    theme,
+    accentPreset,
+    resolvedMode,
+  ]);
 
-  const isUp = (quote?.change ?? 0) >= 0;
-  const trendColor = quote ? (isUp ? palette.up : palette.down) : palette.flat;
-  const accent = getThemeAccent(theme, resolvedMode, accentPreset);
+  // Effect 2: In-Place Data Update preserving zoom/pan
+  useEffect(() => {
+    if (justCreatedRef.current) {
+      justCreatedRef.current = false;
+      return;
+    }
+    const chart = chartRef.current;
+    const handle = mainHandleRef.current;
+    if (!chart || !handle || candles.length === 0) return;
+
+    const prevRange = chart.timeScale().getVisibleLogicalRange();
+
+    const isUpOverall =
+      (displayQuote?.change ?? candles[candles.length - 1].close - candles[0].open) >= 0;
+    const primaryColor = isUpOverall ? palette.up : palette.down;
+    const baselineValue =
+      isIntraday && displayQuote?.prevClose
+        ? displayQuote.prevClose
+        : candles[0].open || candles[0].close;
+
+    handle.updateData(
+      candles,
+      palette,
+      accent,
+      primaryColor,
+      baselineValue,
+      isUpOverall
+    );
+
+    if (volSeriesRef.current) {
+      volSeriesRef.current.setData(
+        candles.map((c) => ({
+          time: c.time as UTCTimestamp,
+          value: c.volume,
+          color: c.close >= c.open ? palette.upBg : palette.downBg,
+        }))
+      );
+    }
+
+    if (prevRange) {
+      try {
+        chart.timeScale().setVisibleLogicalRange(prevRange);
+      } catch {
+        // Ignore invalid range during context transitions
+      }
+    }
+  }, [candles, displayQuote?.change, displayQuote?.prevClose, isIntraday, palette, accent]);
+
+  const isUp = (displayQuote?.change ?? 0) >= 0;
+  const trendColor = displayQuote ? (isUp ? palette.up : palette.down) : palette.flat;
 
   return (
     <GlassCard
@@ -211,12 +376,12 @@ const SplitChartPane: React.FC<SingleSplitPaneProps> = ({
             {config.stock.symbol}
           </span>
           <span className="text-[11px] text-[var(--text-muted)] truncate hidden xl:inline max-w-[110px]">
-            {quote?.name || config.stock.name}
+            {displayQuote?.name || config.stock.name}
           </span>
           <span className="font-num font-semibold text-xs text-[var(--text-primary)]">
-            {quote ? formatPlainPrice(quote.price) : '—'}
+            {displayQuote ? formatPlainPrice(displayQuote.price) : '—'}
           </span>
-          {quote && (
+          {displayQuote && (
             <span
               className="font-num text-[10px] font-semibold px-1.5 py-[1px] rounded-full"
               style={{
@@ -224,7 +389,7 @@ const SplitChartPane: React.FC<SingleSplitPaneProps> = ({
                 backgroundColor: isUp ? palette.upBg : palette.downBg,
               }}
             >
-              {formatSigned(quote.changePercent, '%')}
+              {formatSigned(displayQuote.changePercent, '%')}
             </span>
           )}
         </div>
@@ -310,6 +475,22 @@ const SplitChartPane: React.FC<SingleSplitPaneProps> = ({
             <div className="w-6 h-6 rounded-full border-2 border-[var(--accent)] border-t-transparent animate-spin" />
           </div>
         )}
+        {!loading && error && candles.length === 0 && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-center px-4">
+            <span className="text-[11px] text-[var(--text-muted)] line-clamp-2">{error}</span>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setReloadNonce((n) => n + 1);
+              }}
+              className="liquid-pill px-2.5 py-1 text-[11px]"
+            >
+              <RefreshCw className="w-3 h-3" />
+              <span>{t.retry}</span>
+            </button>
+          </div>
+        )}
       </div>
     </GlassCard>
   );
@@ -320,6 +501,8 @@ interface MultiChartWorkspaceProps {
   panes: SplitPaneConfig[];
   activePaneIdx: number;
   dataSource: DataSourceMode;
+  refreshIntervalSec?: number;
+  liveQuotes?: Record<string, StockQuote>;
   colorScheme: ColorScheme;
   theme: GlassTheme;
   accentPreset?: AccentPreset;
@@ -338,6 +521,8 @@ export const MultiChartWorkspace: React.FC<MultiChartWorkspaceProps> = ({
   panes,
   activePaneIdx,
   dataSource,
+  refreshIntervalSec = 30,
+  liveQuotes = {},
   colorScheme,
   theme,
   accentPreset = 'auto',
@@ -391,6 +576,8 @@ export const MultiChartWorkspace: React.FC<MultiChartWorkspaceProps> = ({
             config={pane}
             isActive={idx === activePaneIdx}
             dataSource={dataSource}
+            refreshIntervalSec={refreshIntervalSec}
+            liveQuote={liveQuotes[pane.stock.id]}
             colorScheme={colorScheme}
             theme={theme}
             accentPreset={accentPreset}

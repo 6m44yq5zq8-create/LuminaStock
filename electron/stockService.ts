@@ -40,10 +40,9 @@ const EASTMONEY_QUOTE_HOSTS = [
   'https://82.push2.eastmoney.com',
   'https://push2delay.eastmoney.com',
 ];
-const EASTMONEY_HIS_HOSTS = [
+export const EASTMONEY_HIS_HOSTS = [
   'https://push2his.eastmoney.com',
   'https://82.push2his.eastmoney.com',
-  'http://push2his.eastmoney.com',
 ];
 const EASTMONEY_UTS = [
   'fa5fd1943c7b386f172d6893dbfba10b',
@@ -725,7 +724,7 @@ async function getEastmoneyChart(
     };
   }
 
-  // Historical K-line via HTTP (verified working 200 OK!)
+  // Historical K-line via HTTPS
   let klt = '101'; // daily
   let lmt = 120;
   let isIntraday = false;
@@ -1759,8 +1758,10 @@ export async function getBatchQuotes(
     );
   }
 
-  // 3. Lightweight sparkline hydration for stocks missing sparkline (skipped when Yahoo is cooled down)
-  if (includeSparkline && (source === 'yahoo' || !isProviderInCooldown('yahoo'))) {
+  // 3. Lightweight sparkline hydration for stocks missing sparkline (only for Yahoo or healthy Auto mode)
+  const allowYahooSparkline =
+    source === 'yahoo' || (source === 'auto' && !isProviderInCooldown('yahoo'));
+  if (includeSparkline && allowYahooSparkline) {
     const needSpark = pendingStocks
       .filter((s) => quotes[s.id] && !quotes[s.id].sparkline?.length)
       .slice(0, 12);

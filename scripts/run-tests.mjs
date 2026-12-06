@@ -34,6 +34,7 @@ const utilEntries = [
 const electronEntries = [
   'electron/storage.ts',
   'electron/customApiService.ts',
+  'electron/brokerService.ts',
   'electron/logger.ts',
   'electron/historyCache.ts',
   'electron/sourceRouter.ts',

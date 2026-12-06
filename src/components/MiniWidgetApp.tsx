@@ -20,7 +20,12 @@ import type {
 } from '../../shared/types';
 import { getTranslations } from '../i18n/extra';
 import { getThemeMeta } from '../theme/themes';
-import { formatPlainPrice, formatSigned, getTrendPalette } from '../utils/format';
+import {
+  formatPlainPrice,
+  formatSigned,
+  getTrendPalette,
+  mergeQuotesPreservingSparkline,
+} from '../utils/format';
 import { api } from '../services/api';
 import { Sparkline } from './Sparkline';
 
@@ -130,7 +135,7 @@ export const MiniWidgetApp: React.FC = () => {
       setSystemMode(sys);
       if (favs.length > 0) {
         const batch = await api.getBatchQuotes(favs.slice(0, 8), s.dataSource);
-        setQuotes((prev) => ({ ...prev, ...batch }));
+        setQuotes((prev) => mergeQuotesPreservingSparkline(prev, batch));
       }
     } finally {
       setRefreshing(false);
@@ -139,13 +144,15 @@ export const MiniWidgetApp: React.FC = () => {
 
   useEffect(() => {
     loadData();
-    const unsubQuotes = api.onBackgroundQuotes((q) => setQuotes((prev) => ({ ...prev, ...q })));
+    const unsubQuotes = api.onBackgroundQuotes((q) =>
+      setQuotes((prev) => mergeQuotesPreservingSparkline(prev, q))
+    );
     const unsubFavs = api.onFavoritesUpdated?.(async (favs) => {
       setFavorites(favs);
       if (favs.length > 0) {
         try {
           const batch = await api.getBatchQuotes(favs.slice(0, 8), dataSourceRef.current);
-          setQuotes((prev) => ({ ...prev, ...batch }));
+          setQuotes((prev) => mergeQuotesPreservingSparkline(prev, batch));
         } catch {
           // fallback timer or background monitor will populate quotes
         }

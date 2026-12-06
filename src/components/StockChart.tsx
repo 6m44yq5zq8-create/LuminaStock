@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AreaSeries,
   ColorType,
   createChart,
   CrosshairMode,
@@ -9,7 +8,9 @@ import {
   LineStyle,
   PriceScaleMode,
   type IChartApi,
+  type IPriceLine,
   type ISeriesApi,
+  type LogicalRange,
   type UTCTimestamp,
 } from 'lightweight-charts';
 import {
@@ -67,7 +68,11 @@ import {
   computeSMA,
   computeVWAP,
 } from '../utils/indicators';
-import { addMainPriceSeries } from '../utils/chartSeries';
+import {
+  createMainPriceSeriesHandle,
+  type MainPriceSeriesHandle,
+  type SeriesTrendColors,
+} from '../utils/chartSeries';
 import type { CustomFormulaOverlay } from '../utils/customScript';
 import { formatCompactNumber, formatPlainPrice, formatSigned, getTrendPalette } from '../utils/format';
 import { api } from '../services/api';
@@ -382,6 +387,9 @@ export const StockChart: React.FC<StockChartProps> = ({
     return m;
   }, [visibleCandles]);
 
+  const candleMapRef = useRef<Map<number, CandlePoint>>(candleMap);
+  candleMapRef.current = candleMap;
+
   const periodReturnPct = useMemo(() => {
     if (visibleCandles.length < 2) return null;
     const first = visibleCandles[0].open || visibleCandles[0].close;
@@ -390,14 +398,408 @@ export const StockChart: React.FC<StockChartProps> = ({
     return ((last - first) / first) * 100;
   }, [visibleCandles]);
 
+  const accentColor = getThemeAccent(theme, resolvedMode, accentPreset);
+
+  interface StockChartSeriesBundle {
+    mainHandle: MainPriceSeriesHandle | null;
+    mainSeries: ISeriesApi<any>;
+    compareSeriesMap: Map<string, ISeriesApi<'Line'>>;
+    maSeries: Array<{ period: number; series: ISeriesApi<'Line'> }>;
+    ema12Series: ISeriesApi<'Line'> | null;
+    ema26Series: ISeriesApi<'Line'> | null;
+    bollSeries: {
+      upper: ISeriesApi<'Line'>;
+      mid: ISeriesApi<'Line'>;
+      lower: ISeriesApi<'Line'>;
+    } | null;
+    vwapSeries: ISeriesApi<'Line'> | null;
+    customOverlaySeries: ISeriesApi<'Line'> | null;
+    volSeries: ISeriesApi<'Histogram'> | null;
+    macdSeries: {
+      hist: ISeriesApi<'Histogram'>;
+      dif: ISeriesApi<'Line'>;
+      dea: ISeriesApi<'Line'>;
+    } | null;
+    rsiSeries: ISeriesApi<'Line'> | null;
+    kdjSeries: {
+      k: ISeriesApi<'Line'>;
+      d: ISeriesApi<'Line'>;
+      j: ISeriesApi<'Line'>;
+    } | null;
+  }
+
+  const seriesBundleRef = useRef<StockChartSeriesBundle | null>(null);
+  const priceLinesRef = useRef<IPriceLine[]>([]);
+  const savedLogicalRangeRef = useRef<LogicalRange | null>(null);
+  const lastContextSigRef = useRef('');
+  const justCreatedRef = useRef(false);
+
+  const latestDataRef = useRef<{
+    visibleCandles: CandlePoint[];
+    compareSeries: CompareSeriesData[];
+    customOverlay?: CustomFormulaOverlay | null;
+    quote: StockQuote | null;
+    palette: SeriesTrendColors & { upBorder: string; downBorder: string };
+    accentColor: string;
+    isLight: boolean;
+    isIntraday: boolean;
+    replayActive: boolean;
+    hasCompare: boolean;
+    chartStyle: ChartStyle;
+    simShares: number;
+    simEntryPrice: number | null;
+    privacyMode: boolean;
+    position?: StockPosition;
+    activeAlerts: PriceAlert[];
+    showPivots: boolean;
+    pivots?: PivotLevels;
+    customLines: CustomPriceLine[];
+    tPrevClose: string;
+    tSimEntryLine: string;
+    tCostBasisLine: string;
+    tCustomLineLabel: string;
+  }>({
+    visibleCandles,
+    compareSeries,
+    customOverlay,
+    quote,
+    palette,
+    accentColor,
+    isLight,
+    isIntraday,
+    replayActive,
+    hasCompare,
+    chartStyle,
+    simShares,
+    simEntryPrice,
+    privacyMode,
+    position,
+    activeAlerts,
+    showPivots,
+    pivots,
+    customLines,
+    tPrevClose: t.prevClose,
+    tSimEntryLine: t.simEntryLine,
+    tCostBasisLine: t.costBasisLine,
+    tCustomLineLabel: t.customLineLabel,
+  });
+
+  latestDataRef.current = {
+    visibleCandles,
+    compareSeries,
+    customOverlay,
+    quote,
+    palette,
+    accentColor,
+    isLight,
+    isIntraday,
+    replayActive,
+    hasCompare,
+    chartStyle,
+    simShares,
+    simEntryPrice,
+    privacyMode,
+    position,
+    activeAlerts,
+    showPivots,
+    pivots,
+    customLines,
+    tPrevClose: t.prevClose,
+    tSimEntryLine: t.simEntryLine,
+    tCostBasisLine: t.costBasisLine,
+    tCustomLineLabel: t.customLineLabel,
+  };
+
+  const syncPriceLinesOnBundle = (
+    bundle: StockChartSeriesBundle | null,
+    snap: typeof latestDataRef.current
+  ) => {
+    if (!bundle) return;
+    const ms = bundle.mainSeries;
+    for (const pl of priceLinesRef.current) {
+      try {
+        ms.removePriceLine(pl);
+      } catch {
+        // Ignore already removed price lines
+      }
+    }
+    priceLinesRef.current = [];
+    if (snap.hasCompare) return;
+
+    const lines: IPriceLine[] = [];
+    if (
+      snap.isIntraday &&
+      !snap.replayActive &&
+      snap.quote?.prevClose &&
+      snap.quote.prevClose > 0 &&
+      snap.chartStyle !== 'baseline'
+    ) {
+      lines.push(
+        ms.createPriceLine({
+          price: snap.quote.prevClose,
+          color: snap.isLight ? 'rgba(100, 116, 139, 0.55)' : 'rgba(148, 163, 184, 0.42)',
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: snap.tPrevClose,
+        })
+      );
+    }
+
+    // Simulated Paper-Trade Entry Line during Replay
+    if (snap.replayActive && snap.simShares > 0 && snap.simEntryPrice !== null) {
+      lines.push(
+        ms.createPriceLine({
+          price: snap.simEntryPrice,
+          color: '#10b981',
+          lineWidth: 2,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: `${snap.tSimEntryLine} ${formatPlainPrice(snap.simEntryPrice)}`,
+        })
+      );
+    }
+
+    // Real Personal Position Cost Line (hidden in privacy mode or replay mode)
+    if (
+      !snap.replayActive &&
+      !snap.privacyMode &&
+      snap.position &&
+      snap.position.shares > 0 &&
+      snap.position.avgCost > 0
+    ) {
+      lines.push(
+        ms.createPriceLine({
+          price: snap.position.avgCost,
+          color: snap.isLight ? '#0284c7' : '#38bdf8',
+          lineWidth: 1,
+          lineStyle: LineStyle.LargeDashed,
+          axisLabelVisible: true,
+          title: `${snap.tCostBasisLine} (${snap.position.shares})`,
+        })
+      );
+    }
+
+    if (!snap.replayActive) {
+      // Active Price Alert Target Lines
+      for (const al of snap.activeAlerts) {
+        if (!al.enabled || al.triggered) continue;
+        lines.push(
+          ms.createPriceLine({
+            price: al.targetPrice,
+            color: '#f59e0b',
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            axisLabelVisible: true,
+            title: `${al.condition === 'above' ? '≥' : '≤'} ${formatPlainPrice(al.targetPrice)}`,
+          })
+        );
+      }
+
+      // Automatic Pivot Support & Resistance Levels (when toggled from Quant panel)
+      if (snap.showPivots && snap.pivots) {
+        const levels = [
+          { p: snap.pivots.r2, title: 'R2', color: snap.palette.up },
+          { p: snap.pivots.r1, title: 'R1', color: snap.palette.up },
+          { p: snap.pivots.pivot, title: 'P', color: snap.isLight ? '#64748b' : '#94a3b8' },
+          { p: snap.pivots.s1, title: 'S1', color: snap.palette.down },
+          { p: snap.pivots.s2, title: 'S2', color: snap.palette.down },
+        ];
+        for (const lv of levels) {
+          lines.push(
+            ms.createPriceLine({
+              price: lv.p,
+              color: lv.color,
+              lineWidth: 1,
+              lineStyle: LineStyle.SparseDotted,
+              axisLabelVisible: true,
+              title: lv.title,
+            })
+          );
+        }
+      }
+
+      // User's Custom Drawn Horizontal Reference Lines (persisted in drawings.json)
+      for (const line of snap.customLines) {
+        lines.push(
+          ms.createPriceLine({
+            price: line.price,
+            color: line.color || '#8b5cf6',
+            lineWidth: 1,
+            lineStyle: LineStyle.Solid,
+            axisLabelVisible: true,
+            title: line.label || `${snap.tCustomLineLabel} ${formatPlainPrice(line.price)}`,
+          })
+        );
+      }
+    }
+
+    priceLinesRef.current = lines;
+  };
+
+  const populateSeriesBundleData = (
+    bundle: StockChartSeriesBundle,
+    snap: typeof latestDataRef.current,
+    updateMain: boolean
+  ) => {
+    const candlesData = snap.visibleCandles;
+    if (snap.hasCompare) {
+      if (updateMain) {
+        bundle.mainSeries.applyOptions({ color: snap.accentColor });
+        bundle.mainSeries.setData(
+          candlesData.map((c) => ({ time: c.time as UTCTimestamp, value: c.close }))
+        );
+      }
+      for (const cmp of snap.compareSeries) {
+        if (cmp.candles.length === 0) continue;
+        const cs = bundle.compareSeriesMap.get(cmp.stock.id);
+        if (cs) {
+          cs.applyOptions({ color: cmp.color });
+          cs.setData(cmp.candles.map((c) => ({ time: c.time as UTCTimestamp, value: c.close })));
+        }
+      }
+    } else {
+      if (updateMain && bundle.mainHandle && candlesData.length > 0) {
+        const isUpOverall =
+          (snap.quote?.change ??
+            candlesData[candlesData.length - 1].close - candlesData[0].open) >= 0;
+        const primaryLineColor = isUpOverall ? snap.palette.up : snap.palette.down;
+        const baselineValue =
+          snap.isIntraday && snap.quote?.prevClose && snap.quote.prevClose > 0
+            ? snap.quote.prevClose
+            : candlesData[0].open || candlesData[0].close;
+
+        bundle.mainHandle.updateData(
+          candlesData,
+          snap.palette,
+          snap.accentColor,
+          primaryLineColor,
+          baselineValue,
+          isUpOverall
+        );
+      }
+
+      for (const { period, series } of bundle.maSeries) {
+        const pts = computeSMA(candlesData, period);
+        series.setData(pts.map((p) => ({ time: p.time as UTCTimestamp, value: p.value })));
+      }
+
+      if (bundle.ema12Series) {
+        const ema12 = computeEMA(candlesData, 12);
+        bundle.ema12Series.setData(
+          ema12.map((p) => ({ time: p.time as UTCTimestamp, value: p.value }))
+        );
+      }
+      if (bundle.ema26Series) {
+        const ema26 = computeEMA(candlesData, 26);
+        bundle.ema26Series.setData(
+          ema26.map((p) => ({ time: p.time as UTCTimestamp, value: p.value }))
+        );
+      }
+
+      if (bundle.bollSeries) {
+        const boll = computeBollingerBands(candlesData, 20, 2);
+        bundle.bollSeries.upper.setData(
+          boll.map((b) => ({ time: b.time as UTCTimestamp, value: b.upper }))
+        );
+        bundle.bollSeries.mid.setData(
+          boll.map((b) => ({ time: b.time as UTCTimestamp, value: b.middle }))
+        );
+        bundle.bollSeries.lower.setData(
+          boll.map((b) => ({ time: b.time as UTCTimestamp, value: b.lower }))
+        );
+      }
+
+      if (bundle.vwapSeries) {
+        const vwap = computeVWAP(candlesData);
+        bundle.vwapSeries.setData(
+          vwap.map((p) => ({ time: p.time as UTCTimestamp, value: p.value }))
+        );
+      }
+
+      if (bundle.customOverlaySeries) {
+        const pts = snap.customOverlay?.points ?? [];
+        bundle.customOverlaySeries.setData(
+          pts.map((p) => ({ time: p.time as UTCTimestamp, value: p.value }))
+        );
+      }
+    }
+
+    if (bundle.volSeries) {
+      bundle.volSeries.setData(
+        candlesData.map((c) => ({
+          time: c.time as UTCTimestamp,
+          value: c.volume,
+          color: c.close >= c.open ? snap.palette.upBorder : snap.palette.downBorder,
+        }))
+      );
+    }
+
+    if (bundle.macdSeries) {
+      const macd = computeMACD(candlesData);
+      bundle.macdSeries.hist.setData(
+        macd.map((p) => ({
+          time: p.time as UTCTimestamp,
+          value: p.histogram,
+          color: p.histogram >= 0 ? snap.palette.upBorder : snap.palette.downBorder,
+        }))
+      );
+      bundle.macdSeries.dif.setData(
+        macd.map((p) => ({ time: p.time as UTCTimestamp, value: p.macd }))
+      );
+      bundle.macdSeries.dea.setData(
+        macd.map((p) => ({ time: p.time as UTCTimestamp, value: p.signal }))
+      );
+    }
+
+    if (bundle.rsiSeries) {
+      const rsi = computeRSI(candlesData, 14);
+      bundle.rsiSeries.setData(
+        rsi.map((p) => ({ time: p.time as UTCTimestamp, value: p.value }))
+      );
+    }
+
+    if (bundle.kdjSeries) {
+      const kdj = computeKDJ(candlesData, 9);
+      bundle.kdjSeries.k.setData(
+        kdj.map((p) => ({ time: p.time as UTCTimestamp, value: p.k }))
+      );
+      bundle.kdjSeries.d.setData(
+        kdj.map((p) => ({ time: p.time as UTCTimestamp, value: p.d }))
+      );
+      bundle.kdjSeries.j.setData(
+        kdj.map((p) => ({ time: p.time as UTCTimestamp, value: p.j }))
+      );
+    }
+  };
+
+  const hasCandles = visibleCandles.length > 0;
+  const compareKey = hasCompare
+    ? compareSeries
+        .filter((c) => c.candles.length > 0)
+        .map((c) => c.stock.id)
+        .join(',')
+    : '';
+  const hasCustomOverlay = Boolean(customOverlay && customOverlay.points.length > 0);
+  const customOverlayLabel = customOverlay?.label || '';
+
+  // Effect 1: Chart & Series Structure Lifecycle (only rebuilds when chart structure/theme changes)
   useEffect(() => {
     const el = containerRef.current;
-    if (!el || visibleCandles.length === 0) return;
+    if (!el || !hasCandles) return;
+
+    const contextSig = `${stock.id}:${timeframe}:${isIntraday ? 1 : 0}:${hasCompare ? 1 : 0}`;
+    if (lastContextSigRef.current !== contextSig) {
+      lastContextSigRef.current = contextSig;
+      savedLogicalRangeRef.current = null;
+    }
+
+    const snap = latestDataRef.current;
+    if (snap.visibleCandles.length === 0) return;
 
     const textColor = isLight ? '#475569' : 'rgba(194, 203, 218, 0.78)';
     const gridColor = isLight ? 'rgba(15, 23, 42, 0.055)' : 'rgba(255, 255, 255, 0.05)';
     const borderColor = isLight ? 'rgba(15, 23, 42, 0.10)' : 'rgba(255, 255, 255, 0.09)';
-    const accentColor = getThemeAccent(theme, resolvedMode, accentPreset);
 
     const chart = createChart(el, {
       autoSize: true,
@@ -409,7 +811,7 @@ export const StockChart: React.FC<StockChartProps> = ({
         attributionLogo: false,
         panes: {
           separatorColor: borderColor,
-          separatorHoverColor: accentColor,
+          separatorHoverColor: snap.accentColor,
           enableResize: true,
         },
       },
@@ -447,7 +849,8 @@ export const StockChart: React.FC<StockChartProps> = ({
         timeVisible: isIntraday,
         secondsVisible: false,
         rightOffset: 6,
-        barSpacing: visibleCandles.length > 180 ? 5 : visibleCandles.length > 80 ? 8 : 11,
+        barSpacing:
+          snap.visibleCandles.length > 180 ? 5 : snap.visibleCandles.length > 80 ? 8 : 11,
       },
       handleScale: {
         axisPressedMouseMove: true,
@@ -465,31 +868,34 @@ export const StockChart: React.FC<StockChartProps> = ({
     chartRef.current = chart;
 
     const isUpOverall =
-      (quote?.change ??
-        visibleCandles[visibleCandles.length - 1].close - visibleCandles[0].open) >= 0;
+      (snap.quote?.change ??
+        snap.visibleCandles[snap.visibleCandles.length - 1].close - snap.visibleCandles[0].open) >=
+      0;
     const primaryLineColor = isUpOverall ? palette.up : palette.down;
     const baselineValue =
-      isIntraday && quote?.prevClose && quote.prevClose > 0
-        ? quote.prevClose
-        : visibleCandles[0].open || visibleCandles[0].close;
+      isIntraday && snap.quote?.prevClose && snap.quote.prevClose > 0
+        ? snap.quote.prevClose
+        : snap.visibleCandles[0].open || snap.visibleCandles[0].close;
 
+    let mainHandle: MainPriceSeriesHandle | null = null;
     let mainSeries: ISeriesApi<any>;
+    const compareSeriesMap = new Map<string, ISeriesApi<'Line'>>();
 
     if (hasCompare) {
       mainSeries = chart.addSeries(
         LineSeries,
         {
-          color: accentColor,
+          color: snap.accentColor,
           lineWidth: 2,
           title: stock.symbol,
         },
         0
       );
       mainSeries.setData(
-        visibleCandles.map((c) => ({ time: c.time as UTCTimestamp, value: c.close }))
+        snap.visibleCandles.map((c) => ({ time: c.time as UTCTimestamp, value: c.close }))
       );
 
-      for (const cmp of compareSeries) {
+      for (const cmp of snap.compareSeries) {
         if (cmp.candles.length === 0) continue;
         const cs = chart.addSeries(
           LineSeries,
@@ -500,106 +906,30 @@ export const StockChart: React.FC<StockChartProps> = ({
           },
           0
         );
-        cs.setData(cmp.candles.map((c) => ({ time: c.time as UTCTimestamp, value: c.close })));
+        compareSeriesMap.set(cmp.stock.id, cs);
       }
     } else {
-      mainSeries = addMainPriceSeries(
+      mainHandle = createMainPriceSeriesHandle(
         chart,
-        visibleCandles,
+        snap.visibleCandles,
         chartStyle,
         palette,
-        accentColor,
+        snap.accentColor,
         primaryLineColor,
         baselineValue,
         isUpOverall
       );
+      mainSeries = mainHandle.series;
     }
 
+    const maSeries: Array<{ period: number; series: ISeriesApi<'Line'> }> = [];
+    let ema12Series: ISeriesApi<'Line'> | null = null;
+    let ema26Series: ISeriesApi<'Line'> | null = null;
+    let bollSeries: StockChartSeriesBundle['bollSeries'] = null;
+    let vwapSeries: ISeriesApi<'Line'> | null = null;
+    let customOverlaySeries: ISeriesApi<'Line'> | null = null;
+
     if (!hasCompare) {
-      if (isIntraday && !replayActive && quote?.prevClose && quote.prevClose > 0 && chartStyle !== 'baseline') {
-        mainSeries.createPriceLine({
-          price: quote.prevClose,
-          color: isLight ? 'rgba(100, 116, 139, 0.55)' : 'rgba(148, 163, 184, 0.42)',
-          lineWidth: 1,
-          lineStyle: LineStyle.Dashed,
-          axisLabelVisible: true,
-          title: t.prevClose,
-        });
-      }
-
-      // Simulated Paper-Trade Entry Line during Replay
-      if (replayActive && simShares > 0 && simEntryPrice !== null) {
-        mainSeries.createPriceLine({
-          price: simEntryPrice,
-          color: '#10b981',
-          lineWidth: 2,
-          lineStyle: LineStyle.Dashed,
-          axisLabelVisible: true,
-          title: `${t.simEntryLine} ${formatPlainPrice(simEntryPrice)}`,
-        });
-      }
-
-      // Real Personal Position Cost Line (hidden in privacy mode or replay mode)
-      if (!replayActive && !privacyMode && position && position.shares > 0 && position.avgCost > 0) {
-        mainSeries.createPriceLine({
-          price: position.avgCost,
-          color: isLight ? '#0284c7' : '#38bdf8',
-          lineWidth: 1,
-          lineStyle: LineStyle.LargeDashed,
-          axisLabelVisible: true,
-          title: `${t.costBasisLine} (${position.shares})`,
-        });
-      }
-
-      // Active Price Alert Target Lines
-      if (!replayActive) {
-        for (const al of activeAlerts) {
-          if (!al.enabled || al.triggered) continue;
-          mainSeries.createPriceLine({
-            price: al.targetPrice,
-            color: '#f59e0b',
-            lineWidth: 1,
-            lineStyle: LineStyle.Dotted,
-            axisLabelVisible: true,
-            title: `${al.condition === 'above' ? '≥' : '≤'} ${formatPlainPrice(al.targetPrice)}`,
-          });
-        }
-
-        // Automatic Pivot Support & Resistance Levels (when toggled from Quant panel)
-        if (showPivots && pivots) {
-          const levels = [
-            { p: pivots.r2, title: 'R2', color: palette.up },
-            { p: pivots.r1, title: 'R1', color: palette.up },
-            { p: pivots.pivot, title: 'P', color: isLight ? '#64748b' : '#94a3b8' },
-            { p: pivots.s1, title: 'S1', color: palette.down },
-            { p: pivots.s2, title: 'S2', color: palette.down },
-          ];
-          for (const lv of levels) {
-            mainSeries.createPriceLine({
-              price: lv.p,
-              color: lv.color,
-              lineWidth: 1,
-              lineStyle: LineStyle.SparseDotted,
-              axisLabelVisible: true,
-              title: lv.title,
-            });
-          }
-        }
-
-        // User's Custom Drawn Horizontal Reference Lines (persisted in drawings.json)
-        for (const line of customLines) {
-          mainSeries.createPriceLine({
-            price: line.price,
-            color: line.color || '#8b5cf6',
-            lineWidth: 1,
-            lineStyle: LineStyle.Solid,
-            axisLabelVisible: true,
-            title: line.label || `${t.customLineLabel} ${formatPlainPrice(line.price)}`,
-          });
-        }
-      }
-
-      // Technical Overlays (computed strictly over visibleCandles — zero lookahead during Replay!)
       if (activeOverlays.includes('MA')) {
         const maConfigs = [
           { p: 5, color: isLight ? '#d97706' : '#fbbf24' },
@@ -608,123 +938,103 @@ export const StockChart: React.FC<StockChartProps> = ({
           { p: 60, color: isLight ? '#be123c' : '#fb7185' },
         ];
         for (const cfg of maConfigs) {
-          const pts = computeSMA(visibleCandles, cfg.p);
-          if (pts.length > 0) {
-            const s = chart.addSeries(
-              LineSeries,
-              {
-                color: cfg.color,
-                lineWidth: 1,
-                priceLineVisible: false,
-                lastValueVisible: false,
-                crosshairMarkerVisible: false,
-              },
-              0
-            );
-            s.setData(pts.map((p) => ({ time: p.time as UTCTimestamp, value: p.value })));
-          }
+          const s = chart.addSeries(
+            LineSeries,
+            {
+              color: cfg.color,
+              lineWidth: 1,
+              priceLineVisible: false,
+              lastValueVisible: false,
+              crosshairMarkerVisible: false,
+            },
+            0
+          );
+          maSeries.push({ period: cfg.p, series: s });
         }
       }
 
       if (activeOverlays.includes('EMA')) {
-        const ema12 = computeEMA(visibleCandles, 12);
-        const ema26 = computeEMA(visibleCandles, 26);
-        if (ema12.length > 0) {
-          const s1 = chart.addSeries(
-            LineSeries,
-            {
-              color: isLight ? '#0891b2' : '#22d3ee',
-              lineWidth: 1,
-              priceLineVisible: false,
-              lastValueVisible: false,
-              crosshairMarkerVisible: false,
-            },
-            0
-          );
-          s1.setData(ema12.map((p) => ({ time: p.time as UTCTimestamp, value: p.value })));
-        }
-        if (ema26.length > 0) {
-          const s2 = chart.addSeries(
-            LineSeries,
-            {
-              color: isLight ? '#ea580c' : '#fb923c',
-              lineWidth: 1,
-              priceLineVisible: false,
-              lastValueVisible: false,
-              crosshairMarkerVisible: false,
-            },
-            0
-          );
-          s2.setData(ema26.map((p) => ({ time: p.time as UTCTimestamp, value: p.value })));
-        }
+        ema12Series = chart.addSeries(
+          LineSeries,
+          {
+            color: isLight ? '#0891b2' : '#22d3ee',
+            lineWidth: 1,
+            priceLineVisible: false,
+            lastValueVisible: false,
+            crosshairMarkerVisible: false,
+          },
+          0
+        );
+        ema26Series = chart.addSeries(
+          LineSeries,
+          {
+            color: isLight ? '#ea580c' : '#fb923c',
+            lineWidth: 1,
+            priceLineVisible: false,
+            lastValueVisible: false,
+            crosshairMarkerVisible: false,
+          },
+          0
+        );
       }
 
       if (activeOverlays.includes('BOLL')) {
-        const boll = computeBollingerBands(visibleCandles, 20, 2);
-        if (boll.length > 0) {
-          const bollColor = isLight ? 'rgba(124, 58, 237, 0.72)' : 'rgba(168, 85, 247, 0.78)';
-          const upper = chart.addSeries(
-            LineSeries,
-            {
-              color: bollColor,
-              lineWidth: 1,
-              lineStyle: LineStyle.Dashed,
-              priceLineVisible: false,
-              lastValueVisible: false,
-              crosshairMarkerVisible: false,
-            },
-            0
-          );
-          const mid = chart.addSeries(
-            LineSeries,
-            {
-              color: isLight ? '#6d28d9' : '#c084fc',
-              lineWidth: 1,
-              priceLineVisible: false,
-              lastValueVisible: false,
-              crosshairMarkerVisible: false,
-            },
-            0
-          );
-          const lower = chart.addSeries(
-            LineSeries,
-            {
-              color: bollColor,
-              lineWidth: 1,
-              lineStyle: LineStyle.Dashed,
-              priceLineVisible: false,
-              lastValueVisible: false,
-              crosshairMarkerVisible: false,
-            },
-            0
-          );
-          upper.setData(boll.map((b) => ({ time: b.time as UTCTimestamp, value: b.upper })));
-          mid.setData(boll.map((b) => ({ time: b.time as UTCTimestamp, value: b.middle })));
-          lower.setData(boll.map((b) => ({ time: b.time as UTCTimestamp, value: b.lower })));
-        }
+        const bollColor = isLight ? 'rgba(124, 58, 237, 0.72)' : 'rgba(168, 85, 247, 0.78)';
+        const upper = chart.addSeries(
+          LineSeries,
+          {
+            color: bollColor,
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            priceLineVisible: false,
+            lastValueVisible: false,
+            crosshairMarkerVisible: false,
+          },
+          0
+        );
+        const mid = chart.addSeries(
+          LineSeries,
+          {
+            color: isLight ? '#6d28d9' : '#c084fc',
+            lineWidth: 1,
+            priceLineVisible: false,
+            lastValueVisible: false,
+            crosshairMarkerVisible: false,
+          },
+          0
+        );
+        const lower = chart.addSeries(
+          LineSeries,
+          {
+            color: bollColor,
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            priceLineVisible: false,
+            lastValueVisible: false,
+            crosshairMarkerVisible: false,
+          },
+          0
+        );
+        bollSeries = { upper, mid, lower };
       }
 
       if (activeOverlays.includes('VWAP')) {
-        const vwap = computeVWAP(visibleCandles);
-        if (vwap.length > 0) {
-          const s = chart.addSeries(
-            LineSeries,
-            {
-              color: isLight ? '#b45309' : '#f59e0b',
-              lineWidth: 2,
-              lineStyle: LineStyle.Dashed,
-              priceLineVisible: false,
-              lastValueVisible: false,
-              crosshairMarkerVisible: false,
-            },
-            0
-          );
-          s.setData(vwap.map((p) => ({ time: p.time as UTCTimestamp, value: p.value })));
-        }
+        vwapSeries = chart.addSeries(
+          LineSeries,
+          {
+            color: isLight ? '#b45309' : '#f59e0b',
+            lineWidth: 2,
+            lineStyle: LineStyle.Dashed,
+            priceLineVisible: false,
+            lastValueVisible: false,
+            crosshairMarkerVisible: false,
+          },
+          0
+        );
       }
 
-      if (customOverlay && customOverlay.points.length > 0) {
-        const s = chart.addSeries(
+      if (hasCustomOverlay) {
+        customOverlaySeries = chart.addSeries(
           LineSeries,
           {
             color: isLight ? '#6366f1' : '#818cf8',
@@ -732,25 +1042,23 @@ export const StockChart: React.FC<StockChartProps> = ({
             priceLineVisible: false,
             lastValueVisible: true,
             crosshairMarkerVisible: true,
-            title: customOverlay.label,
+            title: customOverlayLabel,
           },
           0
-        );
-        s.setData(
-          customOverlay.points.map((p) => ({
-            time: p.time as UTCTimestamp,
-            value: p.value,
-          }))
         );
       }
     }
 
-    // Sub-Indicator Panes
+    // Sub-Indicator Panes (created unconditionally when toggled so replay does not rebuild charts)
     let nextPane = 1;
+    let volSeries: ISeriesApi<'Histogram'> | null = null;
+    let macdSeries: StockChartSeriesBundle['macdSeries'] = null;
+    let rsiSeries: ISeriesApi<'Line'> | null = null;
+    let kdjSeries: StockChartSeriesBundle['kdjSeries'] = null;
 
     if (activeSubs.includes('VOL')) {
       const volPaneIdx = nextPane++;
-      const volSeries = chart.addSeries(
+      volSeries = chart.addSeries(
         HistogramSeries,
         {
           priceFormat: { type: 'volume' },
@@ -759,99 +1067,118 @@ export const StockChart: React.FC<StockChartProps> = ({
         },
         volPaneIdx
       );
-      volSeries.setData(
-        visibleCandles.map((c) => ({
-          time: c.time as UTCTimestamp,
-          value: c.volume,
-          color: c.close >= c.open ? palette.upBorder : palette.downBorder,
-        }))
-      );
     }
 
     if (!hasCompare && activeSubs.includes('MACD')) {
-      const macd = computeMACD(visibleCandles);
-      if (macd.length > 0) {
-        const macdPaneIdx = nextPane++;
-        const hist = chart.addSeries(
-          HistogramSeries,
-          { priceLineVisible: false, lastValueVisible: false },
-          macdPaneIdx
-        );
-        hist.setData(
-          macd.map((p) => ({
-            time: p.time as UTCTimestamp,
-            value: p.histogram,
-            color: p.histogram >= 0 ? palette.upBorder : palette.downBorder,
-          }))
-        );
-        const dif = chart.addSeries(
-          LineSeries,
-          { color: isLight ? '#0284c7' : '#38bdf8', lineWidth: 1, priceLineVisible: false, lastValueVisible: false },
-          macdPaneIdx
-        );
-        dif.setData(macd.map((p) => ({ time: p.time as UTCTimestamp, value: p.macd })));
-        const dea = chart.addSeries(
-          LineSeries,
-          { color: isLight ? '#d97706' : '#fbbf24', lineWidth: 1, priceLineVisible: false, lastValueVisible: false },
-          macdPaneIdx
-        );
-        dea.setData(macd.map((p) => ({ time: p.time as UTCTimestamp, value: p.signal })));
-      }
+      const macdPaneIdx = nextPane++;
+      const hist = chart.addSeries(
+        HistogramSeries,
+        { priceLineVisible: false, lastValueVisible: false },
+        macdPaneIdx
+      );
+      const dif = chart.addSeries(
+        LineSeries,
+        {
+          color: isLight ? '#0284c7' : '#38bdf8',
+          lineWidth: 1,
+          priceLineVisible: false,
+          lastValueVisible: false,
+        },
+        macdPaneIdx
+      );
+      const dea = chart.addSeries(
+        LineSeries,
+        {
+          color: isLight ? '#d97706' : '#fbbf24',
+          lineWidth: 1,
+          priceLineVisible: false,
+          lastValueVisible: false,
+        },
+        macdPaneIdx
+      );
+      macdSeries = { hist, dif, dea };
     }
 
     if (!hasCompare && activeSubs.includes('RSI')) {
-      const rsi = computeRSI(visibleCandles, 14);
-      if (rsi.length > 0) {
-        const rsiPaneIdx = nextPane++;
-        const rsiLine = chart.addSeries(
-          LineSeries,
-          { color: isLight ? '#7c3aed' : '#c084fc', lineWidth: 2, priceLineVisible: false },
-          rsiPaneIdx
-        );
-        rsiLine.setData(rsi.map((p) => ({ time: p.time as UTCTimestamp, value: p.value })));
-        rsiLine.createPriceLine({
-          price: 70,
-          color: 'rgba(220, 38, 38, 0.35)',
-          lineWidth: 1,
-          lineStyle: LineStyle.Dashed,
-          axisLabelVisible: false,
-          title: '70',
-        });
-        rsiLine.createPriceLine({
-          price: 30,
-          color: 'rgba(22, 163, 74, 0.35)',
-          lineWidth: 1,
-          lineStyle: LineStyle.Dashed,
-          axisLabelVisible: false,
-          title: '30',
-        });
-      }
+      const rsiPaneIdx = nextPane++;
+      rsiSeries = chart.addSeries(
+        LineSeries,
+        { color: isLight ? '#7c3aed' : '#c084fc', lineWidth: 2, priceLineVisible: false },
+        rsiPaneIdx
+      );
+      rsiSeries.createPriceLine({
+        price: 70,
+        color: 'rgba(220, 38, 38, 0.35)',
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: false,
+        title: '70',
+      });
+      rsiSeries.createPriceLine({
+        price: 30,
+        color: 'rgba(22, 163, 74, 0.35)',
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: false,
+        title: '30',
+      });
     }
 
     if (!hasCompare && activeSubs.includes('KDJ')) {
-      const kdj = computeKDJ(visibleCandles, 9);
-      if (kdj.length > 0) {
-        const kdjPaneIdx = nextPane++;
-        const kLine = chart.addSeries(
-          LineSeries,
-          { color: isLight ? '#d97706' : '#fbbf24', lineWidth: 1, priceLineVisible: false, lastValueVisible: false },
-          kdjPaneIdx
-        );
-        const dLine = chart.addSeries(
-          LineSeries,
-          { color: isLight ? '#0284c7' : '#38bdf8', lineWidth: 1, priceLineVisible: false, lastValueVisible: false },
-          kdjPaneIdx
-        );
-        const jLine = chart.addSeries(
-          LineSeries,
-          { color: isLight ? '#be185d' : '#f472b6', lineWidth: 1, priceLineVisible: false, lastValueVisible: false },
-          kdjPaneIdx
-        );
-        kLine.setData(kdj.map((p) => ({ time: p.time as UTCTimestamp, value: p.k })));
-        dLine.setData(kdj.map((p) => ({ time: p.time as UTCTimestamp, value: p.d })));
-        jLine.setData(kdj.map((p) => ({ time: p.time as UTCTimestamp, value: p.j })));
-      }
+      const kdjPaneIdx = nextPane++;
+      const k = chart.addSeries(
+        LineSeries,
+        {
+          color: isLight ? '#d97706' : '#fbbf24',
+          lineWidth: 1,
+          priceLineVisible: false,
+          lastValueVisible: false,
+        },
+        kdjPaneIdx
+      );
+      const d = chart.addSeries(
+        LineSeries,
+        {
+          color: isLight ? '#0284c7' : '#38bdf8',
+          lineWidth: 1,
+          priceLineVisible: false,
+          lastValueVisible: false,
+        },
+        kdjPaneIdx
+      );
+      const j = chart.addSeries(
+        LineSeries,
+        {
+          color: isLight ? '#be185d' : '#f472b6',
+          lineWidth: 1,
+          priceLineVisible: false,
+          lastValueVisible: false,
+        },
+        kdjPaneIdx
+      );
+      kdjSeries = { k, d, j };
     }
+
+    const bundle: StockChartSeriesBundle = {
+      mainHandle,
+      mainSeries,
+      compareSeriesMap,
+      maSeries,
+      ema12Series,
+      ema26Series,
+      bollSeries,
+      vwapSeries,
+      customOverlaySeries,
+      volSeries,
+      macdSeries,
+      rsiSeries,
+      kdjSeries,
+    };
+    seriesBundleRef.current = bundle;
+
+    // Populate initial data and price lines immediately before restoring/fitting range
+    populateSeriesBundleData(bundle, snap, false);
+    syncPriceLinesOnBundle(bundle, snap);
 
     const panes = chart.panes();
     if (panes.length > 1) {
@@ -862,21 +1189,34 @@ export const StockChart: React.FC<StockChartProps> = ({
       }
     }
 
-    chart.timeScale().fitContent();
+    if (savedLogicalRangeRef.current) {
+      try {
+        chart.timeScale().setVisibleLogicalRange(savedLogicalRangeRef.current);
+      } catch {
+        chart.timeScale().fitContent();
+      }
+    } else {
+      chart.timeScale().fitContent();
+    }
+    justCreatedRef.current = true;
+
+    chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+      if (range) savedLogicalRangeRef.current = range;
+    });
 
     chart.subscribeCrosshairMove((param) => {
       if (!param.time || typeof param.time !== 'number') {
         setHoveredCandle(null);
         return;
       }
-      const found = candleMap.get(param.time);
+      const found = candleMapRef.current.get(param.time);
       setHoveredCandle(found ?? null);
     });
 
     // Click-to-place custom horizontal price reference line when Draw Mode is active
     chart.subscribeClick((param) => {
-      if (!drawModeRef.current || !param.point) return;
-      const price = mainSeries.coordinateToPrice(param.point.y);
+      if (!drawModeRef.current || !param.point || !seriesBundleRef.current) return;
+      const price = seriesBundleRef.current.mainSeries.coordinateToPrice(param.point.y);
       if (price !== null && Number.isFinite(price) && price > 0) {
         onAddCustomLineRef.current(Number(price.toFixed(2)));
         setDrawMode(false);
@@ -884,12 +1224,18 @@ export const StockChart: React.FC<StockChartProps> = ({
     });
 
     return () => {
+      const range = chart.timeScale().getVisibleLogicalRange();
+      if (range) savedLogicalRangeRef.current = range;
+      priceLinesRef.current = [];
+      seriesBundleRef.current = null;
       chart.remove();
       chartRef.current = null;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    stock.symbol,
-    visibleCandles,
+    hasCandles,
+    stock.id,
+    timeframe,
     chartStyle,
     activeOverlays,
     activeSubs,
@@ -901,25 +1247,76 @@ export const StockChart: React.FC<StockChartProps> = ({
     isIntraday,
     isLight,
     palette,
-    quote?.prevClose,
-    quote?.change,
-    candleMap,
-    t.prevClose,
-    t.costBasisLine,
-    t.simEntryLine,
-    t.customLineLabel,
-    compareSeries,
     hasCompare,
-    position,
+    compareKey,
+    hasCustomOverlay,
+    customOverlayLabel,
+  ]);
+
+  // Effect 2: In-Place Data Update preserving zoom/pan (plus right-edge following during Replay)
+  useEffect(() => {
+    if (justCreatedRef.current) {
+      justCreatedRef.current = false;
+      return;
+    }
+    const chart = chartRef.current;
+    const bundle = seriesBundleRef.current;
+    if (!chart || !bundle || visibleCandles.length === 0) return;
+
+    const prevRange = chart.timeScale().getVisibleLogicalRange();
+    const wasAtRightEdge = replayActive && chart.timeScale().scrollPosition() >= 0;
+
+    populateSeriesBundleData(bundle, latestDataRef.current, true);
+
+    if (wasAtRightEdge) {
+      chart.timeScale().scrollToRealTime();
+    } else if (prevRange) {
+      try {
+        chart.timeScale().setVisibleLogicalRange(prevRange);
+      } catch {
+        // Ignore invalid range across context transitions
+      }
+    }
+  }, [
+    hasCandles,
+    visibleCandles,
+    compareSeries,
+    customOverlay,
+    quote?.change,
+    quote?.prevClose,
+    palette,
+    accentColor,
+    isLight,
+    isIntraday,
+    replayActive,
+    hasCompare,
+  ]);
+
+  // Effect 3: In-Place Price Line Updates without rebuilding chart series
+  useEffect(() => {
+    if (!seriesBundleRef.current || !hasCandles) return;
+    syncPriceLinesOnBundle(seriesBundleRef.current, latestDataRef.current);
+  }, [
+    hasCandles,
+    hasCompare,
+    isIntraday,
+    replayActive,
+    quote?.prevClose,
+    chartStyle,
+    isLight,
+    simShares,
+    simEntryPrice,
     privacyMode,
+    position,
     activeAlerts,
     showPivots,
     pivots,
+    palette,
     customLines,
-    customOverlay,
-    replayActive,
-    simShares,
-    simEntryPrice,
+    t.prevClose,
+    t.simEntryLine,
+    t.costBasisLine,
+    t.customLineLabel,
   ]);
 
   const activeDisplayCandle =
@@ -933,6 +1330,7 @@ export const StockChart: React.FC<StockChartProps> = ({
   const handleResetZoom = () => {
     setResetSpinning(true);
     setTimeout(() => setResetSpinning(false), 430);
+    savedLogicalRangeRef.current = null;
     chartRef.current?.timeScale().fitContent();
   };
 

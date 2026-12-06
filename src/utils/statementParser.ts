@@ -139,8 +139,9 @@ function matchColumnHeader(cells: string[]): ColumnMap | null {
   const cost = findCol(COST_ALIASES);
   const marketValue = findCol(MARKET_VAL_ALIASES);
 
-  if (symbol < 0 || (shares < 0 && marketValue < 0)) return null;
-  if (shares < 0 || (cost < 0 && marketValue < 0)) return null;
+  if (symbol < 0) return null;
+  const numericColsCount = [shares, cost, marketValue].filter((idx) => idx >= 0).length;
+  if (numericColsCount < 2) return null;
 
   return {
     symbol,
@@ -297,13 +298,28 @@ export function parseBrokerStatement(
       continue;
     }
 
-    const shares = parseNumericCell(cells[effectiveMap.shares]);
+    let shares = effectiveMap.shares >= 0 ? parseNumericCell(cells[effectiveMap.shares]) : NaN;
     let avgCost = effectiveMap.cost >= 0 ? parseNumericCell(cells[effectiveMap.cost]) : NaN;
-    if ((!Number.isFinite(avgCost) || avgCost <= 0) && effectiveMap.marketValue >= 0 && shares > 0) {
-      const mval = parseNumericCell(cells[effectiveMap.marketValue]);
-      if (Number.isFinite(mval) && mval > 0) {
-        avgCost = mval / shares;
-      }
+    const marketValue =
+      effectiveMap.marketValue >= 0 ? parseNumericCell(cells[effectiveMap.marketValue]) : NaN;
+
+    if (
+      (!Number.isFinite(avgCost) || avgCost <= 0) &&
+      Number.isFinite(marketValue) &&
+      marketValue > 0 &&
+      Number.isFinite(shares) &&
+      shares > 0
+    ) {
+      avgCost = marketValue / shares;
+    }
+    if (
+      (!Number.isFinite(shares) || shares <= 0) &&
+      Number.isFinite(marketValue) &&
+      marketValue > 0 &&
+      Number.isFinite(avgCost) &&
+      avgCost > 0
+    ) {
+      shares = Number((marketValue / avgCost).toFixed(4));
     }
 
     if (!Number.isFinite(shares) || shares <= 0 || !Number.isFinite(avgCost) || avgCost <= 0) {
@@ -319,7 +335,7 @@ export function parseBrokerStatement(
       'Imported';
 
     const stock = normalizeBrokerSymbol(rawSym, undefined, undefined, currency, name);
-    const key = `${stock.id}`;
+    const key = `${accountName.toLowerCase()}::${stock.id}`;
     const existing = merged.get(key);
     if (existing) {
       const totalShares = existing.shares + shares;

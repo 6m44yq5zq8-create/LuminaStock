@@ -21,10 +21,43 @@ export interface SeriesTrendColors {
   downSoft: string;
 }
 
+export interface MainPriceSeriesHandle {
+  series: ISeriesApi<any>;
+  allSeries: ISeriesApi<any>[];
+  style: ChartStyle;
+  updateData: (
+    candles: CandlePoint[],
+    palette: SeriesTrendColors,
+    accentColor: string,
+    primaryLineColor: string,
+    baselineValue: number,
+    isUpOverall: boolean
+  ) => void;
+  remove: (chart: IChartApi) => void;
+}
+
+function toOhlcData(candles: CandlePoint[]) {
+  return candles.map((c) => ({
+    time: c.time as UTCTimestamp,
+    open: c.open,
+    high: c.high,
+    low: c.low,
+    close: c.close,
+  }));
+}
+
+function toCloseData(candles: CandlePoint[]) {
+  return candles.map((c) => ({
+    time: c.time as UTCTimestamp,
+    value: c.close,
+  }));
+}
+
 /**
- * Adds the requested primary price series style (all 11 styles) onto pane 0 of a lightweight-charts instance.
+ * Adds the requested primary price series style (all 11 styles) onto pane 0 and returns
+ * a handle supporting in-place data & palette updates without resetting viewport zoom/pan.
  */
-export function addMainPriceSeries(
+export function createMainPriceSeriesHandle(
   chart: IChartApi,
   candles: CandlePoint[],
   chartStyle: ChartStyle,
@@ -33,7 +66,17 @@ export function addMainPriceSeries(
   primaryLineColor: string,
   baselineValue: number,
   isUpOverall: boolean
-): ISeriesApi<any> {
+): MainPriceSeriesHandle {
+  const removeSeriesList = (targetChart: IChartApi, list: ISeriesApi<any>[]) => {
+    for (const item of list) {
+      try {
+        targetChart.removeSeries(item);
+      } catch {
+        // Ignore already-disposed series during teardown
+      }
+    }
+  };
+
   if (chartStyle === 'candlestick') {
     const s = chart.addSeries(
       CandlestickSeries,
@@ -47,16 +90,24 @@ export function addMainPriceSeries(
       },
       0
     );
-    s.setData(
-      candles.map((c) => ({
-        time: c.time as UTCTimestamp,
-        open: c.open,
-        high: c.high,
-        low: c.low,
-        close: c.close,
-      }))
-    );
-    return s;
+    s.setData(toOhlcData(candles));
+    return {
+      series: s,
+      allSeries: [s],
+      style: chartStyle,
+      updateData: (nextCandles, nextPalette) => {
+        s.applyOptions({
+          upColor: nextPalette.up,
+          downColor: nextPalette.down,
+          borderUpColor: nextPalette.up,
+          borderDownColor: nextPalette.down,
+          wickUpColor: nextPalette.up,
+          wickDownColor: nextPalette.down,
+        });
+        s.setData(toOhlcData(nextCandles));
+      },
+      remove: (targetChart) => removeSeriesList(targetChart, [s]),
+    };
   }
 
   if (chartStyle === 'hollow-candlestick') {
@@ -72,20 +123,27 @@ export function addMainPriceSeries(
       },
       0
     );
-    s.setData(
-      candles.map((c) => ({
-        time: c.time as UTCTimestamp,
-        open: c.open,
-        high: c.high,
-        low: c.low,
-        close: c.close,
-      }))
-    );
-    return s;
+    s.setData(toOhlcData(candles));
+    return {
+      series: s,
+      allSeries: [s],
+      style: chartStyle,
+      updateData: (nextCandles, nextPalette) => {
+        s.applyOptions({
+          upColor: 'rgba(0,0,0,0)',
+          downColor: nextPalette.down,
+          borderUpColor: nextPalette.up,
+          borderDownColor: nextPalette.down,
+          wickUpColor: nextPalette.up,
+          wickDownColor: nextPalette.down,
+        });
+        s.setData(toOhlcData(nextCandles));
+      },
+      remove: (targetChart) => removeSeriesList(targetChart, [s]),
+    };
   }
 
   if (chartStyle === 'heikin-ashi') {
-    const ha = computeHeikinAshi(candles);
     const s = chart.addSeries(
       CandlestickSeries,
       {
@@ -98,16 +156,24 @@ export function addMainPriceSeries(
       },
       0
     );
-    s.setData(
-      ha.map((c) => ({
-        time: c.time as UTCTimestamp,
-        open: c.open,
-        high: c.high,
-        low: c.low,
-        close: c.close,
-      }))
-    );
-    return s;
+    s.setData(toOhlcData(computeHeikinAshi(candles)));
+    return {
+      series: s,
+      allSeries: [s],
+      style: chartStyle,
+      updateData: (nextCandles, nextPalette) => {
+        s.applyOptions({
+          upColor: nextPalette.up,
+          downColor: nextPalette.down,
+          borderUpColor: nextPalette.up,
+          borderDownColor: nextPalette.down,
+          wickUpColor: nextPalette.up,
+          wickDownColor: nextPalette.down,
+        });
+        s.setData(toOhlcData(computeHeikinAshi(nextCandles)));
+      },
+      remove: (targetChart) => removeSeriesList(targetChart, [s]),
+    };
   }
 
   if (chartStyle === 'bar') {
@@ -120,16 +186,21 @@ export function addMainPriceSeries(
       },
       0
     );
-    s.setData(
-      candles.map((c) => ({
-        time: c.time as UTCTimestamp,
-        open: c.open,
-        high: c.high,
-        low: c.low,
-        close: c.close,
-      }))
-    );
-    return s;
+    s.setData(toOhlcData(candles));
+    return {
+      series: s,
+      allSeries: [s],
+      style: chartStyle,
+      updateData: (nextCandles, nextPalette) => {
+        s.applyOptions({
+          upColor: nextPalette.up,
+          downColor: nextPalette.down,
+          thinBars: false,
+        });
+        s.setData(toOhlcData(nextCandles));
+      },
+      remove: (targetChart) => removeSeriesList(targetChart, [s]),
+    };
   }
 
   if (chartStyle === 'hlc-ribbon') {
@@ -172,8 +243,33 @@ export function addMainPriceSeries(
       },
       0
     );
-    s.setData(candles.map((c) => ({ time: c.time as UTCTimestamp, value: c.close })));
-    return s;
+    s.setData(toCloseData(candles));
+    const list = [highBand, lowBand, s];
+    return {
+      series: s,
+      allSeries: list,
+      style: chartStyle,
+      updateData: (nextCandles, nextPalette, nextAccent) => {
+        highBand.applyOptions({
+          lineColor: nextPalette.up,
+          topColor: nextPalette.upSoft,
+        });
+        highBand.setData(
+          nextCandles.map((c) => ({ time: c.time as UTCTimestamp, value: c.high }))
+        );
+        lowBand.applyOptions({
+          color: nextPalette.down,
+        });
+        lowBand.setData(
+          nextCandles.map((c) => ({ time: c.time as UTCTimestamp, value: c.low }))
+        );
+        s.applyOptions({
+          color: nextAccent,
+        });
+        s.setData(toCloseData(nextCandles));
+      },
+      remove: (targetChart) => removeSeriesList(targetChart, list),
+    };
   }
 
   if (chartStyle === 'area') {
@@ -187,8 +283,20 @@ export function addMainPriceSeries(
       },
       0
     );
-    s.setData(candles.map((c) => ({ time: c.time as UTCTimestamp, value: c.close })));
-    return s;
+    s.setData(toCloseData(candles));
+    return {
+      series: s,
+      allSeries: [s],
+      style: chartStyle,
+      updateData: (nextCandles, nextPalette, _nextAccent, nextPrimaryLineColor, _base, nextIsUp) => {
+        s.applyOptions({
+          lineColor: nextPrimaryLineColor,
+          topColor: nextIsUp ? nextPalette.upSoft : nextPalette.downSoft,
+        });
+        s.setData(toCloseData(nextCandles));
+      },
+      remove: (targetChart) => removeSeriesList(targetChart, [s]),
+    };
   }
 
   if (chartStyle === 'baseline') {
@@ -206,8 +314,23 @@ export function addMainPriceSeries(
       },
       0
     );
-    s.setData(candles.map((c) => ({ time: c.time as UTCTimestamp, value: c.close })));
-    return s;
+    s.setData(toCloseData(candles));
+    return {
+      series: s,
+      allSeries: [s],
+      style: chartStyle,
+      updateData: (nextCandles, nextPalette, _nextAccent, _nextPrimary, nextBaseline) => {
+        s.applyOptions({
+          baseValue: { type: 'price', price: nextBaseline },
+          topLineColor: nextPalette.up,
+          topFillColor1: nextPalette.upSoft,
+          bottomLineColor: nextPalette.down,
+          bottomFillColor2: nextPalette.downSoft,
+        });
+        s.setData(toCloseData(nextCandles));
+      },
+      remove: (targetChart) => removeSeriesList(targetChart, [s]),
+    };
   }
 
   if (chartStyle === 'curved-line') {
@@ -220,8 +343,17 @@ export function addMainPriceSeries(
       },
       0
     );
-    s.setData(candles.map((c) => ({ time: c.time as UTCTimestamp, value: c.close })));
-    return s;
+    s.setData(toCloseData(candles));
+    return {
+      series: s,
+      allSeries: [s],
+      style: chartStyle,
+      updateData: (nextCandles, _nextPalette, nextAccent) => {
+        s.applyOptions({ color: nextAccent });
+        s.setData(toCloseData(nextCandles));
+      },
+      remove: (targetChart) => removeSeriesList(targetChart, [s]),
+    };
   }
 
   if (chartStyle === 'step-line') {
@@ -234,11 +366,30 @@ export function addMainPriceSeries(
       },
       0
     );
-    s.setData(candles.map((c) => ({ time: c.time as UTCTimestamp, value: c.close })));
-    return s;
+    s.setData(toCloseData(candles));
+    return {
+      series: s,
+      allSeries: [s],
+      style: chartStyle,
+      updateData: (nextCandles, _nextPalette, nextAccent) => {
+        s.applyOptions({ color: nextAccent });
+        s.setData(toCloseData(nextCandles));
+      },
+      remove: (targetChart) => removeSeriesList(targetChart, [s]),
+    };
   }
 
   if (chartStyle === 'histogram') {
+    const mapHistogram = (src: CandlePoint[], p: SeriesTrendColors) =>
+      src.map((c, idx) => {
+        const prev = idx > 0 ? src[idx - 1].close : c.open;
+        return {
+          time: c.time as UTCTimestamp,
+          value: c.close,
+          color: c.close >= prev ? p.up : p.down,
+        };
+      });
+
     const s = chart.addSeries(
       HistogramSeries,
       {
@@ -246,17 +397,16 @@ export function addMainPriceSeries(
       },
       0
     );
-    s.setData(
-      candles.map((c, idx) => {
-        const prev = idx > 0 ? candles[idx - 1].close : c.open;
-        return {
-          time: c.time as UTCTimestamp,
-          value: c.close,
-          color: c.close >= prev ? palette.up : palette.down,
-        };
-      })
-    );
-    return s;
+    s.setData(mapHistogram(candles, palette));
+    return {
+      series: s,
+      allSeries: [s],
+      style: chartStyle,
+      updateData: (nextCandles, nextPalette) => {
+        s.setData(mapHistogram(nextCandles, nextPalette));
+      },
+      remove: (targetChart) => removeSeriesList(targetChart, [s]),
+    };
   }
 
   const s = chart.addSeries(
@@ -267,6 +417,40 @@ export function addMainPriceSeries(
     },
     0
   );
-  s.setData(candles.map((c) => ({ time: c.time as UTCTimestamp, value: c.close })));
-  return s;
+  s.setData(toCloseData(candles));
+  return {
+    series: s,
+    allSeries: [s],
+    style: chartStyle,
+    updateData: (nextCandles, _nextPalette, _nextAccent, nextPrimaryLineColor) => {
+      s.applyOptions({ color: nextPrimaryLineColor });
+      s.setData(toCloseData(nextCandles));
+    },
+    remove: (targetChart) => removeSeriesList(targetChart, [s]),
+  };
+}
+
+/**
+ * Adds the requested primary price series style (all 11 styles) onto pane 0 of a lightweight-charts instance.
+ */
+export function addMainPriceSeries(
+  chart: IChartApi,
+  candles: CandlePoint[],
+  chartStyle: ChartStyle,
+  palette: SeriesTrendColors,
+  accentColor: string,
+  primaryLineColor: string,
+  baselineValue: number,
+  isUpOverall: boolean
+): ISeriesApi<any> {
+  return createMainPriceSeriesHandle(
+    chart,
+    candles,
+    chartStyle,
+    palette,
+    accentColor,
+    primaryLineColor,
+    baselineValue,
+    isUpOverall
+  ).series;
 }

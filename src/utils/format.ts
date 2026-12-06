@@ -1,4 +1,4 @@
-import type { ColorScheme, LanguageCode, ResolvedAppearance } from '../../shared/types';
+import type { ColorScheme, LanguageCode, ResolvedAppearance, StockQuote } from '../../shared/types';
 
 export function formatPrice(value: number | undefined | null, currency?: string): string {
   if (value === undefined || value === null || !Number.isFinite(value)) return '—';
@@ -118,4 +118,22 @@ export function getTrendPalette(colorScheme: ColorScheme, mode: ResolvedAppearan
 export function formatTimeLabel(timestampMs: number): string {
   const d = new Date(timestampMs);
   return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+export function mergeQuotesPreservingSparkline(
+  prev: Record<string, StockQuote>,
+  incoming: Record<string, StockQuote>
+): Record<string, StockQuote> {
+  const next: Record<string, StockQuote> = { ...prev };
+  for (const [id, q] of Object.entries(incoming)) {
+    const existing = prev[id];
+    const hasIncomingSpark = Array.isArray(q.sparkline) && q.sparkline.length > 0;
+    const sparkline = hasIncomingSpark
+      ? q.sparkline
+      : existing?.sparkline && existing.sparkline.length > 0
+      ? existing.sparkline
+      : q.sparkline;
+    next[id] = sparkline && sparkline !== q.sparkline ? { ...q, sparkline } : q;
+  }
+  return next;
 }

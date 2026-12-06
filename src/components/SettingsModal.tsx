@@ -236,6 +236,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       refreshTelemetry();
       onCustomApiSaved?.();
       onToast?.(t.customApiSavedToast);
+    } catch (err: any) {
+      const msg = err?.message || 'Save failed';
+      setTestResult({
+        ok: false,
+        provider,
+        symbol: 'AAPL',
+        latencyMs: 0,
+        message: msg,
+      });
+      onToast?.(msg);
     } finally {
       setSavingApi(false);
     }
@@ -250,6 +260,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setApiKeyInput('');
       setTestResult(null);
       refreshTelemetry();
+    } catch (err: any) {
+      onToast?.(err?.message || 'Failed to clear API key');
     } finally {
       setSavingApi(false);
     }
@@ -284,6 +296,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       const next = await api.clearHistoryCache();
       setCacheStats(next);
       onToast?.(t.historyCacheClearedToast);
+    } catch (err: any) {
+      onToast?.(err?.message || 'Failed to clear cache');
     } finally {
       setClearingCache(false);
     }

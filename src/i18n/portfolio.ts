@@ -22,6 +22,7 @@ export interface PortfolioTranslations {
   saveAndConnect: string;
   lastSynced: string;
   syncSuccess: string;
+  syncEmptyPreserved: string;
   paperTrading: string;
   apiKeyId: string;
   apiSecret: string;
@@ -97,6 +98,7 @@ export const PORTFOLIO_TRANSLATIONS: Record<LanguageCode, PortfolioTranslations>
     saveAndConnect: 'Save & Sync',
     lastSynced: 'Synced',
     syncSuccess: 'Synced positions',
+    syncEmptyPreserved: 'Broker returned 0 positions — existing holdings preserved',
     paperTrading: 'Paper Trading Account',
     apiKeyId: 'API Key ID',
     apiSecret: 'API Secret Key',
@@ -170,6 +172,7 @@ export const PORTFOLIO_TRANSLATIONS: Record<LanguageCode, PortfolioTranslations>
     saveAndConnect: '加密保存并同步',
     lastSynced: '已同步',
     syncSuccess: '持仓同步成功',
+    syncEmptyPreserved: '券商返回 0 条持仓，已保留现有持仓数据',
     paperTrading: '模拟盘环境 (Paper)',
     apiKeyId: 'API Key ID',
     apiSecret: 'API Secret',
@@ -243,6 +246,7 @@ export const PORTFOLIO_TRANSLATIONS: Record<LanguageCode, PortfolioTranslations>
     saveAndConnect: '加密儲存並同步',
     lastSynced: '已同步',
     syncSuccess: '持倉同步完成',
+    syncEmptyPreserved: '券商回傳 0 筆持倉，已保留現有持倉資料',
     paperTrading: '模擬環境 (Paper)',
     apiKeyId: 'API Key ID',
     apiSecret: 'API Secret',
@@ -316,6 +320,7 @@ export const PORTFOLIO_TRANSLATIONS: Record<LanguageCode, PortfolioTranslations>
     saveAndConnect: '保存して同期',
     lastSynced: '同期済',
     syncSuccess: '残高を同期しました',
+    syncEmptyPreserved: '証券会社から保有残高が0件で返却されたため、既存の保有銘柄を保持しました',
     paperTrading: 'ペーパートレード環境',
     apiKeyId: 'API Key ID',
     apiSecret: 'API Secret',
@@ -389,6 +394,7 @@ export const PORTFOLIO_TRANSLATIONS: Record<LanguageCode, PortfolioTranslations>
     saveAndConnect: '저장 및 동기화',
     lastSynced: '동기화됨',
     syncSuccess: '보유 종목 동기화 완료',
+    syncEmptyPreserved: '증권사에서 0개 포지션을 반환하여 기존 보유 종목을 유지했습니다',
     paperTrading: '모의투자 계좌',
     apiKeyId: 'API Key ID',
     apiSecret: 'API Secret',
@@ -462,6 +468,7 @@ export const PORTFOLIO_TRANSLATIONS: Record<LanguageCode, PortfolioTranslations>
     saveAndConnect: 'Speichern & Sync',
     lastSynced: 'Synchronisiert',
     syncSuccess: 'Positionen synchronisiert',
+    syncEmptyPreserved: 'Broker meldete 0 Positionen — bestehende Bestände erhalten',
     paperTrading: 'Paper-Trading-Konto',
     apiKeyId: 'API Key ID',
     apiSecret: 'API Secret',
@@ -535,6 +542,7 @@ export const PORTFOLIO_TRANSLATIONS: Record<LanguageCode, PortfolioTranslations>
     saveAndConnect: 'Enregistrer & Sync',
     lastSynced: 'Synchronisé',
     syncSuccess: 'Positions synchronisées',
+    syncEmptyPreserved: 'Le courtier a renvoyé 0 position — positions existantes conservées',
     paperTrading: 'Compte Démo (Paper)',
     apiKeyId: 'API Key ID',
     apiSecret: 'API Secret',
@@ -608,6 +616,7 @@ export const PORTFOLIO_TRANSLATIONS: Record<LanguageCode, PortfolioTranslations>
     saveAndConnect: 'Guardar y Sinc.',
     lastSynced: 'Sincronizado',
     syncSuccess: 'Posiciones sincronizadas',
+    syncEmptyPreserved: 'El bróker devolvió 0 posiciones — se conservaron las existentes',
     paperTrading: 'Cuenta Paper',
     apiKeyId: 'API Key ID',
     apiSecret: 'API Secret',
@@ -681,6 +690,7 @@ export const PORTFOLIO_TRANSLATIONS: Record<LanguageCode, PortfolioTranslations>
     saveAndConnect: 'Salvar & Sinc.',
     lastSynced: 'Sincronizado',
     syncSuccess: 'Posições sincronizadas',
+    syncEmptyPreserved: 'A corretora retornou 0 posições — posições existentes mantidas',
     paperTrading: 'Conta Paper',
     apiKeyId: 'API Key ID',
     apiSecret: 'API Secret',
@@ -754,6 +764,7 @@ export const PORTFOLIO_TRANSLATIONS: Record<LanguageCode, PortfolioTranslations>
     saveAndConnect: 'Сохранить и синхр.',
     lastSynced: 'Синхронизировано',
     syncSuccess: 'Позиции обновлены',
+    syncEmptyPreserved: 'Брокер вернул 0 позиций — текущие позиции сохранены',
     paperTrading: 'Демо-счёт (Paper)',
     apiKeyId: 'API Key ID',
     apiSecret: 'API Secret',

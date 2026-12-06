@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Briefcase, Trash2, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Briefcase, Plus, Trash2, X } from 'lucide-react';
 import type {
   ColorScheme,
   ResolvedAppearance,
@@ -9,6 +9,7 @@ import type {
 } from '../../shared/types';
 import type { FullTranslationDict } from '../i18n/extra';
 import { formatPrice, formatSigned, getTrendPalette } from '../utils/format';
+import { normalizeAccountName } from '../utils/portfolioAnalytics';
 import { AnimatedModal } from './LiquidGlass';
 
 interface PositionModalProps {
@@ -16,11 +17,17 @@ interface PositionModalProps {
   stock: StockIdentifier;
   quote: StockQuote | null;
   position?: StockPosition;
+  positionsForStock?: Array<{ key: string; position: StockPosition }>;
   colorScheme: ColorScheme;
   resolvedMode: ResolvedAppearance;
   t: FullTranslationDict;
-  onSave: (shares: number, avgCost: number, accountName?: string) => void;
-  onClear: () => void;
+  onSave: (
+    shares: number,
+    avgCost: number,
+    accountName?: string,
+    editingKey?: string
+  ) => void;
+  onClear: (positionKey?: string) => void;
   onClose: () => void;
 }
 
@@ -29,6 +36,7 @@ export const PositionModal: React.FC<PositionModalProps> = ({
   stock,
   quote,
   position,
+  positionsForStock,
   colorScheme,
   resolvedMode,
   t,
@@ -36,23 +44,56 @@ export const PositionModal: React.FC<PositionModalProps> = ({
   onClear,
   onClose,
 }) => {
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [shares, setShares] = useState('');
   const [avgCost, setAvgCost] = useState('');
   const [accountName, setAccountName] = useState('');
 
+  const entries = useMemo(() => {
+    if (positionsForStock && positionsForStock.length > 0) return positionsForStock;
+    if (position && position.shares > 0) return [{ key: position.stockId, position }];
+    return [];
+  }, [positionsForStock, position]);
+
+  const wasOpenRef = useRef(false);
+  const lastStockIdRef = useRef(stock.id);
+
   useEffect(() => {
-    if (open) {
-      setShares(position?.shares ? String(position.shares) : '');
-      setAvgCost(
-        position?.avgCost
-          ? String(position.avgCost)
-          : quote?.price
-          ? String(Number(quote.price.toFixed(2)))
-          : ''
-      );
-      setAccountName(position?.accountName || '');
+    const justOpened = open && (!wasOpenRef.current || lastStockIdRef.current !== stock.id);
+    wasOpenRef.current = open;
+    lastStockIdRef.current = stock.id;
+
+    if (!justOpened) return;
+
+    if (entries.length > 0) {
+      const first = entries[0];
+      setSelectedKey(first.key);
+      setShares(String(first.position.shares));
+      setAvgCost(String(first.position.avgCost));
+      setAccountName(first.position.accountName || '');
+    } else {
+      setSelectedKey(null);
+      setShares('');
+      setAvgCost(quote?.price ? String(Number(quote.price.toFixed(2))) : '');
+      setAccountName('');
     }
-  }, [open, position, quote?.price]);
+  }, [open, stock.id, entries, quote?.price]);
+
+  const handleSelectEntry = (key: string, pos: StockPosition) => {
+    setSelectedKey(key);
+    setShares(String(pos.shares));
+    setAvgCost(String(pos.avgCost));
+    setAccountName(pos.accountName || '');
+  };
+
+  const handleStartNewAccount = () => {
+    setSelectedKey(null);
+    setShares('');
+    setAvgCost(quote?.price ? String(Number(quote.price.toFixed(2))) : '');
+    setAccountName('');
+  };
+
+  const activeEntry = selectedKey ? entries.find((e) => e.key === selectedKey) : undefined;
 
   const palette = getTrendPalette(colorScheme, resolvedMode);
   const numShares = Number(shares);
@@ -67,7 +108,7 @@ export const PositionModal: React.FC<PositionModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!validPreview) return;
-    onSave(numShares, numCost, accountName.trim() || undefined);
+    onSave(numShares, numCost, accountName.trim() || undefined, selectedKey ?? undefined);
     onClose();
   };
 
@@ -89,6 +130,34 @@ export const PositionModal: React.FC<PositionModalProps> = ({
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {entries.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {entries.map(({ key, position: entryPos }) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => handleSelectEntry(key, entryPos)}
+                className={`liquid-pill px-2.5 py-1 text-[11px] font-medium ${
+                  selectedKey === key ? 'liquid-pill-active text-[var(--text-primary)]' : ''
+                }`}
+              >
+                <span>{normalizeAccountName(entryPos.accountName)}</span>
+                <span className="font-num text-[10px] opacity-75">({entryPos.shares})</span>
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={handleStartNewAccount}
+              title="+"
+              className={`liquid-pill px-2 py-1 text-[11px] font-medium ${
+                selectedKey === null ? 'liquid-pill-active text-[var(--text-primary)]' : ''
+              }`}
+            >
+              <Plus className="w-3 h-3" />
+            </button>
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="flex flex-col gap-3">
           <div className="grid grid-cols-2 gap-2.5">
@@ -150,11 +219,11 @@ export const PositionModal: React.FC<PositionModalProps> = ({
           )}
 
           <div className="flex items-center justify-between gap-2 pt-1">
-            {position && position.shares > 0 ? (
+            {activeEntry && activeEntry.position.shares > 0 ? (
               <button
                 type="button"
                 onClick={() => {
-                  onClear();
+                  onClear(activeEntry.key);
                   onClose();
                 }}
                 className="liquid-pill px-3 py-1.5 text-xs text-red-500 rounded-xl"

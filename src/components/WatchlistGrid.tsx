@@ -17,6 +17,7 @@ import {
   formatSigned,
   getTrendPalette,
 } from '../utils/format';
+import { aggregateStockPosition } from '../utils/portfolioAnalytics';
 import { GlassCard, GlassPill } from './LiquidGlass';
 import { Sparkline } from './Sparkline';
 
@@ -73,17 +74,17 @@ export const WatchlistGrid: React.FC<WatchlistGridProps> = ({
     let todayPnl = 0;
     let count = 0;
 
-    for (const [stockId, pos] of Object.entries(positions)) {
+    for (const pos of Object.values(positions)) {
       if (!pos || pos.shares <= 0 || pos.avgCost <= 0) continue;
-      const q = quotes[stockId];
-      if (!q || !Number.isFinite(q.price)) continue;
-      const srcCurr = q.currency || 'USD';
+      const q = quotes[pos.stockId];
+      const price = q && Number.isFinite(q.price) && q.price > 0 ? q.price : pos.avgCost;
+      const srcCurr = q?.currency || pos.stockSnapshot?.currency || 'USD';
       const srcRate = fxRates[srcCurr] || 1;
       const fxFactor = targetRate / srcRate;
 
-      totalValue += pos.shares * q.price * fxFactor;
+      totalValue += pos.shares * price * fxFactor;
       totalCost += pos.shares * pos.avgCost * fxFactor;
-      todayPnl += pos.shares * q.change * fxFactor;
+      todayPnl += q ? pos.shares * q.change * fxFactor : 0;
       count++;
     }
 
@@ -179,7 +180,7 @@ export const WatchlistGrid: React.FC<WatchlistGridProps> = ({
           <div className={`grid ${gridColsClass} gap-3 pb-4`}>
             {favorites.map((fav) => {
               const q = quotes[fav.id];
-              const pos = positions[fav.id];
+              const pos = aggregateStockPosition(positions, fav.id);
               const isUp = (q?.change ?? 0) >= 0;
               const trendColor = q ? (isUp ? palette.up : palette.down) : palette.flat;
 

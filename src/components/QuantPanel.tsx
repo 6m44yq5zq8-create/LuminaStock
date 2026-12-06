@@ -7,6 +7,7 @@ import type {
   ResolvedAppearance,
   StockIdentifier,
   StockQuote,
+  Timeframe,
 } from '../../shared/types';
 import type { FullTranslationDict } from '../i18n/extra';
 import { formatCompactNumber, formatPlainPrice, getTrendPalette } from '../utils/format';
@@ -21,6 +22,7 @@ import { GlassCard, GlassPill } from './LiquidGlass';
 
 interface QuantPanelProps {
   stock: StockIdentifier;
+  timeframe?: Timeframe;
   report: QuantReport | null;
   quote?: StockQuote | null;
   candles?: CandlePoint[];
@@ -38,6 +40,7 @@ interface QuantPanelProps {
 
 export const QuantPanel: React.FC<QuantPanelProps> = ({
   stock,
+  timeframe,
   report,
   quote,
   candles = [],
@@ -64,7 +67,7 @@ export const QuantPanel: React.FC<QuantPanelProps> = ({
     setBacktestResult(null);
     setBacktestError(null);
     setFormulaError(null);
-  }, [stock.id]);
+  }, [stock.id, timeframe]);
 
   useEffect(() => {
     if (activeCustomFormula) {
