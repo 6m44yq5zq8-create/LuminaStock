@@ -15,6 +15,9 @@ import {
 import fs from 'node:fs';
 import path from 'node:path';
 import type {
+  AiCopilotConfigInput,
+  AiPortfolioDiagnosisInput,
+  AiStockDiagnosisInput,
   AppSettings,
   BrokerConnectionInput,
   CustomPriceLine,
@@ -31,7 +34,20 @@ import type {
   Timeframe,
   WatchlistGroup,
 } from '../shared/types';
+import {
+  evaluatePriceAlert,
+  formatAlertConditionSummary,
+  isAlertArmed,
+} from '../shared/alertUtils';
 import { normalizeBrokerSymbol } from '../shared/symbolNormalizer';
+import {
+  diagnosePortfolioRisk,
+  diagnoseStockTechnicals,
+  generateFormulaFromPrompt,
+  getAiConfig,
+  saveAiConfig,
+  testAiConfig,
+} from './aiService';
 import {
   deleteBrokerConnection,
   listBrokerConnections,
@@ -91,7 +107,11 @@ import {
   setActiveCustomApiProfile,
   testCustomApiConnection,
 } from './customApiService';
-import { clearHistoryCache, getHistoryCacheStats } from './historyCache';
+import {
+  clearHistoryCache,
+  getHistoryCacheStats,
+  readCachedCandlesBatch,
+} from './historyCache';
 import { getDiagnosticLogInfo, logError, logInfo, readCombinedDiagnosticLogs } from './logger';
 import { resolvePlatformIconCandidates, syncLinuxAutostartFile } from './platformUtils';
 import { getDataSourceHealthSnapshot } from './sourceRouter';
@@ -546,7 +566,7 @@ async function runBackgroundMonitorTick(): Promise<void> {
     const settings = readSettings();
     const favorites = readFavorites();
     const alerts = readAlerts();
-    const activeAlerts = alerts.filter((a) => a.enabled && !a.triggered);
+    const activeAlerts = alerts.filter((a) => isAlertArmed(a));
 
     if (mainActive && settings.refreshIntervalSec > 0) {
       return;
@@ -587,19 +607,21 @@ async function runBackgroundMonitorTick(): Promise<void> {
     if (activeAlerts.length > 0) {
       let alertsChanged = false;
       const labels = getTrayLabels(settings.language);
+      const nowMs = Date.now();
+      const fmtNum = (val: number) =>
+        Math.abs(val) < 1 ? val.toFixed(4) : val.toFixed(2);
       const updatedAlerts = alerts.map((al) => {
-        if (!al.enabled || al.triggered) return al;
         const q = quotes[al.stockId];
-        if (!q || !Number.isFinite(q.price)) return al;
-        const hit =
-          (al.condition === 'above' && q.price >= al.targetPrice) ||
-          (al.condition === 'below' && q.price <= al.targetPrice);
-        if (hit) {
+        const res = evaluatePriceAlert(al, q, nowMs);
+        if (res.hit && q) {
           alertsChanged = true;
-          const condSym = al.condition === 'above' ? '≥' : '≤';
-          const body = `${al.symbol}: ${q.price.toFixed(2)} (${condSym} ${al.targetPrice.toFixed(2)})`;
+          const condText = formatAlertConditionSummary(al, fmtNum);
+          const pctStr = Number.isFinite(q.changePercent)
+            ? ` ${q.changePercent >= 0 ? '+' : ''}${q.changePercent.toFixed(2)}%`
+            : '';
+          const body = `${al.symbol}: ${fmtNum(q.price)}${pctStr} (${condText})`;
           showDesktopNotification(labels.alertTitle, body, q);
-          return { ...al, triggered: true, triggeredAt: Date.now() };
+          return res.updatedAlert;
         }
         return al;
       });
@@ -1009,6 +1031,18 @@ function registerIpcHandlers(): void {
     return { saved: true, filePath };
   });
 
+  ipcMain.handle('file:exportMarkdown', async (_e, defaultName: string, content: string) => {
+    if (!mainWindow) return { ok: false, canceled: true };
+    const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+      title: 'Export Portfolio Report (Markdown)',
+      defaultPath: defaultName.endsWith('.md') ? defaultName : `${defaultName}.md`,
+      filters: [{ name: 'Markdown Document', extensions: ['md'] }],
+    });
+    if (canceled || !filePath) return { ok: false, canceled: true };
+    fs.writeFileSync(filePath, content, 'utf-8');
+    return { ok: true, filePath };
+  });
+
   ipcMain.handle('file:exportBackup', async (_e, jsonContent: string) => {
     if (!mainWindow) return { saved: false };
     const dateTag = new Date().toISOString().slice(0, 10);
@@ -1097,8 +1131,31 @@ function registerIpcHandlers(): void {
   ipcMain.handle('cache:clear', async () =>
     clearHistoryCache(readSettings().historyCacheEnabled !== false)
   );
+  ipcMain.handle(
+    'cache:readBatch',
+    async (_e, stockIds: string[], preferredTimeframe: Timeframe) =>
+      readCachedCandlesBatch(stockIds, preferredTimeframe)
+  );
   ipcMain.handle('dataSource:getHealth', async () =>
     getDataSourceHealthSnapshot(readCustomApiCollection().profiles)
+  );
+
+  // BYOK / Local Ollama AI Copilot IPC (v1.4)
+  ipcMain.handle('ai:getConfig', async () => getAiConfig());
+  ipcMain.handle('ai:saveConfig', async (_e, input: AiCopilotConfigInput) => saveAiConfig(input));
+  ipcMain.handle('ai:testConfig', async (_e, input: AiCopilotConfigInput) => testAiConfig(input));
+  ipcMain.handle('ai:generateFormula', async (_e, prompt: string, language: LanguageCode) =>
+    generateFormulaFromPrompt(prompt, language)
+  );
+  ipcMain.handle(
+    'ai:diagnoseStock',
+    async (_e, snapshot: AiStockDiagnosisInput, language: LanguageCode) =>
+      diagnoseStockTechnicals(snapshot, language)
+  );
+  ipcMain.handle(
+    'ai:diagnosePortfolio',
+    async (_e, snapshot: AiPortfolioDiagnosisInput, language: LanguageCode) =>
+      diagnosePortfolioRisk(snapshot, language)
   );
   ipcMain.handle('diagnostics:getInfo', async () => getDiagnosticLogInfo());
   ipcMain.handle('diagnostics:openDir', async () => {

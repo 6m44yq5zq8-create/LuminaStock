@@ -11,19 +11,29 @@ import {
   ArrowLeft,
   BookOpen,
   Briefcase,
+  Download,
+  FileText,
+  Image as ImageIcon,
   Link2,
   PieChart,
   Plus,
+  RefreshCw,
   Scale,
+  Settings2,
+  ShieldCheck,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import type {
   AccentPreset,
+  AiDiagnosisResult,
+  AiPortfolioDiagnosisInput,
   CandlePoint,
   ColorScheme,
   DataSourceMode,
   GlassTheme,
   JournalEntry,
+  LanguageCode,
   PortfolioCurrency,
   ResolvedAppearance,
   StockIdentifier,
@@ -43,6 +53,11 @@ import {
   computePortfolioSummary,
   computeRebalancePlan,
 } from '../utils/portfolioAnalytics';
+import {
+  buildPortfolioCsvReport,
+  buildPortfolioMarkdownReport,
+  renderPortfolioSummaryCardPng,
+} from '../utils/portfolioReport';
 import { GlassCard, GlassPill } from './LiquidGlass';
 
 const CURRENCIES: PortfolioCurrency[] = ['USD', 'CNY', 'EUR', 'JPY', 'HKD', 'GBP'];
@@ -67,6 +82,7 @@ interface PortfolioAnalyticsProps {
   theme: GlassTheme;
   accentPreset?: AccentPreset;
   resolvedMode: ResolvedAppearance;
+  language?: LanguageCode;
   selectedStock: StockIdentifier;
   journal: JournalEntry[];
   containerWidth?: number;
@@ -75,6 +91,8 @@ interface PortfolioAnalyticsProps {
   onAddJournalEntry: (entry: Omit<JournalEntry, 'id' | 'createdAt'>) => void;
   onDeleteJournalEntry: (id: string) => void;
   onOpenBrokerSync: () => void;
+  onOpenSettings?: () => void;
+  onToast?: (msg: string) => void;
   onSelectStock: (stock: StockIdentifier) => void;
   onBackToChart: () => void;
 }
@@ -91,6 +109,7 @@ export const PortfolioAnalytics: React.FC<PortfolioAnalyticsProps> = ({
   theme,
   accentPreset = 'auto',
   resolvedMode,
+  language = 'en',
   selectedStock,
   journal,
   containerWidth,
@@ -99,6 +118,8 @@ export const PortfolioAnalytics: React.FC<PortfolioAnalyticsProps> = ({
   onAddJournalEntry,
   onDeleteJournalEntry,
   onOpenBrokerSync,
+  onOpenSettings,
+  onToast,
   onSelectStock,
   onBackToChart,
 }) => {
@@ -109,6 +130,12 @@ export const PortfolioAnalytics: React.FC<PortfolioAnalyticsProps> = ({
   const [bottomTab, setBottomTab] = useState<'rebalancer' | 'correlation' | 'journal'>('rebalancer');
   const [hoveredSliceKey, setHoveredSliceKey] = useState<string | null>(null);
   const [targetWeights, setTargetWeights] = useState<Record<string, number>>({});
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+
+  // AI Portfolio Risk Diagnosis state
+  const [aiDiagLoading, setAiDiagLoading] = useState(false);
+  const [aiDiagResult, setAiDiagResult] = useState<AiDiagnosisResult | null>(null);
+  const [aiDiagError, setAiDiagError] = useState<string | null>(null);
 
   // Trade Journal composer state
   const [journalSym, setJournalSym] = useState(selectedStock.symbol);
@@ -124,6 +151,7 @@ export const PortfolioAnalytics: React.FC<PortfolioAnalyticsProps> = ({
   const [curveLoading, setCurveLoading] = useState(false);
 
   const curveContainerRef = useRef<HTMLDivElement>(null);
+  const exportMenuRef = useRef<HTMLDivElement>(null);
 
   const palette = useMemo(
     () => getTrendPalette(colorScheme, resolvedMode),
@@ -416,6 +444,115 @@ export const PortfolioAnalytics: React.FC<PortfolioAnalyticsProps> = ({
     };
   };
 
+  // Close export popover on outside click
+  useEffect(() => {
+    if (!exportMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
+        setExportMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [exportMenuOpen]);
+
+  const buildReportInput = () => ({
+    accountFilter,
+    baseCurrency,
+    benchmarkLabel: BENCHMARKS[benchmarkIdx]?.label || 'S&P 500',
+    curveRange,
+    privacyMode,
+    summary,
+    equity,
+    correlations: correlation,
+    journal,
+    aiDiagnosis: aiDiagResult?.content ?? null,
+  });
+
+  const handleExportMarkdown = async () => {
+    setExportMenuOpen(false);
+    const md = buildPortfolioMarkdownReport(buildReportInput());
+    const dateTag = new Date().toISOString().slice(0, 10);
+    const res = await api.exportMarkdownFile(`LuminaStock-Portfolio-${dateTag}.md`, md);
+    if (res?.ok) onToast?.(t.exportedMarkdown);
+  };
+
+  const handleExportCsv = async () => {
+    setExportMenuOpen(false);
+    const csv = buildPortfolioCsvReport(buildReportInput());
+    const dateTag = new Date().toISOString().slice(0, 10);
+    const res = await api.exportCsvFile(csv, `LuminaStock-Portfolio-${dateTag}.csv`);
+    if (res?.saved) onToast?.(t.exportedCsv);
+  };
+
+  const handleExportPngCard = async () => {
+    setExportMenuOpen(false);
+    const dataUrl = renderPortfolioSummaryCardPng(buildReportInput(), resolvedMode);
+    if (!dataUrl) return;
+    const dateTag = new Date().toISOString().slice(0, 10);
+    const res = await api.saveChartImage(dataUrl, `LuminaStock-Portfolio-${dateTag}.png`);
+    if (res?.saved) onToast?.(t.exportedPngCard);
+  };
+
+  const handleRunPortfolioAiDiagnosis = async () => {
+    if (summary.rows.length === 0) return;
+    setAiDiagLoading(true);
+    setAiDiagError(null);
+    try {
+      const pairs: Array<{ pair: string; corr: number }> = [];
+      for (let i = 0; i < correlation.symbols.length; i++) {
+        for (let j = i + 1; j < correlation.symbols.length; j++) {
+          const c = correlation.matrix[i]?.[j];
+          if (typeof c === 'number' && Number.isFinite(c)) {
+            pairs.push({
+              pair: `${correlation.symbols[i]}/${correlation.symbols[j]}`,
+              corr: Number(c.toFixed(2)),
+            });
+          }
+        }
+      }
+      pairs.sort((a, b) => Math.abs(b.corr) - Math.abs(a.corr));
+
+      const snapshot: AiPortfolioDiagnosisInput = {
+        baseCurrency,
+        holdingsCount: summary.rows.length,
+        totalPnlPct: summary.totalPnlPct,
+        portfolioReturnPct: equity.portfolioReturnPct,
+        benchmarkLabel: BENCHMARKS[benchmarkIdx]?.label || 'S&P 500',
+        benchmarkReturnPct: equity.benchmarkReturnPct,
+        alphaPct: equity.alphaPct,
+        annualizedVolPct: equity.annualizedVolPct,
+        maxDrawdownPct: equity.maxDrawdownPct,
+        hhiIndex: summary.hhiIndex,
+        concentrationRating: summary.concentrationRating,
+        top3WeightPct: summary.top3WeightPct,
+        holdings: summary.rows.slice(0, 20).map((r) => ({
+          symbol: r.stock.symbol,
+          market: r.stock.market,
+          currency: r.currency,
+          weightPct: r.weightPct,
+          pnlPct: r.totalPnlPct,
+        })),
+        marketWeights: summary.byMarket.map((m) => ({
+          market: m.label,
+          weightPct: m.weightPct,
+        })),
+        currencyWeights: summary.byCurrency.map((c) => ({
+          currency: c.label,
+          weightPct: c.weightPct,
+        })),
+        topCorrelations: pairs.slice(0, 6),
+      };
+
+      const res = await api.aiDiagnosePortfolio(snapshot, language);
+      setAiDiagResult(res);
+    } catch (err: any) {
+      setAiDiagError(err?.message || 'AI portfolio diagnosis failed.');
+    } finally {
+      setAiDiagLoading(false);
+    }
+  };
+
   // SVG Donut ring geometry
   const R = 44;
   const CIRC = 2 * Math.PI * R;
@@ -489,6 +626,47 @@ export const PortfolioAnalytics: React.FC<PortfolioAnalyticsProps> = ({
             <Link2 className="w-3.5 h-3.5 text-[var(--accent)]" />
             <span>{t.brokerSync}</span>
           </GlassPill>
+
+          {summary.rows.length > 0 && (
+            <div ref={exportMenuRef} className="relative">
+              <GlassPill
+                size="xs"
+                active={exportMenuOpen}
+                onClick={() => setExportMenuOpen((v) => !v)}
+              >
+                <Download className="w-3.5 h-3.5 text-[var(--accent)]" />
+                <span>{t.exportReportLabel}</span>
+              </GlassPill>
+              {exportMenuOpen && (
+                <div className="absolute right-0 mt-1.5 w-48 rounded-[16px] p-1.5 liquid-popover z-50 flex flex-col gap-0.5 animate-popover-in">
+                  <button
+                    type="button"
+                    onClick={handleExportMarkdown}
+                    className="flex items-center gap-2 px-2.5 py-1.5 rounded-[10px] text-xs text-[var(--text-primary)] hover:bg-[var(--glass-bg-hover)] cursor-pointer text-left"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-[var(--accent)]" />
+                    <span>{t.exportMarkdown}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportCsv}
+                    className="flex items-center gap-2 px-2.5 py-1.5 rounded-[10px] text-xs text-[var(--text-primary)] hover:bg-[var(--glass-bg-hover)] cursor-pointer text-left"
+                  >
+                    <Download className="w-3.5 h-3.5 text-emerald-500" />
+                    <span>{t.exportCsvShort}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportPngCard}
+                    className="flex items-center gap-2 px-2.5 py-1.5 rounded-[10px] text-xs text-[var(--text-primary)] hover:bg-[var(--glass-bg-hover)] cursor-pointer text-left"
+                  >
+                    <ImageIcon className="w-3.5 h-3.5 text-amber-500" />
+                    <span>{t.exportPngCard}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
 
           <GlassPill size="xs" active onClick={onBackToChart}>
             <ArrowLeft className="w-3.5 h-3.5" />
@@ -839,6 +1017,69 @@ export const PortfolioAnalytics: React.FC<PortfolioAnalyticsProps> = ({
               </div>
             </GlassCard>
           </div>
+
+          {/* AI Portfolio Risk Diagnosis Card */}
+          <GlassCard elevated className="rounded-[20px] p-3.5 flex flex-col gap-2 shrink-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-[var(--accent)]" />
+                <span className="text-xs font-semibold text-[var(--text-primary)]">
+                  {t.aiPortfolioDiagnosis}
+                </span>
+                <span className="inline-flex items-center gap-1 text-[10px] text-[var(--text-muted)] px-2 py-0.5 rounded-full glass-tile">
+                  <ShieldCheck className="w-3 h-3 text-emerald-500" />
+                  <span>{t.aiSanitizedBadge}</span>
+                </span>
+              </div>
+              <GlassPill
+                size="xs"
+                active={!aiDiagResult && !aiDiagLoading}
+                onClick={handleRunPortfolioAiDiagnosis}
+                disabled={aiDiagLoading}
+              >
+                {aiDiagLoading ? (
+                  <RefreshCw className="w-3 h-3 animate-spin" />
+                ) : (
+                  <Sparkles className="w-3 h-3" />
+                )}
+                <span>
+                  {aiDiagLoading
+                    ? t.aiDiagnosing
+                    : aiDiagResult
+                    ? t.aiRegenerate
+                    : t.aiPortfolioDiagnosis}
+                </span>
+              </GlassPill>
+            </div>
+
+            {aiDiagError && (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-[12px] bg-red-500/10 text-red-500 text-xs">
+                <span>{aiDiagError}</span>
+                {onOpenSettings && (
+                  <button
+                    type="button"
+                    onClick={onOpenSettings}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full glass-tile text-[var(--text-primary)] text-[11px] font-medium cursor-pointer"
+                  >
+                    <Settings2 className="w-3.5 h-3.5" />
+                    <span>{t.aiConfigurePrompt}</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            {aiDiagResult && (
+              <div className="flex flex-col gap-1.5">
+                <div className="text-xs leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap break-words rounded-[14px] p-3 bg-[var(--glass-subtle)]">
+                  {aiDiagResult.content}
+                </div>
+                <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)] font-num px-1">
+                  <span>{aiDiagResult.model}</span>
+                  <span>{new Date(aiDiagResult.generatedAt).toLocaleTimeString()}</span>
+                </div>
+              </div>
+            )}
+          </GlassCard>
 
           {/* Bottom Tabbed Workbench: Rebalancer | Correlation Matrix | Trade Journal */}
           <GlassCard elevated className="rounded-[20px] p-3.5 flex flex-col gap-3 shrink-0">

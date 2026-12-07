@@ -1,5 +1,29 @@
 # Changelog
 
+## v1.4.0 (2026-12-07)
+
+### AI Research Copilot, Script Lab Markers & Batch Scanner, Crypto/Commodities & Review Export
+1. **BYOK / Local Ollama AI Research Copilot (`electron/aiService.ts`, `electron/storage.ts`, `src/components/SettingsModal.tsx`)**:
+   - Added OS-encrypted (`safeStorage` / isolated AES-256-GCM fallback) OpenAI-compatible AI configuration supporting local Ollama (`http://127.0.0.1:11434/v1`) and remote `https://` providers (OpenAI, DeepSeek, OpenRouter, Custom REST), complete with preset buttons, model checks, connection test latency reporting, and strict API key redaction.
+2. **Natural Language → AST Formula Compiler (`electron/aiService.ts`, `src/utils/customScript.ts`, `src/components/QuantPanel.tsx`)**:
+   - Added 1-click Natural Language strategy generation directly in Script Lab, strictly verified via `validateFormulaSyntax` AST parsing (zero `eval`/`new Function`), auto-populating entry/exit/overlay formulas and executing backtests immediately.
+3. **Sanitized Technical & Portfolio AI Diagnosis (`src/components/QuantPanel.tsx`, `src/components/PortfolioAnalytics.tsx`)**:
+   - Added allow-listed, sanitized AI technical analysis (8-indicator consensus, risk metrics, valuation snapshot) and anonymized Portfolio Risk Diagnosis (weights, Alpha, HHI, drawdown, correlation pairs — never raw cash balances or keys).
+4. **Main Chart Buy/Sell Signal Markers (`src/components/StockChart.tsx`, `src/App.tsx`)**:
+   - Wired `lightweight-charts` v5 `createSeriesMarkers` onto the primary price series to display ascending Buy (`arrowUp`) and closed Sell (`arrowDown`) markers directly from Script Lab backtests with instant show/hide toggle.
+5. **Professional Backtest Metrics & Strategy vs Buy & Hold Curve (`src/utils/customScript.ts`, `src/components/QuantPanel.tsx`)**:
+   - Added `avgHoldingBars`, `avgHoldingDays`, `isOpen` MTM flag, and `buyHoldCurve` to `BacktestResult`, accompanied by an inline dual-line SVG equity comparison curve (`Strategy` vs `Buy & Hold`) inside Script Lab.
+6. **Watchlist Batch Strategy Scanner (`electron/historyCache.ts`, `src/utils/customScript.ts`, `src/components/QuantPanel.tsx`)**:
+   - Added sub-second `cache:readBatch` (`readCachedCandlesBatch`) IPC scanning local cached daily candles across all watchlist symbols for active AST Buy/Sell triggers, with signal filters and click-to-jump navigation.
+7. **Explicit Crypto & Commodities Coverage (`electron/catalog.ts`, `electron/stockService.ts`, `src/components/TopBar.tsx`, `src/utils/format.ts`)**:
+   - Added `BTC-USD`, `ETH-USD`, `SOL-USD`, `GC=F`, `SI=F`, and `CL=F` presets, fixed Yahoo futures `=F` search classification, added search bar asset-class filter tabs (`All / Equities / Crypto / Commodities`), and extended `formatPrice` / `formatPlainPrice` precision up to 6 decimals for micro-priced crypto.
+8. **Explicit K-Line Adjustment Basis & Cross-Provider Alignment (`electron/stockService.ts`, `electron/historyCache.ts`, `src/components/StockHeroHeader.tsx`)**:
+   - Aligned Yahoo daily/weekly/monthly OHLC bars with Eastmoney/Tencent QFQ via `applyYahooForwardAdjustment` (`adjclose / close` ratio), persisted `adjustment` (`'qfq' | 'adjusted' | 'raw'`) in disk cache, and added an explicit status badge with explanatory tooltip in `StockHeroHeader`.
+9. **Price Alerts: Intraday ±% Change & Daily Silence Auto-Reset (`shared/alertUtils.ts`, `src/components/AlertsModal.tsx`, `src/App.tsx`, `electron/main.ts`)**:
+   - Added `changePctUp` / `changePctDown` conditions, quick `3% / 5% / 8%` chips, `once` vs `daily` repeat mode (silences for today on `YYYY-MM-DD`, auto-rearms tomorrow), shared evaluation in both foreground React and background tray monitor, and converted `%` alerts cleanly into `prevClose`-based target lines on `StockChart`.
+10. **One-Click Portfolio X-Ray Report Export (`src/utils/portfolioReport.ts`, `src/components/PortfolioAnalytics.tsx`, `electron/main.ts`)**:
+    - Added header Export menu producing structured `.md` review reports (`file:exportMarkdown`), RFC-4180 `.csv` spreadsheets, and high-DPI rendered `.png` summary cards (respecting `privacyMode`).
+
 ## v1.3.0 (2026-12-06)
 
 ### Multi-Profile Custom Stock API & Priority Failover / 多自定义行情 API 配置（最多 3 个）与智能故障切换

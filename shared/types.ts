@@ -141,6 +141,8 @@ export interface CandlePoint {
   avg?: number;
 }
 
+export type PriceAdjustmentType = 'qfq' | 'adjusted' | 'raw';
+
 export interface StockChartResponse {
   stock: StockIdentifier;
   quote: StockQuote;
@@ -151,6 +153,7 @@ export interface StockChartResponse {
   customProfileId?: string;
   hybridMerged?: boolean;
   isIntraday: boolean;
+  adjustment?: PriceAdjustmentType;
   fromCache?: boolean;
   cachedAt?: number;
   cacheStale?: boolean;
@@ -178,6 +181,9 @@ export interface FavoriteStock extends StockIdentifier {
   groupIds?: string[];
 }
 
+export type PriceAlertCondition = 'above' | 'below' | 'changePctUp' | 'changePctDown';
+export type PriceAlertRepeatMode = 'once' | 'daily';
+
 export interface PriceAlert {
   id: string;
   stockId: string;
@@ -185,8 +191,11 @@ export interface PriceAlert {
   name: string;
   currency?: string;
   stockSnapshot?: StockIdentifier;
-  condition: 'above' | 'below';
+  condition: PriceAlertCondition;
   targetPrice: number;
+  targetChangePct?: number;
+  repeatMode?: PriceAlertRepeatMode;
+  lastTriggeredDate?: string;
   enabled: boolean;
   triggered: boolean;
   triggeredAt?: number;
@@ -455,6 +464,108 @@ export interface BackupPayload {
   settings?: Partial<AppSettings>;
 }
 
+export type AiProviderPreset = 'ollama' | 'openai' | 'deepseek' | 'openrouter' | 'custom';
+
+export interface AiCopilotConfigSummary {
+  enabled: boolean;
+  preset: AiProviderPreset;
+  baseUrl: string;
+  model: string;
+  hasApiKey: boolean;
+  maskedApiKey: string;
+  temperature?: number;
+}
+
+export interface AiCopilotConfigInput {
+  enabled: boolean;
+  preset: AiProviderPreset;
+  baseUrl: string;
+  model: string;
+  apiKey?: string;
+  clearApiKey?: boolean;
+  temperature?: number;
+}
+
+export interface AiTestResult {
+  ok: boolean;
+  latencyMs: number;
+  model: string;
+  availableModels?: string[];
+  modelFound?: boolean;
+  message: string;
+}
+
+export interface AiFormulaGenResult {
+  overlayFormula: string;
+  entryFormula: string;
+  exitFormula: string;
+  explanation: string;
+  model: string;
+}
+
+export interface AiStockDiagnosisInput {
+  symbol: string;
+  name: string;
+  market: MarketCode;
+  currency: string;
+  timeframe: Timeframe;
+  price: number;
+  changePercent: number;
+  overallScore: number;
+  overallBias: string;
+  indicators: Array<{ name: string; value: string; bias: string }>;
+  volatilityPct: number | null;
+  maxDrawdownPct: number | null;
+  sharpeEstimate: number | null;
+  betaEstimate: number | null;
+  atrPercent: number | null;
+  peRatio?: number;
+  pbRatio?: number;
+  marketCap?: number;
+  fiftyTwoWeekHigh?: number;
+  fiftyTwoWeekLow?: number;
+}
+
+export interface AiPortfolioDiagnosisInput {
+  baseCurrency: PortfolioCurrency;
+  holdingsCount: number;
+  totalPnlPct: number;
+  portfolioReturnPct: number | null;
+  benchmarkLabel: string;
+  benchmarkReturnPct: number | null;
+  alphaPct: number | null;
+  annualizedVolPct: number | null;
+  maxDrawdownPct: number;
+  hhiIndex: number;
+  concentrationRating: string;
+  top3WeightPct: number;
+  holdings: Array<{
+    symbol: string;
+    market: MarketCode;
+    currency: string;
+    weightPct: number;
+    pnlPct: number;
+  }>;
+  marketWeights: Array<{ market: string; weightPct: number }>;
+  currencyWeights: Array<{ currency: string; weightPct: number }>;
+  topCorrelations: Array<{ pair: string; corr: number }>;
+}
+
+export interface AiDiagnosisResult {
+  content: string;
+  model: string;
+  generatedAt: number;
+}
+
+export interface CachedCandlesBatchItem {
+  stockId: string;
+  timeframe: Timeframe;
+  provider: MarketDataProviderId;
+  adjustment?: PriceAdjustmentType;
+  cachedAt: number;
+  candles: CandlePoint[];
+}
+
 export interface ElectronStockAPI {
   platform: NodeJS.Platform | string;
   searchStocks: (query: string, source?: DataSourceMode) => Promise<StockIdentifier[]>;
@@ -517,10 +628,28 @@ export interface ElectronStockAPI {
   ) => Promise<CustomStockApiTestResult>;
   getHistoryCacheStats: () => Promise<HistoryCacheStats>;
   clearHistoryCache: () => Promise<HistoryCacheStats>;
+  readCachedCandlesBatch: (
+    stockIds: string[],
+    preferredTimeframe: Timeframe
+  ) => Promise<Record<string, CachedCandlesBatchItem>>;
   getDataSourceHealth: () => Promise<DataSourceHealthEntry[]>;
   getDiagnosticLogInfo: () => Promise<DiagnosticLogInfo>;
   openDiagnosticLogDir: () => Promise<boolean>;
   exportDiagnosticLogs: () => Promise<{ saved: boolean; filePath?: string }>;
+
+  // BYOK / Local Ollama AI Copilot (v1.4)
+  getAiConfig: () => Promise<AiCopilotConfigSummary>;
+  saveAiConfig: (input: AiCopilotConfigInput) => Promise<AiCopilotConfigSummary>;
+  testAiConfig: (input: AiCopilotConfigInput) => Promise<AiTestResult>;
+  aiGenerateFormula: (prompt: string, language: LanguageCode) => Promise<AiFormulaGenResult>;
+  aiDiagnoseStock: (
+    snapshot: AiStockDiagnosisInput,
+    language: LanguageCode
+  ) => Promise<AiDiagnosisResult>;
+  aiDiagnosePortfolio: (
+    snapshot: AiPortfolioDiagnosisInput,
+    language: LanguageCode
+  ) => Promise<AiDiagnosisResult>;
 
   getSettings: () => Promise<AppSettings>;
   saveSettings: (settings: AppSettings) => Promise<void>;
@@ -544,6 +673,10 @@ export interface ElectronStockAPI {
   notifyDesktop: (title: string, body: string) => Promise<void>;
   openExternalUrl: (url: string) => Promise<void>;
   exportCsvFile: (csvContent: string, defaultName: string) => Promise<{ saved: boolean; filePath?: string }>;
+  exportMarkdownFile: (
+    defaultName: string,
+    content: string
+  ) => Promise<{ ok: boolean; filePath?: string; canceled?: boolean }>;
   exportBackupJson: (jsonContent: string) => Promise<{ saved: boolean; filePath?: string }>;
   importBackupJson: () => Promise<{ loaded: boolean; content?: string }>;
 

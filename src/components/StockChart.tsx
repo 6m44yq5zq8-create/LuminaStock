@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ColorType,
   createChart,
+  createSeriesMarkers,
   CrosshairMode,
   HistogramSeries,
   LineSeries,
@@ -10,7 +11,11 @@ import {
   type IChartApi,
   type IPriceLine,
   type ISeriesApi,
+  type ISeriesMarkersPluginApi,
   type LogicalRange,
+  type SeriesMarker,
+  type SeriesType,
+  type Time,
   type UTCTimestamp,
 } from 'lightweight-charts';
 import {
@@ -56,6 +61,12 @@ import type {
   Timeframe,
   WorkspaceViewMode,
 } from '../../shared/types';
+import {
+  formatAlertConditionSummary,
+  getAlertThresholdValue,
+  isAlertArmed,
+  isPercentAlertCondition,
+} from '../../shared/alertUtils';
 import type { FullTranslationDict } from '../i18n/extra';
 import type { PivotLevels } from '../utils/quant';
 import { getThemeAccent } from '../theme/themes';
@@ -73,7 +84,7 @@ import {
   type MainPriceSeriesHandle,
   type SeriesTrendColors,
 } from '../utils/chartSeries';
-import type { CustomFormulaOverlay } from '../utils/customScript';
+import type { BacktestTrade, CustomFormulaOverlay } from '../utils/customScript';
 import { formatCompactNumber, formatPlainPrice, formatSigned, getTrendPalette } from '../utils/format';
 import { api } from '../services/api';
 import { AnchoredPopover } from './AnchoredPopover';
@@ -143,6 +154,7 @@ interface StockChartProps {
   position?: StockPosition;
   activeAlerts: PriceAlert[];
   customOverlay?: CustomFormulaOverlay | null;
+  backtestTrades?: BacktestTrade[];
   containerWidth?: number;
   compactVertical?: boolean;
 }
@@ -200,6 +212,7 @@ export const StockChart: React.FC<StockChartProps> = ({
   position,
   activeAlerts,
   customOverlay,
+  backtestTrades,
   containerWidth,
   compactVertical = false,
 }) => {
@@ -429,6 +442,7 @@ export const StockChart: React.FC<StockChartProps> = ({
   }
 
   const seriesBundleRef = useRef<StockChartSeriesBundle | null>(null);
+  const markersPluginRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const priceLinesRef = useRef<IPriceLine[]>([]);
   const savedLogicalRangeRef = useRef<LogicalRange | null>(null);
   const lastContextSigRef = useRef('');
@@ -438,6 +452,7 @@ export const StockChart: React.FC<StockChartProps> = ({
     visibleCandles: CandlePoint[];
     compareSeries: CompareSeriesData[];
     customOverlay?: CustomFormulaOverlay | null;
+    backtestTrades?: BacktestTrade[];
     quote: StockQuote | null;
     palette: SeriesTrendColors & { upBorder: string; downBorder: string };
     accentColor: string;
@@ -458,10 +473,13 @@ export const StockChart: React.FC<StockChartProps> = ({
     tSimEntryLine: string;
     tCostBasisLine: string;
     tCustomLineLabel: string;
+    tSignalBuy: string;
+    tSignalSell: string;
   }>({
     visibleCandles,
     compareSeries,
     customOverlay,
+    backtestTrades,
     quote,
     palette,
     accentColor,
@@ -482,12 +500,15 @@ export const StockChart: React.FC<StockChartProps> = ({
     tSimEntryLine: t.simEntryLine,
     tCostBasisLine: t.costBasisLine,
     tCustomLineLabel: t.customLineLabel,
+    tSignalBuy: t.signalBuy,
+    tSignalSell: t.signalSell,
   });
 
   latestDataRef.current = {
     visibleCandles,
     compareSeries,
     customOverlay,
+    backtestTrades,
     quote,
     palette,
     accentColor,
@@ -508,6 +529,58 @@ export const StockChart: React.FC<StockChartProps> = ({
     tSimEntryLine: t.simEntryLine,
     tCostBasisLine: t.costBasisLine,
     tCustomLineLabel: t.customLineLabel,
+    tSignalBuy: t.signalBuy,
+    tSignalSell: t.signalSell,
+  };
+
+  const syncBacktestMarkersOnBundle = (
+    bundle: StockChartSeriesBundle | null,
+    snap: typeof latestDataRef.current
+  ) => {
+    if (!bundle) return;
+    if (snap.hasCompare || !snap.backtestTrades?.length || snap.visibleCandles.length === 0) {
+      if (markersPluginRef.current) {
+        try {
+          markersPluginRef.current.setMarkers([]);
+        } catch {
+          // ignore cleanup race
+        }
+      }
+      return;
+    }
+
+    const timeSet = new Set(snap.visibleCandles.map((c) => c.time));
+    const markers: SeriesMarker<Time>[] = [];
+    for (const tr of snap.backtestTrades) {
+      if (timeSet.has(tr.entryTime)) {
+        markers.push({
+          time: tr.entryTime as UTCTimestamp,
+          position: 'belowBar',
+          color: snap.palette.up,
+          shape: 'arrowUp',
+          text: snap.tSignalBuy,
+        });
+      }
+      if (!tr.isOpen && timeSet.has(tr.exitTime)) {
+        markers.push({
+          time: tr.exitTime as UTCTimestamp,
+          position: 'aboveBar',
+          color: snap.palette.down,
+          shape: 'arrowDown',
+          text: snap.tSignalSell,
+        });
+      }
+    }
+
+    markers.sort((a, b) => Number(a.time) - Number(b.time));
+    if (!markersPluginRef.current) {
+      markersPluginRef.current = createSeriesMarkers<Time>(
+        bundle.mainSeries as ISeriesApi<SeriesType, Time>,
+        markers
+      );
+    } else {
+      markersPluginRef.current.setMarkers(markers);
+    }
   };
 
   const syncPriceLinesOnBundle = (
@@ -581,17 +654,28 @@ export const StockChart: React.FC<StockChartProps> = ({
     }
 
     if (!snap.replayActive) {
-      // Active Price Alert Target Lines
+      // Active Price Alert Target Lines (convert intraday % thresholds via prevClose)
       for (const al of snap.activeAlerts) {
-        if (!al.enabled || al.triggered) continue;
+        if (!isAlertArmed(al)) continue;
+        let linePrice = al.targetPrice;
+        if (isPercentAlertCondition(al.condition)) {
+          const baseClose = snap.quote?.prevClose ?? 0;
+          if (!baseClose || baseClose <= 0) continue;
+          const pct = getAlertThresholdValue(al);
+          linePrice =
+            al.condition === 'changePctUp'
+              ? baseClose * (1 + pct / 100)
+              : baseClose * (1 - pct / 100);
+        }
+        if (!Number.isFinite(linePrice) || linePrice <= 0) continue;
         lines.push(
           ms.createPriceLine({
-            price: al.targetPrice,
+            price: linePrice,
             color: '#f59e0b',
             lineWidth: 1,
             lineStyle: LineStyle.Dotted,
             axisLabelVisible: true,
-            title: `${al.condition === 'above' ? '≥' : '≤'} ${formatPlainPrice(al.targetPrice)}`,
+            title: formatAlertConditionSummary(al, (v) => formatPlainPrice(v)),
           })
         );
       }
@@ -1179,6 +1263,7 @@ export const StockChart: React.FC<StockChartProps> = ({
     // Populate initial data and price lines immediately before restoring/fitting range
     populateSeriesBundleData(bundle, snap, false);
     syncPriceLinesOnBundle(bundle, snap);
+    syncBacktestMarkersOnBundle(bundle, snap);
 
     const panes = chart.panes();
     if (panes.length > 1) {
@@ -1226,6 +1311,14 @@ export const StockChart: React.FC<StockChartProps> = ({
     return () => {
       const range = chart.timeScale().getVisibleLogicalRange();
       if (range) savedLogicalRangeRef.current = range;
+      if (markersPluginRef.current) {
+        try {
+          markersPluginRef.current.detach();
+        } catch {
+          // ignore detach error on teardown
+        }
+        markersPluginRef.current = null;
+      }
       priceLinesRef.current = [];
       seriesBundleRef.current = null;
       chart.remove();
@@ -1317,6 +1410,21 @@ export const StockChart: React.FC<StockChartProps> = ({
     t.simEntryLine,
     t.costBasisLine,
     t.customLineLabel,
+  ]);
+
+  // Effect 4: In-Place Buy/Sell Backtest Signal Markers without rebuilding chart
+  useEffect(() => {
+    if (!seriesBundleRef.current || !hasCandles) return;
+    syncBacktestMarkersOnBundle(seriesBundleRef.current, latestDataRef.current);
+  }, [
+    hasCandles,
+    hasCompare,
+    visibleCandles,
+    backtestTrades,
+    palette,
+    chartStyle,
+    t.signalBuy,
+    t.signalSell,
   ]);
 
   const activeDisplayCandle =

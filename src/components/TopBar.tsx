@@ -158,6 +158,8 @@ export const TopBar: React.FC<TopBarProps> = ({
     return commands.filter((c) => c.label.toLowerCase().includes(commandFilter));
   }, [isCommandMode, commandFilter, commands]);
 
+  const [popularFilter, setPopularFilter] = useState<'all' | 'equity' | 'crypto' | 'commodity'>('all');
+
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
       if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
@@ -212,7 +214,20 @@ export const TopBar: React.FC<TopBarProps> = ({
     };
   }, [query, dataSource, isCommandMode]);
 
-  const listItems = query.trim() ? results : popularStocks;
+  const filteredPopularStocks = useMemo(() => {
+    if (popularFilter === 'all') return popularStocks;
+    if (popularFilter === 'crypto') {
+      return popularStocks.filter((s) => s.assetType === 'CRYPTO' || s.exchange === 'CRYPTO');
+    }
+    if (popularFilter === 'commodity') {
+      return popularStocks.filter((s) => s.assetType === 'COMMODITY' || s.exchange === 'COMMODITY');
+    }
+    return popularStocks.filter(
+      (s) => s.assetType !== 'CRYPTO' && s.assetType !== 'COMMODITY'
+    );
+  }, [popularStocks, popularFilter]);
+
+  const listItems = query.trim() ? results : filteredPopularStocks;
 
   const handleSelect = (stock: StockIdentifier) => {
     onSelectStock(stock);
@@ -321,7 +336,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               setDropdownOpen(true);
             }}
             onKeyDown={handleKeyDown}
-            placeholder={t.searchPlaceholder}
+            placeholder={`${t.searchPlaceholder} (BTC-USD, GC=F)`}
             className="w-full bg-transparent border-none outline-none text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
           />
           {query ? (
@@ -408,10 +423,38 @@ export const TopBar: React.FC<TopBarProps> = ({
                   </div>
                 )}
 
-                <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] flex items-center justify-between">
+                <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] flex flex-wrap items-center justify-between gap-1.5">
                   <span>
                     {query.trim() ? (searching ? t.searching : `${results.length}`) : t.popularMarkets}
                   </span>
+                  {!query.trim() && (
+                    <div className="flex items-center gap-0.5 p-0.5 rounded-full glass-tile normal-case tracking-normal">
+                      {(
+                        [
+                          { id: 'all', label: t.assetFilterAll },
+                          { id: 'equity', label: t.assetFilterEquities },
+                          { id: 'crypto', label: t.assetFilterCrypto },
+                          { id: 'commodity', label: t.assetFilterCommodities },
+                        ] as const
+                      ).map((tab) => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => {
+                            setPopularFilter(tab.id);
+                            setActiveIdx(0);
+                          }}
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-medium cursor-pointer transition-colors ${
+                            popularFilter === tab.id
+                              ? 'liquid-pill-active text-[var(--text-primary)]'
+                              : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   {searching && (
                     <span className="w-3 h-3 rounded-full border-2 border-[var(--accent)] border-t-transparent animate-spin" />
                   )}
@@ -439,7 +482,11 @@ export const TopBar: React.FC<TopBarProps> = ({
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
                             <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold glass-tile text-[var(--text-secondary)] shrink-0">
-                              {t.markets[item.market]}
+                              {item.assetType === 'CRYPTO' || item.exchange === 'CRYPTO'
+                                ? t.assetFilterCrypto
+                                : item.assetType === 'COMMODITY' || item.exchange === 'COMMODITY'
+                                ? t.assetFilterCommodities
+                                : t.markets[item.market]}
                             </span>
                             <div className="min-w-0 flex items-center gap-2">
                               <span className="font-num font-semibold text-[12.5px] text-[var(--text-primary)] shrink-0">

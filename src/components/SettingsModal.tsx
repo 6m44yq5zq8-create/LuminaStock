@@ -27,12 +27,16 @@ import {
   RefreshCw,
   RotateCcw,
   Shield,
+  Sparkles,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import {
   MAX_CUSTOM_API_PROFILES,
+  type AiCopilotConfigSummary,
+  type AiProviderPreset,
+  type AiTestResult,
   type AppSettings,
   type CustomApiAuthMode,
   type CustomStockApiCollection,
@@ -59,6 +63,18 @@ const REFRESH_OPTIONS = [0, 15, 30, 60];
 const BASE_CURRENCIES: PortfolioCurrency[] = ['USD', 'CNY', 'EUR', 'JPY', 'HKD', 'GBP'];
 const DAILY_CACHE_HOURS = [6, 24, 72, 168, 720];
 const INTRADAY_CACHE_MINS = [0, 2, 5, 15];
+
+const AI_PRESETS: Array<{
+  id: AiProviderPreset;
+  baseUrl: string;
+  model: string;
+}> = [
+  { id: 'ollama', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b' },
+  { id: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+  { id: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+  { id: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1', model: 'openai/gpt-4o-mini' },
+  { id: 'custom', baseUrl: '', model: '' },
+];
 
 const CUSTOM_ADAPTERS: Array<{ id: CustomStockApiProvider; label: string; hint: string }> = [
   { id: 'twelvedata', label: 'Twelve Data', hint: 'https://api.twelvedata.com' },
@@ -173,6 +189,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [sourceHealth, setSourceHealth] = useState<DataSourceHealthEntry[]>([]);
   const [diagnosticLogInfo, setDiagnosticLogInfo] = useState<DiagnosticLogInfo | null>(null);
 
+  // BYOK / Local Ollama AI Copilot state
+  const [aiSummary, setAiSummary] = useState<AiCopilotConfigSummary | null>(null);
+  const [aiEnabled, setAiEnabled] = useState(false);
+  const [aiPreset, setAiPreset] = useState<AiProviderPreset>('ollama');
+  const [aiBaseUrl, setAiBaseUrl] = useState('http://127.0.0.1:11434/v1');
+  const [aiModel, setAiModel] = useState('qwen2.5:7b');
+  const [aiKeyInput, setAiKeyInput] = useState('');
+  const [showAiKey, setShowAiKey] = useState(false);
+  const [savingAi, setSavingAi] = useState(false);
+  const [testingAi, setTestingAi] = useState(false);
+  const [aiTestResult, setAiTestResult] = useState<AiTestResult | null>(null);
+
   const editingProfile = editingProfileId
     ? (apiProfiles.find((p) => p.id === editingProfileId) ?? null)
     : null;
@@ -284,7 +312,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (!open) return;
     setTestResult(null);
     setApiKeyInput('');
+    setAiTestResult(null);
+    setAiKeyInput('');
     refreshTelemetry(true);
+    api
+      .getAiConfig?.()
+      .then((ai) => {
+        if (ai) {
+          setAiSummary(ai);
+          setAiEnabled(Boolean(ai.enabled));
+          setAiPreset(ai.preset || 'ollama');
+          setAiBaseUrl(ai.baseUrl || 'http://127.0.0.1:11434/v1');
+          setAiModel(ai.model || 'qwen2.5:7b');
+        }
+      })
+      .catch(() => {});
     api
       .getDiagnosticLogInfo?.()
       .then((info) => {
@@ -298,6 +340,59 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       })
       .catch(() => {});
   }, [open]);
+
+  const handleSaveAi = async (clearKey = false) => {
+    if (!api.saveAiConfig) return;
+    setSavingAi(true);
+    try {
+      const saved = await api.saveAiConfig({
+        enabled: aiEnabled,
+        preset: aiPreset,
+        baseUrl: aiBaseUrl,
+        model: aiModel,
+        apiKey: clearKey ? undefined : aiKeyInput.trim() || undefined,
+        clearApiKey: clearKey,
+      });
+      setAiSummary(saved);
+      setAiKeyInput('');
+      setAiTestResult(null);
+      onToast?.(t.aiSavedToast);
+    } catch (err: any) {
+      setAiTestResult({
+        ok: false,
+        latencyMs: 0,
+        model: aiModel,
+        message: err?.message || 'Failed to save AI configuration.',
+      });
+    } finally {
+      setSavingAi(false);
+    }
+  };
+
+  const handleTestAi = async () => {
+    if (!api.testAiConfig) return;
+    setTestingAi(true);
+    setAiTestResult(null);
+    try {
+      const res = await api.testAiConfig({
+        enabled: true,
+        preset: aiPreset,
+        baseUrl: aiBaseUrl,
+        model: aiModel,
+        apiKey: aiKeyInput.trim() || undefined,
+      });
+      setAiTestResult(res);
+    } catch (err: any) {
+      setAiTestResult({
+        ok: false,
+        latencyMs: 0,
+        model: aiModel,
+        message: err?.message || 'AI connection test failed.',
+      });
+    } finally {
+      setTestingAi(false);
+    }
+  };
 
   const buildApiInput = (clearKey = false) => ({
     id: editingProfileId || undefined,
@@ -1295,6 +1390,172 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
       </section>
 
+      {/* BYOK / Local Ollama AI Copilot Config */}
+      <section className="rounded-[18px] p-4 glass-tile flex flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
+            <Sparkles className="w-3.5 h-3.5 text-[var(--accent)]" />
+            <span>{t.aiCopilotSection}</span>
+            {aiSummary?.hasApiKey && (
+              <span className="font-num text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/12 text-emerald-500">
+                {aiSummary.maskedApiKey}
+              </span>
+            )}
+          </div>
+          <GlassPill
+            size="xs"
+            active={aiEnabled}
+            onClick={() => setAiEnabled((v) => !v)}
+          >
+            <Power className="w-3 h-3" />
+            <span>{t.aiEnable}</span>
+          </GlassPill>
+        </div>
+
+        <p className="text-[11px] text-[var(--text-muted)] m-0">{t.aiCopilotDesc}</p>
+
+        {/* Preset Pills */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[10.5px] text-[var(--text-muted)] mr-1">{t.aiPreset}:</span>
+          {AI_PRESETS.map((pr) => (
+            <GlassPill
+              key={pr.id}
+              size="xs"
+              active={aiPreset === pr.id}
+              onClick={() => {
+                setAiPreset(pr.id);
+                if (pr.baseUrl) setAiBaseUrl(pr.baseUrl);
+                if (pr.model) setAiModel(pr.model);
+                setAiTestResult(null);
+              }}
+            >
+              <span>
+                {pr.id === 'ollama'
+                  ? t.aiPresetOllama
+                  : pr.id === 'custom'
+                  ? t.aiPresetCustom
+                  : pr.id === 'openai'
+                  ? 'OpenAI'
+                  : pr.id === 'deepseek'
+                  ? 'DeepSeek'
+                  : 'OpenRouter'}
+              </span>
+            </GlassPill>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div className="flex flex-col gap-1">
+            <label className="text-[10.5px] font-medium text-[var(--text-secondary)]">
+              {t.aiBaseUrl}
+            </label>
+            <input
+              type="text"
+              value={aiBaseUrl}
+              onChange={(e) => {
+                setAiBaseUrl(e.target.value);
+                setAiTestResult(null);
+              }}
+              placeholder="http://127.0.0.1:11434/v1"
+              className="px-3 py-1.5 rounded-xl glass-tile bg-transparent outline-none text-xs font-num text-[var(--text-primary)] focus:border-[var(--accent-border)]"
+            />
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <label className="text-[10.5px] font-medium text-[var(--text-secondary)]">
+              {t.aiModel}
+            </label>
+            <input
+              type="text"
+              value={aiModel}
+              onChange={(e) => {
+                setAiModel(e.target.value);
+                setAiTestResult(null);
+              }}
+              placeholder="qwen2.5:7b"
+              className="px-3 py-1.5 rounded-xl glass-tile bg-transparent outline-none text-xs font-num text-[var(--text-primary)] focus:border-[var(--accent-border)]"
+            />
+          </div>
+        </div>
+
+        <div className="text-[10px] font-num text-[var(--text-muted)]">{t.aiBaseUrlHint}</div>
+
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center justify-between">
+            <label className="text-[10.5px] font-medium text-[var(--text-secondary)]">
+              {t.aiApiKey}
+            </label>
+            {aiSummary?.hasApiKey && (
+              <button
+                type="button"
+                onClick={() => handleSaveAi(true)}
+                className="text-[10.5px] text-red-500 hover:underline cursor-pointer"
+              >
+                {t.aiClearKey}
+              </button>
+            )}
+          </div>
+          <div className="relative flex items-center">
+            <input
+              type={showAiKey ? 'text' : 'password'}
+              value={aiKeyInput}
+              onChange={(e) => setAiKeyInput(e.target.value)}
+              placeholder={
+                aiSummary?.hasApiKey ? aiSummary.maskedApiKey : t.aiApiKeyPlaceholder
+              }
+              className="w-full pl-3 pr-9 py-1.5 rounded-xl glass-tile bg-transparent outline-none text-xs font-num text-[var(--text-primary)] focus:border-[var(--accent-border)]"
+            />
+            <button
+              type="button"
+              onClick={() => setShowAiKey((v) => !v)}
+              className="absolute right-2.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              {showAiKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-[10.5px] text-[var(--text-muted)]">
+            <Shield className="w-3 h-3 shrink-0" />
+            <span>{t.customApiEncryptedNote}</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <GlassPill size="xs" disabled={testingAi} onClick={handleTestAi} className="px-3 py-1">
+              <PlugZap className={`w-3.5 h-3.5 ${testingAi ? 'animate-pulse text-[var(--accent)]' : ''}`} />
+              <span>{testingAi ? t.aiTesting : t.aiTestConnection}</span>
+            </GlassPill>
+            <button
+              type="button"
+              disabled={savingAi}
+              onClick={() => handleSaveAi(false)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer transition-all hover:brightness-110 active:scale-95 disabled:opacity-50"
+              style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+            >
+              <Check className="w-3 h-3" />
+              <span>{t.aiSaveConfig}</span>
+            </button>
+          </div>
+        </div>
+
+        {aiTestResult && (
+          <div
+            className={`flex items-center gap-2 px-3 py-2 rounded-xl text-[11px] animate-fade-scale border ${
+              aiTestResult.ok
+                ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-500'
+                : 'bg-red-500/10 border-red-500/25 text-red-500'
+            }`}
+          >
+            {aiTestResult.ok ? (
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span className="break-words">{aiTestResult.message}</span>
+          </div>
+        )}
+      </section>
+
       {/* User Data Storage Location */}
       <section className="rounded-[18px] p-4 glass-tile flex flex-col gap-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1390,7 +1651,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <ArrowUpCircle className="w-3.5 h-3.5 text-[var(--accent)]" />
             <span>{t.softwareUpdates}</span>
             <span className="font-num text-[10px] px-2 py-0.5 rounded-full glass-tile text-[var(--text-muted)]">
-              v{updateStatus?.currentVersion || '1.3.0'}
+              v{updateStatus?.currentVersion || '1.4.0'}
             </span>
             {updateStatus?.stage === 'up-to-date' && (
               <span className="text-[10px] font-medium text-emerald-500 animate-fade-scale">

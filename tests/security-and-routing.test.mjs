@@ -20,6 +20,7 @@ const sourceRouter = require(path.join(ELEC_DIR, 'sourceRouter.cjs'));
 const stockService = require(path.join(ELEC_DIR, 'stockService.cjs'));
 const updaterService = require(path.join(ELEC_DIR, 'updaterService.cjs'));
 const platformUtils = require(path.join(ELEC_DIR, 'platformUtils.cjs'));
+const aiService = require(path.join(ELEC_DIR, 'aiService.cjs'));
 
 test('security/storage: Linux fallback keystore stays isolated in userData across directory moves', () => {
   const userDataDir = process.env.LUMINASTOCK_TEST_USERDATA;
@@ -680,5 +681,234 @@ test('smart auto hardening: not-found isolation, failure decay, latency recency,
     );
   } finally {
     sourceRouter.resetProviderHealth();
+  }
+});
+
+test('security/aiService v1.4: HTTPS enforcement, OS-encrypted BYOK, secret redaction, NL->AST & sanitized payloads', async () => {
+  const prevFetch = globalThis.fetch;
+  try {
+    // 1. Remote plain HTTP URL must be rejected while local Ollama loopback HTTP & remote HTTPS pass
+    assert.throws(
+      () =>
+        aiService.saveAiConfig({
+          enabled: true,
+          preset: 'custom',
+          baseUrl: 'http://api.untrusted-host.com/v1',
+          model: 'gpt-4o-mini',
+          apiKey: 'sk-test-secret-123456',
+        }),
+      /https:\/\//i
+    );
+
+    const savedRemote = aiService.saveAiConfig({
+      enabled: true,
+      preset: 'openai',
+      baseUrl: 'https://api.openai.com/v1/',
+      model: 'gpt-4o-mini',
+      apiKey: 'sk-test-secret-abcdef1234',
+    });
+    assert.equal(savedRemote.enabled, true);
+    assert.equal(savedRemote.hasApiKey, true);
+    assert.equal(savedRemote.maskedApiKey, '••••1234');
+    // Raw API key must never appear on disk in plain text
+    const aiFile = path.join(storage.getActiveStoreDir(), 'ai-copilot.json');
+    const diskRaw = fs.readFileSync(aiFile, 'utf-8');
+    assert.equal(diskRaw.includes('sk-test-secret-abcdef1234'), false);
+    assert.match(aiService.redactAiSecret('Bearer sk-test-secret-abcdef1234 failed', 'sk-test-secret-abcdef1234'), /Bearer \*\*\*/);
+
+    // Localhost loopback Ollama HTTP is explicitly allowed without an API key
+    const savedOllama = aiService.saveAiConfig({
+      enabled: true,
+      preset: 'ollama',
+      baseUrl: 'http://127.0.0.1:11434/v1',
+      model: 'qwen2.5:7b',
+      clearApiKey: true,
+    });
+    assert.equal(savedOllama.baseUrl, 'http://127.0.0.1:11434/v1');
+    assert.equal(savedOllama.hasApiKey, false);
+
+    // 2. Mock chat completion returning NL -> AST JSON + verify strict AST validation
+    globalThis.fetch = async (url) => {
+      if (String(url).endsWith('/models')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ data: [{ id: 'qwen2.5:7b' }] }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          model: 'qwen2.5:7b',
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  overlayFormula: 'SMA(C, 20)',
+                  entryFormula: 'RSI(14) < 30 && C > SMA(C, 20)',
+                  exitFormula: 'RSI(14) > 70',
+                  explanation: 'Buy oversold dips above 20-day trend.',
+                }),
+              },
+            },
+          ],
+        }),
+      };
+    };
+
+    const testRes = await aiService.testAiConfig({
+      enabled: true,
+      preset: 'ollama',
+      baseUrl: 'http://127.0.0.1:11434/v1',
+      model: 'qwen2.5:7b',
+    });
+    assert.equal(testRes.ok, true);
+    assert.equal(testRes.modelFound, true);
+
+    const compiled = await aiService.generateFormulaFromPrompt('RSI < 30 above SMA20', 'en');
+    assert.equal(compiled.entryFormula, 'RSI(14) < 30 && C > SMA(C, 20)');
+    assert.equal(compiled.exitFormula, 'RSI(14) > 70');
+
+    // Invalid code returned by an adversarial LLM is strictly rejected by AST compiler
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        model: 'qwen2.5:7b',
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                entryFormula: 'process.exit(1)',
+                exitFormula: 'C < 0',
+                explanation: 'bad',
+              }),
+            },
+          },
+        ],
+      }),
+    });
+    await assert.rejects(
+      () => aiService.generateFormulaFromPrompt('malicious', 'en'),
+      /invalid entry formula/i
+    );
+
+    // 3. Portfolio payload sanitizer strips unallowed cash/secret keys
+    const sanitizedPort = aiService.sanitizePortfolioDiagnosisPayload({
+      baseCurrency: 'USD',
+      holdingsCount: 2,
+      totalPnlPct: 12.5,
+      portfolioReturnPct: 10.2,
+      benchmarkLabel: 'S&P 500',
+      benchmarkReturnPct: 8.1,
+      alphaPct: 2.1,
+      annualizedVolPct: 14.3,
+      maxDrawdownPct: 6.4,
+      hhiIndex: 3500,
+      concentrationRating: 'moderate',
+      top3WeightPct: 100,
+      holdings: [{ symbol: 'AAPL', market: 'US', currency: 'USD', weightPct: 60, pnlPct: 15 }],
+      marketWeights: [{ market: 'US', weightPct: 100 }],
+      currencyWeights: [{ currency: 'USD', weightPct: 100 }],
+      topCorrelations: [],
+      // Injected extra sensitive properties must be stripped
+      totalCashUsd: 999999,
+      apiKey: 'secret_leak',
+    });
+    assert.equal('totalCashUsd' in sanitizedPort, false);
+    assert.equal('apiKey' in sanitizedPort, false);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test('data rigor v1.4: Yahoo QFQ adjclose scaling and fast readCachedCandlesBatch', () => {
+  // 1. Yahoo forward-adjustment scaling (2:1 split -> adjClose is half of unadjusted close)
+  const scaled = stockService.applyYahooForwardAdjustment(
+    { open: 200, high: 210, low: 190, close: 200 },
+    100,
+    false
+  );
+  assert.equal(scaled.scaled, true);
+  assert.equal(scaled.open, 100);
+  assert.equal(scaled.high, 105);
+  assert.equal(scaled.low, 95);
+  assert.equal(scaled.close, 100);
+
+  // Intraday bars must remain raw unadjusted
+  const intraday = stockService.applyYahooForwardAdjustment(
+    { open: 200, high: 210, low: 190, close: 200 },
+    100,
+    true
+  );
+  assert.equal(intraday.scaled, false);
+  assert.equal(intraday.close, 200);
+
+  // 2. Batch disk cache reader prefers requested daily timeframe & ignores intraday when daily requested
+  const batchTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lumina-batch-cache-'));
+  try {
+    const sampleBars = Array.from({ length: 25 }, (_, i) => ({
+      time: 1700000000 + i * 86400,
+      open: 100 + i,
+      high: 102 + i,
+      low: 99 + i,
+      close: 101 + i,
+      volume: 1000,
+    }));
+    const stock = {
+      id: 'US:NVDA',
+      symbol: 'NVDA',
+      yahooSymbol: 'NVDA',
+      name: 'NVIDIA',
+      market: 'US',
+      exchange: 'NASDAQ',
+      currency: 'USD',
+    };
+    const mkResp = (tf, provider, adjustment) => ({
+      stock,
+      quote: {
+        ...stock,
+        price: 125,
+        prevClose: 124,
+        open: 124,
+        high: 126,
+        low: 123,
+        change: 1,
+        changePercent: 0.8,
+        volume: 1000,
+        timestamp: 1000,
+        provider,
+      },
+      timeframe: tf,
+      candles: sampleBars,
+      provider,
+      isIntraday: tf === '1D',
+      adjustment,
+    });
+
+    historyCache.writeCachedChart({
+      stockId: stock.id,
+      timeframe: '1D',
+      sourceBucket: 'yahoo',
+      response: mkResp('1D', 'yahoo', 'raw'),
+      baseDir: batchTmp,
+    });
+    historyCache.writeCachedChart({
+      stockId: stock.id,
+      timeframe: '1Y',
+      sourceBucket: 'yahoo',
+      response: mkResp('1Y', 'yahoo', 'qfq'),
+      baseDir: batchTmp,
+    });
+
+    const batch = historyCache.readCachedCandlesBatch(['US:NVDA', 'SH:600519'], '1Y', batchTmp);
+    assert.ok(batch['US:NVDA']);
+    assert.equal(batch['US:NVDA'].timeframe, '1Y');
+    assert.equal(batch['US:NVDA'].adjustment, 'qfq');
+    assert.equal(batch['US:NVDA'].candles.length, 25);
+    assert.equal(batch['SH:600519'], undefined);
+  } finally {
+    fs.rmSync(batchTmp, { recursive: true, force: true });
   }
 });

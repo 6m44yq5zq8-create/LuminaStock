@@ -1,5 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
+  AiCopilotConfigInput,
+  AiPortfolioDiagnosisInput,
+  AiStockDiagnosisInput,
   AppSettings,
   BrokerConnectionInput,
   CustomPriceLine,
@@ -83,10 +86,22 @@ const stockAPI: ElectronStockAPI = {
     ipcRenderer.invoke('customApi:testConfig', input, symbol),
   getHistoryCacheStats: () => ipcRenderer.invoke('cache:getStats'),
   clearHistoryCache: () => ipcRenderer.invoke('cache:clear'),
+  readCachedCandlesBatch: (stockIds: string[], preferredTimeframe: Timeframe) =>
+    ipcRenderer.invoke('cache:readBatch', stockIds, preferredTimeframe),
   getDataSourceHealth: () => ipcRenderer.invoke('dataSource:getHealth'),
   getDiagnosticLogInfo: () => ipcRenderer.invoke('diagnostics:getInfo'),
   openDiagnosticLogDir: () => ipcRenderer.invoke('diagnostics:openDir'),
   exportDiagnosticLogs: () => ipcRenderer.invoke('diagnostics:exportLogs'),
+
+  getAiConfig: () => ipcRenderer.invoke('ai:getConfig'),
+  saveAiConfig: (input: AiCopilotConfigInput) => ipcRenderer.invoke('ai:saveConfig', input),
+  testAiConfig: (input: AiCopilotConfigInput) => ipcRenderer.invoke('ai:testConfig', input),
+  aiGenerateFormula: (prompt: string, language: LanguageCode) =>
+    ipcRenderer.invoke('ai:generateFormula', prompt, language),
+  aiDiagnoseStock: (snapshot: AiStockDiagnosisInput, language: LanguageCode) =>
+    ipcRenderer.invoke('ai:diagnoseStock', snapshot, language),
+  aiDiagnosePortfolio: (snapshot: AiPortfolioDiagnosisInput, language: LanguageCode) =>
+    ipcRenderer.invoke('ai:diagnosePortfolio', snapshot, language),
 
   getSettings: () => ipcRenderer.invoke('store:getSettings'),
   saveSettings: (settings: AppSettings) => ipcRenderer.invoke('store:saveSettings', settings),
@@ -144,6 +159,8 @@ const stockAPI: ElectronStockAPI = {
   openExternalUrl: (url: string) => ipcRenderer.invoke('system:openExternal', url),
   exportCsvFile: (csvContent: string, defaultName: string) =>
     ipcRenderer.invoke('file:exportCsv', csvContent, defaultName),
+  exportMarkdownFile: (defaultName: string, content: string) =>
+    ipcRenderer.invoke('file:exportMarkdown', defaultName, content),
   exportBackupJson: (jsonContent: string) =>
     ipcRenderer.invoke('file:exportBackup', jsonContent),
   importBackupJson: () => ipcRenderer.invoke('file:importBackup'),

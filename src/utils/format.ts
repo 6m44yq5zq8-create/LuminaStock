@@ -4,7 +4,7 @@ export function formatPrice(value: number | undefined | null, currency?: string)
   if (value === undefined || value === null || !Number.isFinite(value)) return '—';
   const abs = Math.abs(value);
   const noDecimals = currency?.toUpperCase() === 'JPY' || currency?.toUpperCase() === 'KRW';
-  const decimals = noDecimals ? 0 : abs >= 1000 ? 2 : abs >= 1 ? 2 : abs >= 0.01 ? 3 : 4;
+  const decimals = noDecimals && abs >= 1 ? 0 : abs > 0 && abs < 0.001 ? 6 : abs > 0 && abs < 0.01 ? 5 : abs > 0 && abs < 1 ? 4 : 2;
   const formatted = value.toLocaleString('en-US', {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
@@ -17,7 +17,7 @@ export function formatPrice(value: number | undefined | null, currency?: string)
 export function formatPlainPrice(value: number | undefined | null): string {
   if (value === undefined || value === null || !Number.isFinite(value)) return '—';
   const abs = Math.abs(value);
-  const decimals = abs >= 1000 ? 2 : abs >= 1 ? 2 : abs >= 0.01 ? 3 : 4;
+  const decimals = abs > 0 && abs < 0.001 ? 6 : abs > 0 && abs < 0.01 ? 5 : abs > 0 && abs < 1 ? 4 : 2;
   return value.toLocaleString('en-US', {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
