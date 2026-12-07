@@ -237,14 +237,26 @@ function normalizeYahooSearchItem(item: Record<string, any>): StockIdentifier | 
   }
 
   const name = String(item.shortname || item.longname || symbol).trim();
-  const exch = String(item.exchDisp || item.exchange || 'GLOBAL');
+  const rawExch = String(item.exchDisp || item.exchange || 'GLOBAL');
+  const isCrypto = quoteType === 'CRYPTOCURRENCY';
+  const isFuture = quoteType === 'FUTURE' || /=F$/i.test(symbol);
 
   let market: MarketCode = 'GLOBAL';
   let cleanSymbol = symbol;
   let eastmoneySecid: string | undefined;
-  let currency = 'USD';
+  let currency = String(item.currency || 'USD').trim() || 'USD';
+  let exchange = rawExch;
+  let assetType = quoteType;
 
-  if (symbol.endsWith('.SS')) {
+  if (isCrypto) {
+    market = 'GLOBAL';
+    exchange = rawExch === 'GLOBAL' || rawExch === 'CCC' ? 'CRYPTO' : rawExch;
+    assetType = 'CRYPTO';
+  } else if (isFuture) {
+    market = 'GLOBAL';
+    exchange = rawExch === 'GLOBAL' ? 'COMMODITY' : rawExch;
+    assetType = 'COMMODITY';
+  } else if (symbol.endsWith('.SS')) {
     market = 'SH';
     cleanSymbol = symbol.replace(/\.SS$/, '');
     eastmoneySecid = `1.${cleanSymbol}`;
@@ -262,17 +274,17 @@ function normalizeYahooSearchItem(item: Record<string, any>): StockIdentifier | 
     currency = 'HKD';
   } else if (
     ['NASDAQ', 'NYSE', 'AMEX', 'NMS', 'NYQ', 'NGM', 'NCM', 'PCX', 'BTS', 'ASE'].includes(
-      exch.toUpperCase()
+      rawExch.toUpperCase()
     ) ||
-    (!symbol.includes('.') && !symbol.startsWith('^') && !symbol.includes('-'))
+    (!symbol.includes('.') && !symbol.startsWith('^') && !symbol.includes('-') && !symbol.includes('='))
   ) {
     market = 'US';
     currency = 'USD';
-    if (['NASDAQ', 'NMS', 'NGM', 'NCM'].includes(exch.toUpperCase())) {
+    if (['NASDAQ', 'NMS', 'NGM', 'NCM'].includes(rawExch.toUpperCase())) {
       eastmoneySecid = `105.${symbol}`;
-    } else if (['NYSE', 'NYQ'].includes(exch.toUpperCase())) {
+    } else if (['NYSE', 'NYQ'].includes(rawExch.toUpperCase())) {
       eastmoneySecid = `106.${symbol}`;
-    } else if (['AMEX', 'ASE', 'PCX', 'BTS'].includes(exch.toUpperCase())) {
+    } else if (['AMEX', 'ASE', 'PCX', 'BTS'].includes(rawExch.toUpperCase())) {
       eastmoneySecid = `107.${symbol}`;
     }
   } else if (symbol.endsWith('.T')) {
@@ -306,9 +318,9 @@ function normalizeYahooSearchItem(item: Record<string, any>): StockIdentifier | 
     eastmoneySecid,
     name,
     market,
-    exchange: exch,
+    exchange,
     currency,
-    assetType: quoteType,
+    assetType,
   };
 }
 
@@ -601,6 +613,50 @@ async function fetchYahooChartRaw(
   throw lastErr;
 }
 
+export function roundCandlePrice(value: number): number {
+  const abs = Math.abs(value);
+  if (abs > 0 && abs < 0.01) return Number(value.toFixed(6));
+  if (abs > 0 && abs < 1) return Number(value.toFixed(5));
+  return Number(value.toFixed(4));
+}
+
+export function applyYahooForwardAdjustment(
+  candle: { open: number; high: number; low: number; close: number },
+  adjClose: number | null | undefined,
+  isIntraday: boolean
+): { open: number; high: number; low: number; close: number; scaled: boolean } {
+  if (
+    isIntraday ||
+    typeof adjClose !== 'number' ||
+    !Number.isFinite(adjClose) ||
+    adjClose <= 0 ||
+    candle.close <= 0
+  ) {
+    return {
+      open: roundCandlePrice(candle.open),
+      high: roundCandlePrice(Math.max(candle.high, candle.open, candle.close)),
+      low: roundCandlePrice(Math.min(candle.low, candle.open, candle.close)),
+      close: roundCandlePrice(candle.close),
+      scaled: false,
+    };
+  }
+  const ratio = adjClose / candle.close;
+  if (!Number.isFinite(ratio) || ratio <= 0.01 || ratio > 5) {
+    return {
+      open: roundCandlePrice(candle.open),
+      high: roundCandlePrice(Math.max(candle.high, candle.open, candle.close)),
+      low: roundCandlePrice(Math.min(candle.low, candle.open, candle.close)),
+      close: roundCandlePrice(candle.close),
+      scaled: false,
+    };
+  }
+  const open = roundCandlePrice(candle.open * ratio);
+  const close = roundCandlePrice(adjClose);
+  const high = roundCandlePrice(Math.max(candle.high * ratio, open, close));
+  const low = roundCandlePrice(Math.min(candle.low * ratio, open, close));
+  return { open, high, low, close, scaled: true };
+}
+
 function parseYahooResult(
   stock: StockIdentifier,
   result: any,
@@ -615,10 +671,12 @@ function parseYahooResult(
   const lows: Array<number | null> = q.low || [];
   const closes: Array<number | null> = q.close || [];
   const volumes: Array<number | null> = q.volume || [];
+  const adjCloses: Array<number | null> = result.indicators?.adjclose?.[0]?.adjclose || [];
 
   const gmtoffset = typeof meta.gmtoffset === 'number' ? meta.gmtoffset : 0;
   const candles: CandlePoint[] = [];
   let lastTime = -1;
+  let anyAdjScaled = false;
 
   for (let i = 0; i < timestamps.length; i++) {
     const close = closes[i];
@@ -634,12 +692,15 @@ function parseYahooResult(
     if (ts <= lastTime) continue;
     lastTime = ts;
 
+    const adj = applyYahooForwardAdjustment({ open, high, low, close }, adjCloses[i], isIntraday);
+    if (adj.scaled) anyAdjScaled = true;
+
     candles.push({
       time: ts,
-      open: Number(open.toFixed(4)),
-      high: Number(Math.max(high, open, close).toFixed(4)),
-      low: Number(Math.min(low, open, close).toFixed(4)),
-      close: Number(close.toFixed(4)),
+      open: adj.open,
+      high: adj.high,
+      low: adj.low,
+      close: adj.close,
       volume: Math.max(0, Math.round(volume)),
     });
   }
@@ -655,7 +716,7 @@ function parseYahooResult(
     if (isIntraday) {
       prevClose = toOptionalNum(meta.chartPreviousClose);
     } else if (metaPct !== undefined && Math.abs(1 + metaPct / 100) > 1e-6) {
-      prevClose = Number((price / (1 + metaPct / 100)).toFixed(4));
+      prevClose = roundCandlePrice(price / (1 + metaPct / 100));
     } else if (candles.length >= 2) {
       prevClose = candles[candles.length - 2].close;
     } else {
@@ -663,7 +724,7 @@ function parseYahooResult(
     }
   }
   const safePrevClose = prevClose ?? price;
-  const change = Number((price - safePrevClose).toFixed(4));
+  const change = roundCandlePrice(price - safePrevClose);
   const changePercent =
     metaPct !== undefined
       ? Number(metaPct.toFixed(2))
@@ -698,6 +759,7 @@ function parseYahooResult(
     candles,
     provider: 'yahoo',
     isIntraday,
+    adjustment: isIntraday ? 'raw' : anyAdjScaled ? 'qfq' : 'adjusted',
   };
 }
 
@@ -756,6 +818,7 @@ async function getEastmoneyChart(
       candles,
       provider: 'eastmoney',
       isIntraday: true,
+      adjustment: 'raw',
     };
   }
 
@@ -860,6 +923,7 @@ async function getEastmoneyChart(
     candles,
     provider: 'eastmoney',
     isIntraday,
+    adjustment: isIntraday ? 'raw' : 'qfq',
   };
 }
 
@@ -1101,6 +1165,7 @@ async function getTencentChart(
     candles,
     provider: 'tencent',
     isIntraday,
+    adjustment: isIntraday ? 'raw' : 'qfq',
   };
 }
 

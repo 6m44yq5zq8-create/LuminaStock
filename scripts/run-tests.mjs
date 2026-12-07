@@ -29,6 +29,9 @@ const utilEntries = [
   'src/utils/statementParser.ts',
   'src/utils/customScript.ts',
   'src/utils/layoutMetrics.ts',
+  'src/utils/format.ts',
+  'src/utils/portfolioReport.ts',
+  'shared/alertUtils.ts',
 ];
 
 const electronEntries = [
@@ -41,6 +44,7 @@ const electronEntries = [
   'electron/stockService.ts',
   'electron/updaterService.ts',
   'electron/platformUtils.ts',
+  'electron/aiService.ts',
 ];
 
 try {

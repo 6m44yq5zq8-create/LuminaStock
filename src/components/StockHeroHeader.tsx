@@ -4,6 +4,7 @@ import type {
   ColorScheme,
   LanguageCode,
   MarketDataProviderId,
+  PriceAdjustmentType,
   ResolvedAppearance,
   StockIdentifier,
   StockPosition,
@@ -28,6 +29,8 @@ interface StockHeroHeaderProps {
   cacheStale?: boolean;
   historyProvider?: MarketDataProviderId;
   hybridMerged?: boolean;
+  adjustment?: PriceAdjustmentType;
+  isIntraday?: boolean;
   position?: StockPosition;
   stockAlertsCount: number;
   isFavorite: boolean;
@@ -50,6 +53,8 @@ export const StockHeroHeader: React.FC<StockHeroHeaderProps> = ({
   cacheStale = false,
   historyProvider,
   hybridMerged = false,
+  adjustment,
+  isIntraday = false,
   position,
   stockAlertsCount,
   isFavorite,
@@ -241,53 +246,87 @@ export const StockHeroHeader: React.FC<StockHeroHeaderProps> = ({
           </div>
         </div>
 
-        {/* Right: Feed Timestamp + Cache Status + Alert + Position + Watchlist */}
+        {/* Right: Feed Timestamp + Adjustment Basis + Cache Status + Alert + Position + Watchlist */}
         <div className="flex items-center gap-1.5 shrink-0">
-          {quote && cw >= 820 && (
-            <div
-              title={
-                [
-                  quote.providerLabel ? `${quote.providerLabel} (${quote.provider})` : undefined,
-                  hybridMerged ? t.hybridHistoryHint : undefined,
-                ]
-                  .filter(Boolean)
-                  .join(' · ') || undefined
-              }
-              className="flex items-center gap-1.5 text-[10.5px] text-[var(--text-muted)] px-2.5 py-1 rounded-full glass-tile mr-0.5"
-            >
-              <span className="uppercase font-medium">{quote.provider}</span>
-              {hybridMerged && historyProvider && historyProvider !== quote.provider && (
-                <span className="uppercase font-medium opacity-70">+ {historyProvider}</span>
-              )}
-              {(fromCache || quote.fromCache) && (
+          {quote && (() => {
+            const effAdj: PriceAdjustmentType =
+              adjustment ??
+              (isIntraday
+                ? 'raw'
+                : (historyProvider ?? quote.provider) === 'eastmoney' ||
+                  (historyProvider ?? quote.provider) === 'tencent' ||
+                  (historyProvider ?? quote.provider) === 'yahoo'
+                ? 'qfq'
+                : 'adjusted');
+            const adjLabel =
+              effAdj === 'qfq' ? t.adjQfq : effAdj === 'raw' ? t.adjRaw : t.adjAdjusted;
+            const adjTooltip =
+              effAdj === 'qfq'
+                ? t.adjQfqTooltip
+                : effAdj === 'raw'
+                ? t.adjRawTooltip
+                : t.adjAdjustedTooltip;
+            return cw >= 820 ? (
+              <div
+                title={
+                  [
+                    quote.providerLabel ? `${quote.providerLabel} (${quote.provider})` : undefined,
+                    hybridMerged ? t.hybridHistoryHint : undefined,
+                    adjTooltip,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ') || undefined
+                }
+                className="flex items-center gap-1.5 text-[10.5px] text-[var(--text-muted)] px-2.5 py-1 rounded-full glass-tile mr-0.5"
+              >
+                <span className="uppercase font-medium">{quote.provider}</span>
+                {hybridMerged && historyProvider && historyProvider !== quote.provider && (
+                  <span className="uppercase font-medium opacity-70">+ {historyProvider}</span>
+                )}
                 <span
-                  className={`text-[9.5px] font-semibold px-1.5 py-[1px] rounded-full animate-fade-scale ${
-                    cacheStale
-                      ? 'bg-amber-500/15 text-amber-500'
-                      : 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                  }`}
+                  title={adjTooltip}
+                  className="text-[9.5px] font-semibold px-1.5 py-[1px] rounded-full bg-[var(--glass-subtle)] text-[var(--text-secondary)]"
                 >
-                  {cacheStale ? t.cacheStaleBadge : t.cacheBadge}
+                  {adjLabel}
                 </span>
-              )}
-              <span>·</span>
-              <Clock className="w-3 h-3" />
-              <span className="font-num">{formatTimeLabel(quote.timestamp)}</span>
-            </div>
-          )}
-
-          {quote && cw < 820 && (fromCache || quote.fromCache) && (
-            <span
-              title={`${quote.provider} · ${formatTimeLabel(quote.timestamp)}`}
-              className={`text-[9.5px] font-semibold px-2 py-0.5 rounded-full animate-fade-scale ${
-                cacheStale
-                  ? 'bg-amber-500/15 text-amber-500'
-                  : 'bg-[var(--accent-soft)] text-[var(--accent)]'
-              }`}
-            >
-              {cacheStale ? t.cacheStaleBadge : t.cacheBadge}
-            </span>
-          )}
+                {(fromCache || quote.fromCache) && (
+                  <span
+                    className={`text-[9.5px] font-semibold px-1.5 py-[1px] rounded-full animate-fade-scale ${
+                      cacheStale
+                        ? 'bg-amber-500/15 text-amber-500'
+                        : 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                    }`}
+                  >
+                    {cacheStale ? t.cacheStaleBadge : t.cacheBadge}
+                  </span>
+                )}
+                <span>·</span>
+                <Clock className="w-3 h-3" />
+                <span className="font-num">{formatTimeLabel(quote.timestamp)}</span>
+              </div>
+            ) : (
+              <div className="flex items-center gap-1">
+                <span
+                  title={`${quote.provider} · ${adjTooltip}`}
+                  className="text-[9.5px] font-semibold px-2 py-0.5 rounded-full glass-tile text-[var(--text-secondary)]"
+                >
+                  {adjLabel}
+                </span>
+                {(fromCache || quote.fromCache) && (
+                  <span
+                    title={`${quote.provider} · ${formatTimeLabel(quote.timestamp)}`}
+                    className={`text-[9.5px] font-semibold px-2 py-0.5 rounded-full animate-fade-scale ${
+                      cacheStale
+                        ? 'bg-amber-500/15 text-amber-500'
+                        : 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                    }`}
+                  >
+                    {cacheStale ? t.cacheStaleBadge : t.cacheBadge}
+                  </span>
+                )}
+              </div>
+            );
+          })()}
 
           <GlassPill
             size="xs"

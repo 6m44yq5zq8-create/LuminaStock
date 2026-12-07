@@ -5,7 +5,7 @@
   <p>免费双引擎 + 自建/自有股票 API 桌面终端 · 本地历史数据缓存省额度 · 液态玻璃原生质感 · 多窗专业分屏 · 组合归因与只读券商同步</p>
   <p>
     <a href="https://github.com/6m44yq5zq8-create/LuminaStock/releases/latest">
-      <img src="https://img.shields.io/badge/Version-v1.3.0-0A84FF.svg" alt="LuminaStock v1.3.0" />
+      <img src="https://img.shields.io/badge/Version-v1.4.0-0A84FF.svg" alt="LuminaStock v1.4.0" />
     </a>
     <a href="https://github.com/6m44yq5zq8-create/LuminaStock/releases/latest">
       <img src="https://img.shields.io/github/v/release/6m44yq5zq8-create/LuminaStock?display_name=tag&sort=semver" alt="GitHub Release" />
@@ -41,27 +41,21 @@
 
 Most open-source stock tools force a trade-off: terminal-only CLIs without real charting, single-market scripts requiring paid API keys, or self-hosted portfolio trackers without live technical analysis. **LuminaStock** works out of the box on desktop with **zero API keys and zero account registration**:
 
-| Capability | Typical Open-Source Stock Viewers | **LuminaStock v1.3.0** |
+| Capability | Typical Open-Source Stock Viewers | **LuminaStock v1.4.0** |
 | :--- | :---: | :---: |
-| **Market Data Feeds** | Single paid API key only OR brittle scraper | **3-Engine Smart Auto (`Eastmoney Multi-Host + Tencent Backup + Yahoo`) + Up to 3 Custom API Profiles (`Twelve Data / Finnhub Free / Alpha Vantage / Polygon / Custom REST`) with Priority Failover** |
-| **Quota & Offline Resilience** | Re-fetches identical history on every click | **Per-Profile & Per-Provider Isolated Historical K-Line Cache (`Daily / Intraday TTL`, Offline Stale Fallback, `Ctrl+R` Live Force)** |
-| **Global Market Coverage** | US-only or CN-only | **US, UK, EU, JP, KR, TW, HK, CN (`SSE/SZSE/BSE`) + Global Indices** |
-| **Chart Types & Indicators** | Basic Line or Candlestick | **11 Chart Types + 4 Overlays + Custom Formula Line (`EMA/SMA/RSI/ATR`) + 4 Sub-Indicators** |
-| **Multi-Chart Split Workspace** | Single chart (often paywalled elsewhere) | **Free 2-Split & 4-Grid (`2×2`) Live Interactive Multi-Chart Workspace** |
-| **Quant, Valuation & Script Lab** | External scripts or paid screeners | **8-Indicator Consensus, Valuation & 52W Range Snapshot, Pivot S/R & Zero-Lookahead AST Strategy Backtester** |
-| **Bar Replay & Simulation** | Paid tier only elsewhere | **Zero-Lookahead Bar Replay (`1x–4x` / `+1 Bar`) + \$100k Paper Simulator** |
-| **Portfolio X-Ray** | Total value list or Docker server | **Benchmark Equity Curve (`Alpha`), `HHI` Risk, Rebalancer, Correlation Matrix & Journal** |
-| **Broker Sync & Import** | Manual entry or risky UI password scraping | **Read-Only `IBKR Flex` / `Alpaca` / `127.0.0.1` Bridge + UTF-8 & `GB18030` CSV/XLS** |
-| **Desktop Companion & Logs** | Window must stay open | **Theme-Synced Floating Mini-Widget (`Alt+Shift+M`), Tray Alerts, Boss-Key (`Alt+Shift+S`), 5-Step Tour & 1-Click Secret-Redacted Diagnostic Export** |
+| **AI Research Copilot (BYOK / Local Ollama)** | Cloud subscription paywall / raw prompt leak risk | **OpenAI-Compatible Client Supporting Local Ollama (`127.0.0.1:11434/v1`) or OS-Encrypted Custom API Keys, Natural Language → AST Formula Compiler & Sanitized Stock/Portfolio Diagnosis** |
+| **Market Data Feeds & Adjustment** | Single paid API key OR inconsistent split adjustment | **3-Engine Smart Auto (`Eastmoney + Tencent + Yahoo`) + Up to 3 Encrypted Custom API Profiles, Explicit `QFQ / ADJ / RAW` Tagging & Yahoo `adjclose` QFQ Alignment** |
+| **Global + Crypto + Commodity Coverage** | US-only or CN-only | **US, UK, EU, JP, KR, TW, HK, CN (`SSE/SZSE/BSE`), Crypto (`BTC-USD`, `ETH-USD`, `SOL-USD`) & Commodities (`GC=F`, `SI=F`, `CL=F`) with 6-Decimal Precision** |
+| **Script Lab Backtester & Screener** | External scripts or paid screeners | **Zero-Lookahead AST Backtest (`SeriesMarkers` Buy/Sell Arrows, `Avg Hold Days`, Dual Equity vs Buy & Hold Curve) + Sub-Second Watchlist Cache Strategy Scanner** |
+| **Price Alerts & Portfolio Review Export** | Static price triggers once / no export | **Intraday `±%` Change Alerts, Daily Silence & Auto-Reset Loops + 1-Click Portfolio X-Ray `Markdown / CSV / Summary PNG` Export** |
 | **Security & Integrity** | Unsandboxed renderers / plain HTTP endpoints | **Chromium `sandbox: true`, Remote `HTTPS`-Only Enforcement, Isolated `userData` Keystore & Release `SHA256SUMS.txt`** |
-| **Data Ownership & Updates** | Fixed AppData / manual zip replacement | **Relocatable Local Storage Folder + Receipt-Verified GitHub Releases Auto-Updater (`Win / macOS / Linux`)** |
 | **Themes & Localization** | Static dark/light in 1–2 languages | **10 Minimal & Soft-Tint Glass Themes (`System / Light / Dark`) × 10 Languages** |
 
-> **What's New in v1.3.0** · See [CHANGELOG.md](CHANGELOG.md) and [docs/RELEASE_NOTES_v1.2.3.md](docs/RELEASE_NOTES_v1.2.3.md):
-> - **Multi-Profile Custom Stock API (Up to 3 Configurations) & Priority Failover**: Add, name, pause/enable, delete, and reorder up to 3 encrypted Custom API profiles (`Twelve Data`, `Finnhub`, `Alpha Vantage`, `Polygon.io`, `Custom REST`) with automatic v1 migration, per-profile circuit breakers & isolated history cache buckets, and seamless failover across backup endpoints in both Smart Auto and Custom API modes.
-> - **Smart Auto Routing Hardening**: Isolated single-symbol `not-found` misses from provider cooldowns, added 10-minute failure decay and 5-minute latency recency self-healing, prioritized Yahoo intraday candles over daily-only Tencent on `5D/15m/1H`, skipped non-REST custom APIs for index tickers, decoupled Eastmoney valuation enrichment, and added 10-minute in-memory sparkline caching with single-probe Yahoo recovery.
-> - **Includes v1.2.3 Responsive Windowing & Draggable Sidebar/Chart Splitter**: Drag the vertical glass splitter between the left Watchlist and Chart workspace (`188px–460px`, double-click reset, `ArrowLeft`/`ArrowRight`), `680×500` minimum window bounds across Windows Snap, macOS Split View, and Linux tiling WMs, plus container-width adaptive layouts.
-> - **Includes All v1.2.2 Security & Resilience Upgrades**: Chromium `sandbox: true`, isolated Linux `.luminastock-keystore`, HTTPS-only remote APIs, multi-host Eastmoney + native Tencent Finance failover, per-provider v2 history cache, AST Script Lab, and `SHA256SUMS.txt`.
+> **What's New in v1.4.0** · See [CHANGELOG.md](CHANGELOG.md) and [docs/RELEASE_NOTES_v1.2.3.md](docs/RELEASE_NOTES_v1.2.3.md):
+> - **BYOK / Local Ollama AI Copilot**: OS-encrypted OpenAI-Compatible gateway (`127.0.0.1:11434/v1` local Ollama or `https://` OpenAI / DeepSeek / OpenRouter), **Natural Language → AST Strategy Formula** generator with zero-`eval` syntax validation, plus strictly sanitized **Stock Technical Diagnosis** and **Portfolio Risk Diagnosis** (never sends raw balances or API keys).
+> - **Script Lab Quant Upgrades**: Direct Buy/Sell arrow **SeriesMarkers** on `lightweight-charts` v5 candlesticks, **Avg Holding Days** + Strategy vs **Buy & Hold** dual equity comparison curve, and a sub-second local **Watchlist Batch Screener** scanning disk-cached K-lines.
+> - **Crypto, Commodities & K-Line Adjustment Alignment**: First-class presets & search category filters for `BTC-USD`, `ETH-USD`, `SOL-USD`, `GC=F`, `SI=F`, `CL=F` with sub-dollar precision up to 6 decimals, Yahoo `adjclose` QFQ alignment, and explicit `QFQ / ADJ / RAW` badges.
+> - **Smart Alerts & Portfolio Review Export**: Added intraday `±%` threshold alerts + **Daily Silence & Auto-Reset** loops (shared across foreground & background tray monitor), plus 1-click **Portfolio X-Ray Export** (`Markdown .md`, `CSV .csv`, and rendered `Summary PNG`).
 
 ---
 
@@ -184,8 +178,8 @@ npm run dist:linux   # Linux AppImage + DEB (run on Linux) -> release/LuminaStoc
 ### Publish Multi-Platform Releases (CI/CD)
 Pre-configured for [`6m44yq5zq8-create/LuminaStock`](https://github.com/6m44yq5zq8-create/LuminaStock) via [`.github/workflows/release.yml`](.github/workflows/release.yml): pushing a `v*` tag automatically synchronizes `package.json`, builds Windows (`nsis`), macOS (`dmg`/`zip` arm64 & x64), and Linux (`AppImage`/`deb` x64 & arm64) in parallel, publishes platform manifests (`latest.yml`, `latest-mac.yml`, `latest-linux.yml`, `latest-linux-arm64.yml`), and generates `SHA256SUMS.txt`:
 ```bash
-git tag v1.3.0
-git push origin v1.3.0
+git tag v1.4.0
+git push origin v1.4.0
 ```
 
 ---

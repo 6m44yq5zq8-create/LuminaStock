@@ -14,6 +14,9 @@ const quant = require(path.join(UTIL_DIR, 'quant.cjs'));
 const portfolio = require(path.join(UTIL_DIR, 'portfolioAnalytics.cjs'));
 const statementParser = require(path.join(UTIL_DIR, 'statementParser.cjs'));
 const customScript = require(path.join(UTIL_DIR, 'customScript.cjs'));
+const alertUtils = require(path.join(UTIL_DIR, 'alertUtils.cjs'));
+const format = require(path.join(UTIL_DIR, 'format.cjs'));
+const portfolioReport = require(path.join(UTIL_DIR, 'portfolioReport.cjs'));
 
 function makeCandles(closes, opts = {}) {
   const start = opts.startSec ?? 1700000000;
@@ -368,4 +371,218 @@ test('statementParser: derives shares from Market Value + Avg Cost and separates
   assert.equal(parsed.rows[0].shares, 30);
   assert.equal(parsed.rows[1].accountName, 'Schwab');
   assert.equal(parsed.rows[1].shares, 10);
+});
+
+test('customScript v1.4: buyHoldCurve, avgHoldingDays, isOpen trade flag, validateFormulaSyntax & scanStockSignals', () => {
+  const prices = [
+    100, 99, 98, 97, 96, 95, 94, 93, 92, 91, 90, 91, 93, 96, 100, 105, 110, 116, 122, 128,
+    134, 136, 138, 140,
+  ];
+  const candles = makeCandles(prices);
+
+  const bt = customScript.runStrategyBacktest({
+    candles,
+    entryFormula: 'CROSS(MA(C, 3), MA(C, 8))',
+    exitFormula: 'CROSS(MA(C, 8), MA(C, 3))',
+  });
+  assert.equal(bt.ok, true);
+  assert.equal(bt.buyHoldCurve.length, bt.equityCurve.length);
+  assert.equal(bt.buyHoldCurve[0].value, 0);
+  assert.ok(bt.avgHoldingBars >= 1);
+  assert.ok(bt.avgHoldingDays >= 1);
+  // Upward ending trend leaves open MTM position tagged isOpen=true
+  const lastTrade = bt.trades[bt.trades.length - 1];
+  assert.equal(lastTrade.isOpen, true);
+
+  // AST syntax validator
+  assert.equal(customScript.validateFormulaSyntax('RSI(14) < 30 && C > SMA(C, 20)').ok, true);
+  assert.equal(customScript.validateFormulaSyntax('').ok, false);
+  assert.equal(customScript.validateFormulaSyntax('eval("x")').ok, false);
+
+  // Watchlist signal scanner catches breakout on latest bar
+  const breakoutBars = makeCandles([
+    ...Array.from({ length: 22 }, (_, i) => 100 + (i % 2)),
+    125,
+  ]);
+  const scan = customScript.scanStockSignals(
+    breakoutBars,
+    'C > REF(MAX(H, 10), 1)',
+    'C < SMA(C, 10)',
+    2
+  );
+  assert.equal(scan.signal, 'buy');
+  assert.equal(scan.barsAgo, 0);
+  assert.equal(scan.barCount, breakoutBars.length);
+});
+
+test('alertUtils v1.4: intraday % thresholds and daily silence auto-reset cycle', () => {
+  const day1Morning = new Date(2026, 5, 10, 9, 45).getTime();
+  const day1Afternoon = new Date(2026, 5, 10, 15, 0).getTime();
+  const day2Morning = new Date(2026, 5, 11, 9, 31).getTime();
+
+  const dailyPctAlert = {
+    id: 'al_pct_1',
+    stockId: 'US:NVDA',
+    symbol: 'NVDA',
+    name: 'NVIDIA',
+    currency: 'USD',
+    condition: 'changePctUp',
+    targetPrice: 5,
+    targetChangePct: 5,
+    repeatMode: 'daily',
+    enabled: true,
+    triggered: false,
+    createdAt: day1Morning - 3600_000,
+  };
+
+  assert.equal(alertUtils.isAlertArmed(dailyPctAlert, day1Morning), true);
+  assert.equal(alertUtils.formatAlertConditionSummary(dailyPctAlert, (v) => `$${v.toFixed(2)}`), '≥ +5.00%');
+
+  // Day 1 morning: +5.4% hits!
+  const hit1 = alertUtils.evaluatePriceAlert(
+    dailyPctAlert,
+    { price: 130, changePercent: 5.4 },
+    day1Morning
+  );
+  assert.equal(hit1.hit, true);
+  assert.equal(hit1.updatedAlert.triggered, false);
+  assert.equal(hit1.updatedAlert.lastTriggeredDate, alertUtils.getLocalDateKey(day1Morning));
+  assert.equal(alertUtils.isAlertSilencedToday(hit1.updatedAlert, day1Afternoon), true);
+  assert.equal(alertUtils.isAlertArmed(hit1.updatedAlert, day1Afternoon), false);
+
+  // Day 1 afternoon: silenced, must NOT trigger again on same calendar date
+  const hitSameDay = alertUtils.evaluatePriceAlert(
+    hit1.updatedAlert,
+    { price: 132, changePercent: 6.8 },
+    day1Afternoon
+  );
+  assert.equal(hitSameDay.hit, false);
+
+  // Day 2 morning: next local calendar date automatically re-arms the alert!
+  assert.equal(alertUtils.isAlertSilencedToday(hit1.updatedAlert, day2Morning), false);
+  assert.equal(alertUtils.isAlertArmed(hit1.updatedAlert, day2Morning), true);
+  const hitDay2 = alertUtils.evaluatePriceAlert(
+    hit1.updatedAlert,
+    { price: 139, changePercent: 5.2 },
+    day2Morning
+  );
+  assert.equal(hitDay2.hit, true);
+  assert.equal(hitDay2.updatedAlert.lastTriggeredDate, alertUtils.getLocalDateKey(day2Morning));
+
+  // Once-only downside % alert triggers permanently until re-armed
+  const dropOnceAlert = {
+    ...dailyPctAlert,
+    id: 'al_pct_2',
+    condition: 'changePctDown',
+    repeatMode: 'once',
+    lastTriggeredDate: undefined,
+  };
+  const dropMiss = alertUtils.evaluatePriceAlert(
+    dropOnceAlert,
+    { price: 100, changePercent: -2.5 },
+    day1Morning
+  );
+  assert.equal(dropMiss.hit, false);
+  const dropHit = alertUtils.evaluatePriceAlert(
+    dropOnceAlert,
+    { price: 95, changePercent: -5.5 },
+    day1Morning
+  );
+  assert.equal(dropHit.hit, true);
+  assert.equal(dropHit.updatedAlert.triggered, true);
+  assert.equal(alertUtils.isAlertArmed(dropHit.updatedAlert, day2Morning), false);
+});
+
+test('format & portfolioReport v1.4: crypto micro decimals and Markdown/CSV privacy-aware export', () => {
+  assert.equal(format.formatPrice(97500.4, 'USD'), '$97,500.40');
+  assert.equal(format.formatPrice(0.2468, 'USD'), '$0.2468');
+  assert.equal(format.formatPrice(0.00452, 'USD'), '$0.00452');
+  assert.equal(format.formatPrice(0.000452, 'USD'), '$0.000452');
+  assert.equal(format.formatPrice(15230, 'JPY'), '¥15,230');
+
+  const btc = {
+    id: 'GLOBAL:BTC-USD',
+    symbol: 'BTC-USD',
+    yahooSymbol: 'BTC-USD',
+    name: 'Bitcoin (BTC/USD)',
+    market: 'GLOBAL',
+    exchange: 'CRYPTO',
+    currency: 'USD',
+    assetType: 'CRYPTO',
+  };
+  const posMap = {
+    [btc.id]: {
+      stockId: btc.id,
+      shares: 1.5,
+      avgCost: 60000,
+      updatedAt: 1,
+      accountName: 'Manual',
+      stockSnapshot: btc,
+    },
+  };
+  const stocksMap = new Map([[btc.id, btc]]);
+  const quotes = {
+    [btc.id]: {
+      ...btc,
+      price: 90000,
+      prevClose: 88000,
+      open: 88000,
+      high: 91000,
+      low: 87500,
+      change: 2000,
+      changePercent: 2.27,
+      volume: 1000,
+      timestamp: 1,
+      provider: 'yahoo',
+    },
+  };
+  const summary = portfolio.computePortfolioSummary(posMap, stocksMap, quotes, { USD: 1 }, 'USD');
+  const eq = portfolio.computeEquityCurveAndRisk(summary.rows, {}, [], { USD: 1 }, 'USD');
+  const corr = portfolio.computeCorrelationMatrix(summary.rows, {});
+
+  const mdPublic = portfolioReport.buildPortfolioMarkdownReport({
+    generatedAt: Date.UTC(2026, 11, 7),
+    accountFilter: 'all',
+    baseCurrency: 'USD',
+    benchmarkLabel: 'S&P 500',
+    curveRange: '3M',
+    privacyMode: false,
+    summary,
+    equity: eq,
+    correlations: corr,
+    journal: [{ id: 'j1', stockId: btc.id, symbol: 'BTC-USD', action: 'buy', note: 'Core hold', createdAt: Date.UTC(2026, 11, 1) }],
+    aiDiagnosis: 'Balanced exposure.',
+  });
+  assert.match(mdPublic, /# LuminaStock Portfolio Review \(2026-12-07\)/);
+  assert.match(mdPublic, /\$135,000\.00/);
+  assert.match(mdPublic, /Balanced exposure\./);
+
+  const mdMasked = portfolioReport.buildPortfolioMarkdownReport({
+    generatedAt: Date.UTC(2026, 11, 7),
+    accountFilter: 'all',
+    baseCurrency: 'USD',
+    benchmarkLabel: 'S&P 500',
+    curveRange: '3M',
+    privacyMode: true,
+    summary,
+    equity: eq,
+    correlations: corr,
+    journal: [],
+  });
+  assert.equal(mdMasked.includes('$135,000.00'), false);
+  assert.match(mdMasked, /••••/);
+
+  const csvMasked = portfolioReport.buildPortfolioCsvReport({
+    accountFilter: 'all',
+    baseCurrency: 'USD',
+    benchmarkLabel: 'S&P 500',
+    curveRange: '3M',
+    privacyMode: true,
+    summary,
+    equity: eq,
+    correlations: corr,
+    journal: [],
+  });
+  assert.match(csvMasked, /Symbol,Name,Market/);
+  assert.match(csvMasked, /BTC-USD,Bitcoin \(BTC\/USD\),GLOBAL,Manual,USD,MASKED/);
 });

@@ -939,6 +939,7 @@ async function fetchTwelveDataChart(
     provider: 'twelvedata',
     customProfileId: cfg.profileId,
     isIntraday: spec.isIntraday,
+    adjustment: spec.isIntraday ? 'raw' : 'adjusted',
   };
 }
 
@@ -1045,6 +1046,7 @@ async function fetchFinnhubChart(
     provider: 'finnhub',
     customProfileId: cfg.profileId,
     isIntraday: spec.isIntraday,
+    adjustment: spec.isIntraday ? 'raw' : 'adjusted',
   };
 }
 
@@ -1125,6 +1127,7 @@ async function fetchAlphaVantageChart(
     provider: 'alphavantage',
     customProfileId: cfg.profileId,
     isIntraday: spec.isIntraday,
+    adjustment: spec.isIntraday ? 'raw' : 'adjusted',
   };
 }
 
@@ -1161,6 +1164,7 @@ async function fetchPolygonChart(
     provider: 'polygon',
     customProfileId: cfg.profileId,
     isIntraday: spec.isIntraday,
+    adjustment: spec.isIntraday ? 'raw' : 'adjusted',
   };
 }
 
@@ -1233,6 +1237,7 @@ async function fetchGenericHttpChart(
     provider: 'custom-http',
     customProfileId: cfg.profileId,
     isIntraday: spec.isIntraday,
+    adjustment: spec.isIntraday ? 'raw' : 'adjusted',
   };
 }
 

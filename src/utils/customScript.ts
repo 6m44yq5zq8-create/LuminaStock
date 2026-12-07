@@ -28,6 +28,9 @@ export interface BacktestTrade {
   entryPrice: number;
   exitPrice: number;
   returnPct: number;
+  holdingBars: number;
+  holdingDays: number;
+  isOpen?: boolean;
 }
 
 export interface BacktestResult {
@@ -39,7 +42,10 @@ export interface BacktestResult {
   winRatePct: number;
   tradeCount: number;
   profitFactor: number | null;
+  avgHoldingBars: number;
+  avgHoldingDays: number;
   equityCurve: Array<{ time: number; value: number }>;
+  buyHoldCurve: Array<{ time: number; value: number }>;
   trades: BacktestTrade[];
 }
 
@@ -613,10 +619,13 @@ export function runStrategyBacktest(params: {
   let inPos = false;
   let entryPrice = 0;
   let entryTime = 0;
+  let entryBarIdx = 0;
   let entryEquity = 1.0;
   let startIdx = -1;
+  let firstBaseClose = 0;
 
   const equityCurve: Array<{ time: number; value: number }> = [];
+  const buyHoldCurve: Array<{ time: number; value: number }> = [];
   const trades: BacktestTrade[] = [];
   let peak = 1.0;
   let maxDd = 0;
@@ -627,7 +636,10 @@ export function runStrategyBacktest(params: {
     if (!Number.isFinite(e) || !Number.isFinite(x)) {
       continue;
     }
-    if (startIdx < 0) startIdx = i;
+    if (startIdx < 0) {
+      startIdx = i;
+      firstBaseClose = candles[i].close;
+    }
 
     const px = candles[i].close;
     const isBuy = e > 0;
@@ -637,17 +649,26 @@ export function runStrategyBacktest(params: {
       inPos = true;
       entryPrice = px;
       entryTime = candles[i].time;
+      entryBarIdx = i;
       entryEquity = equity * feeFactor;
       equity = entryEquity;
     } else if (inPos && isSell && px > 0) {
       const closedEquity = entryEquity * (px / entryPrice) * feeFactor;
       const tradeRetPct = ((closedEquity - entryEquity / feeFactor) / (entryEquity / feeFactor)) * 100;
+      const holdingBars = Math.max(1, i - entryBarIdx);
+      const holdingDays =
+        candles[i].time > entryTime
+          ? Math.max(0.1, Number(((candles[i].time - entryTime) / 86400).toFixed(2)))
+          : holdingBars;
       trades.push({
         entryTime,
         exitTime: candles[i].time,
         entryPrice,
         exitPrice: px,
         returnPct: Number(tradeRetPct.toFixed(2)),
+        holdingBars,
+        holdingDays,
+        isOpen: false,
       });
       equity = closedEquity;
       inPos = false;
@@ -663,22 +684,37 @@ export function runStrategyBacktest(params: {
       time: candles[i].time,
       value: Number(((markEquity - 1) * 100).toFixed(2)),
     });
+    const bhPct =
+      firstBaseClose > 0 && px > 0 ? ((px - firstBaseClose) / firstBaseClose) * 100 : 0;
+    buyHoldCurve.push({
+      time: candles[i].time,
+      value: Number(bhPct.toFixed(2)),
+    });
   }
 
   if (startIdx < 0 || candles.length - startIdx < 2) {
     return { ok: false, error: 'Strategy warmup window exceeds available bars.' };
   }
 
-  const lastBar = candles[candles.length - 1];
+  const lastIdx = candles.length - 1;
+  const lastBar = candles[lastIdx];
   if (inPos && entryPrice > 0) {
     const mtmEquity = entryEquity * (lastBar.close / entryPrice);
     const openRetPct = ((mtmEquity - entryEquity / feeFactor) / (entryEquity / feeFactor)) * 100;
+    const holdingBars = Math.max(1, lastIdx - entryBarIdx);
+    const holdingDays =
+      lastBar.time > entryTime
+        ? Math.max(0.1, Number(((lastBar.time - entryTime) / 86400).toFixed(2)))
+        : holdingBars;
     trades.push({
       entryTime,
       exitTime: lastBar.time,
       entryPrice,
       exitPrice: lastBar.close,
       returnPct: Number(openRetPct.toFixed(2)),
+      holdingBars,
+      holdingDays,
+      isOpen: true,
     });
     equity = mtmEquity;
   }
@@ -696,6 +732,14 @@ export function runStrategyBacktest(params: {
   const grossLoss = Math.abs(losses.reduce((s, t) => s + t.returnPct, 0));
   const profitFactor =
     grossLoss > 0 ? Number((grossWin / grossLoss).toFixed(2)) : grossWin > 0 ? 99.9 : null;
+  const avgHoldingBars =
+    trades.length > 0
+      ? Number((trades.reduce((s, t) => s + t.holdingBars, 0) / trades.length).toFixed(1))
+      : 0;
+  const avgHoldingDays =
+    trades.length > 0
+      ? Number((trades.reduce((s, t) => s + t.holdingDays, 0) / trades.length).toFixed(1))
+      : 0;
 
   return {
     ok: true,
@@ -706,7 +750,116 @@ export function runStrategyBacktest(params: {
     winRatePct,
     tradeCount: trades.length,
     profitFactor,
+    avgHoldingBars,
+    avgHoldingDays,
     equityCurve,
+    buyHoldCurve,
     trades,
+  };
+}
+
+let cachedValidationCandles: CandlePoint[] | null = null;
+
+function getSyntheticValidationCandles(): CandlePoint[] {
+  if (cachedValidationCandles) return cachedValidationCandles;
+  const baseTime = 1700000000;
+  const rows: CandlePoint[] = [];
+  for (let i = 0; i < 64; i++) {
+    const close = 100 + Math.sin(i / 4) * 8 + i * 0.25;
+    rows.push({
+      time: baseTime + i * 86400,
+      open: close - 0.5,
+      high: close + 1.2,
+      low: close - 1.2,
+      close,
+      volume: 100000 + i * 1000,
+    });
+  }
+  cachedValidationCandles = rows;
+  return rows;
+}
+
+export function validateFormulaSyntax(formula: string): { ok: boolean; error?: string } {
+  const clean = formula.trim();
+  if (!clean) {
+    return { ok: false, error: 'Formula cannot be empty.' };
+  }
+  try {
+    evaluateFormulaRaw(clean, getSyntheticValidationCandles());
+    return { ok: true };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Invalid formula syntax.' };
+  }
+}
+
+export interface StockSignalScanResult {
+  signal: 'buy' | 'sell' | 'none';
+  barsAgo: number;
+  signalTime: number | null;
+  lastClose: number;
+  lastTime: number;
+  barCount: number;
+  lastChangePct: number;
+}
+
+export function scanStockSignals(
+  candles: CandlePoint[],
+  entryFormula: string,
+  exitFormula: string,
+  lookbackBars = 2
+): StockSignalScanResult {
+  if (!Array.isArray(candles) || candles.length < 10) {
+    throw new Error('At least 10 bars are required for strategy scan.');
+  }
+
+  const entrySig = evaluateFormulaRaw(entryFormula, candles);
+  const exitSig = evaluateFormulaRaw(exitFormula, candles);
+
+  const len = candles.length;
+  const lastBar = candles[len - 1];
+  const prevBar = len >= 2 ? candles[len - 2] : undefined;
+  const lastChangePct =
+    prevBar && prevBar.close > 0
+      ? Number((((lastBar.close - prevBar.close) / prevBar.close) * 100).toFixed(2))
+      : 0;
+
+  const minIdx = Math.max(0, len - Math.max(1, lookbackBars));
+  for (let i = len - 1; i >= minIdx; i--) {
+    const e = entrySig[i];
+    const x = exitSig[i];
+    const isBuy = Number.isFinite(e) && e > 0;
+    const isSell = Number.isFinite(x) && x > 0;
+    if (isBuy && !isSell) {
+      return {
+        signal: 'buy',
+        barsAgo: len - 1 - i,
+        signalTime: candles[i].time,
+        lastClose: lastBar.close,
+        lastTime: lastBar.time,
+        barCount: len,
+        lastChangePct,
+      };
+    }
+    if (isSell && !isBuy) {
+      return {
+        signal: 'sell',
+        barsAgo: len - 1 - i,
+        signalTime: candles[i].time,
+        lastClose: lastBar.close,
+        lastTime: lastBar.time,
+        barCount: len,
+        lastChangePct,
+      };
+    }
+  }
+
+  return {
+    signal: 'none',
+    barsAgo: -1,
+    signalTime: null,
+    lastClose: lastBar.close,
+    lastTime: lastBar.time,
+    barCount: len,
+    lastChangePct,
   };
 }

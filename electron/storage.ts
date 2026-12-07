@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   MAX_CUSTOM_API_PROFILES,
+  type AiCopilotConfigSummary,
   type AppSettings,
   type BrokerConnectionSummary,
   type CustomPriceLine,
@@ -37,6 +38,7 @@ const USER_DATA_FILES = [
   'window-state.json',
   'broker-connections.json',
   'custom-market-api.json',
+  'ai-copilot.json',
 ];
 
 export function getDefaultStoreDir(): string {
@@ -844,4 +846,90 @@ export function readCustomApiDecrypted(): {
     }
   }
   return { summary: toSummary(rec), apiKey };
+}
+
+// ============================================================================
+// AI COPILOT CONFIG (BYOK / Local Ollama — OS-Encrypted via safeStorage)
+// ============================================================================
+
+export interface StoredAiCopilotRecord extends AiCopilotConfigSummary {
+  encryptedApiKeyBase64?: string;
+}
+
+const AI_COPILOT_FILE = 'ai-copilot.json';
+
+export function getDefaultAiConfigSummary(): AiCopilotConfigSummary {
+  return {
+    enabled: false,
+    preset: 'ollama',
+    baseUrl: 'http://127.0.0.1:11434/v1',
+    model: 'qwen2.5:7b',
+    hasApiKey: false,
+    maskedApiKey: '',
+    temperature: 0.2,
+  };
+}
+
+function toAiSummary(rec: StoredAiCopilotRecord): AiCopilotConfigSummary {
+  const { encryptedApiKeyBase64, ...summary } = rec;
+  return {
+    ...getDefaultAiConfigSummary(),
+    ...summary,
+    hasApiKey: Boolean(encryptedApiKeyBase64 && summary.hasApiKey),
+    maskedApiKey: encryptedApiKeyBase64 ? summary.maskedApiKey : '',
+  };
+}
+
+export function readAiConfigRecord(): StoredAiCopilotRecord {
+  const defaults = getDefaultAiConfigSummary();
+  const parsed = readJsonFile<Partial<StoredAiCopilotRecord>>(AI_COPILOT_FILE, () => ({}));
+  return {
+    ...defaults,
+    ...parsed,
+    enabled: Boolean(parsed.enabled),
+    preset: parsed.preset || defaults.preset,
+    baseUrl: typeof parsed.baseUrl === 'string' && parsed.baseUrl.trim() ? parsed.baseUrl.trim() : defaults.baseUrl,
+    model: typeof parsed.model === 'string' && parsed.model.trim() ? parsed.model.trim() : defaults.model,
+    hasApiKey: Boolean(parsed.hasApiKey && parsed.encryptedApiKeyBase64),
+    maskedApiKey: parsed.maskedApiKey || '',
+    temperature:
+      typeof parsed.temperature === 'number' && Number.isFinite(parsed.temperature)
+        ? Math.max(0, Math.min(1, parsed.temperature))
+        : defaults.temperature,
+  };
+}
+
+export function readAiConfigSummary(): AiCopilotConfigSummary {
+  return toAiSummary(readAiConfigRecord());
+}
+
+export function readAiConfigDecrypted(): {
+  summary: AiCopilotConfigSummary;
+  apiKey: string;
+} {
+  const rec = readAiConfigRecord();
+  let apiKey = '';
+  if (rec.encryptedApiKeyBase64) {
+    try {
+      apiKey = decryptApiKeyString(rec.encryptedApiKeyBase64);
+    } catch {
+      apiKey = '';
+    }
+  }
+  return { summary: toAiSummary(rec), apiKey };
+}
+
+export function writeAiConfigRecord(record: StoredAiCopilotRecord): AiCopilotConfigSummary {
+  const defaults = getDefaultAiConfigSummary();
+  const cleanRecord: StoredAiCopilotRecord = {
+    ...defaults,
+    ...record,
+    enabled: Boolean(record.enabled),
+    baseUrl: record.baseUrl.trim(),
+    model: record.model.trim(),
+    hasApiKey: Boolean(record.hasApiKey && record.encryptedApiKeyBase64),
+    maskedApiKey: record.encryptedApiKeyBase64 ? record.maskedApiKey : '',
+  };
+  writeJsonFile(AI_COPILOT_FILE, cleanRecord);
+  return toAiSummary(cleanRecord);
 }

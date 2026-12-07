@@ -2,8 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type {
   AppSettings,
+  CachedCandlesBatchItem,
   HistoryCacheStats,
   MarketDataProviderId,
+  PriceAdjustmentType,
   StockChartResponse,
   Timeframe,
 } from '../shared/types';
@@ -22,7 +24,7 @@ interface CacheMetaFile {
 interface StoredChartCacheEntry {
   schemaVersion?: number;
   provider?: MarketDataProviderId;
-  adjustment?: 'qfq' | 'adjusted' | 'raw';
+  adjustment?: PriceAdjustmentType;
   timezoneBasis?: 'exchange' | 'utc';
   savedAt: number;
   response: StockChartResponse;
@@ -148,8 +150,13 @@ export function readCachedChart(opts: {
       incrementSavedRequests(cacheDir);
     }
 
+    const response: StockChartResponse = {
+      ...entry.response,
+      adjustment: entry.response.adjustment ?? entry.adjustment,
+    };
+
     return {
-      response: entry.response,
+      response,
       cachedAt: entry.savedAt,
       stale: !isFresh,
     };
@@ -209,19 +216,27 @@ export function writeCachedChart(opts: {
 
   try {
     fs.mkdirSync(cacheDir, { recursive: true });
+    const historyProvider = opts.response.historyProvider ?? opts.response.provider;
+    const resolvedAdjustment: PriceAdjustmentType =
+      opts.response.adjustment ??
+      (isIntradayTimeframe(opts.timeframe)
+        ? 'raw'
+        : historyProvider === 'eastmoney' || historyProvider === 'tencent' || historyProvider === 'yahoo'
+        ? 'qfq'
+        : 'adjusted');
+
     const cleanResponse: StockChartResponse = {
       ...opts.response,
+      adjustment: resolvedAdjustment,
       fromCache: undefined,
       cachedAt: undefined,
       cacheStale: undefined,
       quote: { ...opts.response.quote, fromCache: undefined },
     };
-    const historyProvider = opts.response.historyProvider ?? opts.response.provider;
     const payload: StoredChartCacheEntry = {
       schemaVersion: 2,
       provider: historyProvider,
-      adjustment:
-        historyProvider === 'eastmoney' || historyProvider === 'tencent' ? 'qfq' : 'adjusted',
+      adjustment: resolvedAdjustment,
       timezoneBasis: 'exchange',
       savedAt: opts.nowMs ?? Date.now(),
       response: cleanResponse,
@@ -231,6 +246,104 @@ export function writeCachedChart(opts: {
   } catch {
     // ignore disk cache write failure
   }
+}
+
+const DAILY_TIMEFRAME_PRIORITY: Timeframe[] = ['1Y', '6M', '3M', 'YTD', '5Y', '1M', 'MAX'];
+
+export function readCachedCandlesBatch(
+  stockIds: string[],
+  preferredTimeframe: Timeframe,
+  baseDir?: string
+): Record<string, CachedCandlesBatchItem> {
+  const result: Record<string, CachedCandlesBatchItem> = {};
+  if (!Array.isArray(stockIds) || stockIds.length === 0) return result;
+
+  const cacheDir = getHistoryCacheDir(baseDir);
+  if (!fs.existsSync(cacheDir)) return result;
+
+  const sanitizedToId = new Map<string, string>();
+  for (const id of stockIds) {
+    if (typeof id === 'string' && id.trim()) {
+      sanitizedToId.set(sanitizeSegment(id.trim()), id.trim());
+    }
+  }
+  if (sanitizedToId.size === 0) return result;
+
+  const preferIntraday = isIntradayTimeframe(preferredTimeframe);
+  const candidates = new Map<
+    string,
+    { score: number; cachedAt: number; barCount: number; item: CachedCandlesBatchItem }
+  >();
+
+  let fileNames: string[];
+  try {
+    fileNames = fs.readdirSync(cacheDir);
+  } catch {
+    return result;
+  }
+
+  for (const name of fileNames) {
+    if (!name.endsWith('.json') || name === META_FILE_NAME) continue;
+    const stem = name.slice(0, -5);
+    const parts = stem.split('__');
+    if (parts.length !== 3) continue;
+    const [, stockSeg, tfSeg] = parts;
+    const originalId = sanitizedToId.get(stockSeg);
+    if (!originalId) continue;
+
+    const tf = tfSeg as Timeframe;
+    if (!preferIntraday && isIntradayTimeframe(tf)) continue;
+
+    try {
+      const fullPath = path.join(cacheDir, name);
+      const entry = JSON.parse(fs.readFileSync(fullPath, 'utf-8')) as Partial<StoredChartCacheEntry>;
+      const candles = entry?.response?.candles;
+      if (!Array.isArray(candles) || candles.length < 10) continue;
+
+      let score = 0;
+      if (tf === preferredTimeframe) {
+        score = 1000;
+      } else {
+        const idx = DAILY_TIMEFRAME_PRIORITY.indexOf(tf);
+        score = idx >= 0 ? 500 - idx * 20 : isIntradayTimeframe(tf) ? 50 : 200;
+      }
+
+      const cachedAt = typeof entry.savedAt === 'number' ? entry.savedAt : 0;
+      const barCount = candles.length;
+      const provider =
+        entry.response?.historyProvider ?? entry.response?.provider ?? entry.provider ?? 'yahoo';
+      const adjustment = entry.response?.adjustment ?? entry.adjustment;
+
+      const prev = candidates.get(originalId);
+      if (
+        !prev ||
+        score > prev.score ||
+        (score === prev.score && cachedAt > prev.cachedAt) ||
+        (score === prev.score && cachedAt === prev.cachedAt && barCount > prev.barCount)
+      ) {
+        candidates.set(originalId, {
+          score,
+          cachedAt,
+          barCount,
+          item: {
+            stockId: originalId,
+            timeframe: tf,
+            provider,
+            adjustment,
+            cachedAt,
+            candles,
+          },
+        });
+      }
+    } catch {
+      // skip malformed cache file
+    }
+  }
+
+  for (const [id, best] of candidates.entries()) {
+    result[id] = best.item;
+  }
+  return result;
 }
 
 export function getHistoryCacheStats(enabled: boolean, baseDir?: string): HistoryCacheStats {

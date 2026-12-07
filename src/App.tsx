@@ -16,6 +16,7 @@ import type {
   LanguageCode,
   MarketDataProviderId,
   PortfolioCurrency,
+  PriceAdjustmentType,
   PriceAlert,
   ResolvedAppearance,
   SplitPaneConfig,
@@ -29,6 +30,11 @@ import type {
   WatchlistGroup,
   WorkspaceViewMode,
 } from '../shared/types';
+import {
+  evaluatePriceAlert,
+  formatAlertConditionSummary,
+  isAlertArmed,
+} from '../shared/alertUtils';
 import { normalizeBrokerSymbol } from '../shared/symbolNormalizer';
 import { getTranslations } from './i18n/extra';
 import { formatPrice, mergeQuotesPreservingSparkline } from './utils/format';
@@ -39,7 +45,11 @@ import {
   makePositionKey,
   normalizeAccountName,
 } from './utils/portfolioAnalytics';
-import { evaluateFormulaSeries, type CustomFormulaOverlay } from './utils/customScript';
+import {
+  evaluateFormulaSeries,
+  type BacktestTrade,
+  type CustomFormulaOverlay,
+} from './utils/customScript';
 import {
   INLINE_SIDEBAR_BREAKPOINT,
   clampSidebarRatio,
@@ -186,14 +196,17 @@ export const App: React.FC = () => {
   const [storageInfo, setStorageInfo] = useState<StorageLocationInfo | null>(null);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({
     stage: 'idle',
-    currentVersion: '1.3.0',
+    currentVersion: '1.4.0',
   });
   const [activeCustomFormula, setActiveCustomFormula] = useState<string | null>(null);
+  const [backtestTrades, setBacktestTrades] = useState<BacktestTrade[]>([]);
+  const [showSignalsOnChart, setShowSignalsOnChart] = useState(true);
   const [chartCacheMeta, setChartCacheMeta] = useState<{
     fromCache: boolean;
     cacheStale: boolean;
     historyProvider?: MarketDataProviderId;
     hybridMerged?: boolean;
+    adjustment?: PriceAdjustmentType;
   }>({
     fromCache: false,
     cacheStale: false,
@@ -578,23 +591,20 @@ export const App: React.FC = () => {
     (quoteMap: Record<string, StockQuote>) => {
       setAlerts((prev) => {
         let changed = false;
+        const nowMs = Date.now();
         const next = prev.map((al) => {
-          if (!al.enabled || al.triggered) return al;
           const q = quoteMap[al.stockId];
-          if (!q || !Number.isFinite(q.price)) return al;
-          const hit =
-            (al.condition === 'above' && q.price >= al.targetPrice) ||
-            (al.condition === 'below' && q.price <= al.targetPrice);
-          if (hit) {
+          const res = evaluatePriceAlert(al, q, nowMs);
+          if (res.hit && q) {
             changed = true;
-            const condSym = al.condition === 'above' ? '≥' : '≤';
-            const body = `${al.symbol} ${formatPrice(q.price, q.currency)} (${condSym} ${formatPrice(
-              al.targetPrice,
-              al.currency
-            )})`;
+            const condSummary = formatAlertConditionSummary(al, (v) => formatPrice(v, al.currency));
+            const pctStr = Number.isFinite(q.changePercent)
+              ? ` ${q.changePercent >= 0 ? '+' : ''}${q.changePercent.toFixed(2)}%`
+              : '';
+            const body = `${al.symbol} ${formatPrice(q.price, q.currency)}${pctStr} (${condSummary})`;
             api.notifyDesktop(t.alertHitTitle, body).catch(() => {});
             showToast(`${t.alertHitTitle}: ${body}`);
-            return { ...al, triggered: true, triggeredAt: Date.now() };
+            return res.updatedAlert;
           }
           return al;
         });
@@ -631,6 +641,7 @@ export const App: React.FC = () => {
           cacheStale: Boolean(res.cacheStale),
           historyProvider: res.historyProvider,
           hybridMerged: Boolean(res.hybridMerged),
+          adjustment: res.adjustment,
         });
         setChartError(null);
         setWatchlistQuotes((prev) =>
@@ -966,7 +977,15 @@ export const App: React.FC = () => {
   const handleRearmAlert = useCallback((id: string) => {
     setAlerts((prev) => {
       const next = prev.map((a) =>
-        a.id === id ? { ...a, triggered: false, enabled: true, triggeredAt: undefined } : a
+        a.id === id
+          ? {
+              ...a,
+              triggered: false,
+              enabled: true,
+              triggeredAt: undefined,
+              lastTriggeredDate: undefined,
+            }
+          : a
       );
       api.saveAlerts(next).catch(() => {});
       return next;
@@ -1335,12 +1354,12 @@ export const App: React.FC = () => {
   );
 
   const activeAlertsForStock = useMemo(
-    () => alerts.filter((a) => a.stockId === selectedStock.id && a.enabled && !a.triggered),
+    () => alerts.filter((a) => a.stockId === selectedStock.id && isAlertArmed(a)),
     [alerts, selectedStock.id]
   );
 
   const activeAlertsCount = useMemo(
-    () => alerts.filter((a) => a.enabled && !a.triggered).length,
+    () => alerts.filter((a) => isAlertArmed(a)).length,
     [alerts]
   );
 
@@ -1564,6 +1583,7 @@ export const App: React.FC = () => {
             theme={settings.theme}
             accentPreset={settings.accentPreset || 'auto'}
             resolvedMode={resolvedMode}
+            language={settings.language}
             selectedStock={selectedStock}
             journal={journal}
             containerWidth={layout.mainWidthPx}
@@ -1574,6 +1594,8 @@ export const App: React.FC = () => {
             onAddJournalEntry={handleAddJournalEntry}
             onDeleteJournalEntry={handleDeleteJournalEntry}
             onOpenBrokerSync={() => setBrokerSyncOpen(true)}
+            onOpenSettings={() => setSettingsOpen(true)}
+            onToast={showToast}
             onSelectStock={handleSelectStock}
             onBackToChart={() => setViewMode('chart')}
           />
@@ -1603,6 +1625,8 @@ export const App: React.FC = () => {
                 cacheStale={chartCacheMeta.cacheStale}
                 historyProvider={chartCacheMeta.historyProvider}
                 hybridMerged={chartCacheMeta.hybridMerged}
+                adjustment={chartCacheMeta.adjustment}
+                isIntraday={isIntraday}
                 position={selectedStockPosition}
                 stockAlertsCount={activeAlertsForStock.length}
                 isFavorite={favoriteIds.has(selectedStock.id)}
@@ -1662,6 +1686,7 @@ export const App: React.FC = () => {
                 position={selectedStockPosition}
                 activeAlerts={activeAlertsForStock}
                 customOverlay={customOverlay}
+                backtestTrades={showSignalsOnChart ? backtestTrades : []}
                 containerWidth={layout.effectiveChartWidthPx}
                 compactVertical={layout.isShortViewport}
               />
@@ -1703,12 +1728,19 @@ export const App: React.FC = () => {
                         language={settings.language}
                         showPivotsOnChart={showPivots}
                         activeCustomFormula={activeCustomFormula}
+                        favorites={favorites}
+                        showSignalsOnChart={showSignalsOnChart}
                         colorScheme={settings.colorScheme}
                         resolvedMode={resolvedMode}
                         t={t}
                         onTogglePivots={() => setShowPivots((v) => !v)}
                         onApplyCustomOverlay={setActiveCustomFormula}
+                        onBacktestTradesChange={setBacktestTrades}
+                        onToggleSignalsOnChart={setShowSignalsOnChart}
+                        onSelectStock={handleSelectStock}
                         onOpenNews={() => setRightPanel('news')}
+                        onOpenSettings={() => setSettingsOpen(true)}
+                        onToast={showToast}
                         onClose={() => setRightPanel('none')}
                       />
                     )}
