@@ -125,7 +125,7 @@ export function buildPortfolioMarkdownReport(input: PortfolioReportInput): strin
     }
   }
 
-  lines.push('', '---', '_Generated locally by LuminaStock v1.4.0 Analytics Engine._');
+  lines.push('', '---', '_Generated locally by LuminaStock v1.4.1 Analytics Engine._');
   return lines.join('\n');
 }
 
@@ -341,7 +341,7 @@ export function renderPortfolioSummaryCardPng(
 
   ctx.fillStyle = textMuted;
   ctx.font = '12px system-ui, -apple-system, sans-serif';
-  ctx.fillText('Generated locally by LuminaStock v1.4.0', 44, 772);
+  ctx.fillText('Generated locally by LuminaStock v1.4.1', 44, 772);
 
   return canvas.toDataURL('image/png');
 }

@@ -316,7 +316,7 @@ async function callOpenAiCompatibleChat(
 ): Promise<{ text: string; model: string }> {
   const runtime = resolveRuntimeConfig();
   if (!runtime.enabled) {
-    throw new Error('AI Copilot is disabled. Enable and configure it in Settings first.');
+    throw new Error('AI Assistant is disabled. Enable and configure it in Settings first.');
   }
 
   const controller = new AbortController();
