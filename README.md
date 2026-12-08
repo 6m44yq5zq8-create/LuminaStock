@@ -52,7 +52,7 @@ In v1.4.0:
 - **AI assistant (optional).** Connect any OpenAI-compatible API or a local Ollama. It can turn a plain-language idea into a Script Lab formula and write a short summary of a stock's indicators or your portfolio risk. Only indicators and weights are sent, never cash amounts or keys.
 - **Script Lab.** Backtest buy/sell points are drawn on the main chart. Results now include win rate, profit factor, trade count, average holding days and a Buy & Hold comparison curve. A watchlist scan checks your cached daily data for fresh signals.
 - **Crypto and commodities.** Quick presets and a category filter in search, and prices show up to 6 decimals for small-value coins. The chart header shows whether prices are forward-adjusted (QFQ), adjusted (ADJ) or raw.
-- **Alerts and export.** Price alerts can trigger on a daily % move, and can repeat daily (quiet after firing until the next day). Portfolio X-Ray exports to Markdown, CSV or a summary PNG.
+- **Alerts and export.** Price alerts can trigger on a daily % move, and can repeat daily (quiet after firing until the next day). The portfolio view exports to Markdown, CSV or a summary PNG.
 
 ---
 
@@ -67,7 +67,7 @@ In v1.4.0:
 - Bar replay: step candle by candle or auto-play at 1x / 2x / 4x with a practice account.
 - Script Lab: write your own formulas (for example `(EMA(C, 12) + EMA(C, 26)) / 2`), plot them on the chart, and backtest entry/exit rules. Formulas run in a small parser, not `eval`.
 
-### Portfolio X-Ray and broker import
+### Portfolio and broker import
 - Multiple accounts and currencies (USD, CNY, EUR, JPY, HKD, GBP), viewable together or one account at a time.
 - Compare returns with S&P 500, NASDAQ, SSE Composite, Hang Seng or Nikkei 225. Shows alpha, volatility, max drawdown and HHI concentration.
 - Allocation by holding, market or currency, a rebalancing calculator (equal weight or your own targets), a correlation matrix and a trade journal.
@@ -111,8 +111,8 @@ In v1.4.0:
 ### Split charts
 ![4-split workspace](docs/screenshots/08-quad-split-workspace.png)
 
-### Portfolio X-Ray and broker import
-![Portfolio X-Ray](docs/screenshots/09-portfolio-xray-analytics.png)
+### Portfolio and broker import
+![Portfolio overview](docs/screenshots/09-portfolio-xray-analytics.png)
 ![Broker import](docs/screenshots/10-broker-sync-importer.png)
 
 ### Replay, heatmap and multi-currency portfolio
@@ -191,7 +191,7 @@ git push origin v1.4.1
 ├── shared/              # Types and symbol normalizer shared by main and renderer
 ├── scripts/             # Electron bundler, lint checks, test runner, checksum generator
 ├── tests/               # Unit tests: financial math, statement parsing, backtests, security, source routing
-└── src/                 # React UI: charts, quant panel, Script Lab, Portfolio X-Ray, translations
+└── src/                 # React UI: charts, quant panel, Script Lab, portfolio view, translations
 ```
 
 ---

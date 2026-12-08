@@ -3,8 +3,8 @@
 ## v1.4.1 (2026-12-08)
 
 ### Plainer wording
-- The AI section in Settings is now titled "AI Assistant" in all 10 languages. The hint below the title reads "Use an API key or a local Ollama. Supports OpenAI-format APIs." (shortened in English, Simplified and Traditional Chinese).
-- README, the v1.4.0 changelog entry and in-app hints and titles were rewritten in plainer language (English, Simplified and Traditional Chinese).
+- The AI section in Settings is now titled "AI Assistant" in all 10 languages. The hint below the title reads "Use an API key or a local Ollama. Supports OpenAI-format APIs." across all 10 languages.
+- README, the v1.4.0 changelog entry, and in-app hints and titles (AI settings, formula generation, watchlist scan, custom API, portfolio, onboarding, Script Lab, and exported reports) were rewritten in plainer language across all 10 languages.
 - Report footer now reads "Generated locally by LuminaStock v1.4.1."
 
 ## v1.4.0 (2026-12-07)
@@ -12,14 +12,14 @@
 ### AI assistant, Script Lab upgrades, crypto and commodities, alert and report improvements
 - **AI assistant (optional)**: Settings now has an AI section for any OpenAI-compatible API or a local Ollama (`http://127.0.0.1:11434/v1`). The key is stored encrypted and redacted in logs. Remote addresses must use `https://`.
 - **Formula from a description**: Script Lab can turn a plain-language idea into entry/exit formulas. Every result is checked by `validateFormulaSyntax` before it is used, and then backtested.
-- **AI summaries**: The Quant panel and Portfolio X-Ray can ask the model for a short summary. Only indicator values, weights and risk figures are sent, never cash amounts or keys.
+- **AI summaries**: The Quant panel and portfolio view can ask the model for a short summary. Only indicator values, weights and risk figures are sent, never cash amounts or keys.
 - **Backtest markers**: Buy and sell points from a Script Lab backtest are drawn on the main chart, with a toggle to hide them.
 - **More backtest numbers**: Average holding days, open-position flag, and a Strategy vs Buy & Hold curve, next to the existing win rate, profit factor and trade count.
 - **Watchlist scan**: Runs the current entry/exit formulas over the cached daily data of every watchlist symbol and lists fresh buy/sell signals (`cache:readBatch`).
 - **Crypto and commodities**: Presets for `BTC-USD`, `ETH-USD`, `SOL-USD`, `GC=F`, `SI=F`, `CL=F`, an asset-class filter in the search list, correct Yahoo futures (`=F`) classification, and up to 6 decimals for low-priced coins.
 - **Price adjustment label**: The chart header shows QFQ, ADJ or RAW. Yahoo daily/weekly/monthly bars are forward-adjusted with `adjclose / close` to match Eastmoney and Tencent, and the adjustment type is saved in the disk cache.
 - **Alerts**: New conditions for a daily % rise or fall, quick 3% / 5% / 8% choices, and a daily repeat mode that stays quiet after firing and re-arms the next day. The window and the tray monitor share the same logic. % alerts are drawn as lines on the chart based on the previous close.
-- **Report export**: Portfolio X-Ray can export Markdown, CSV or a summary PNG. Amounts stay hidden when privacy mode is on.
+- **Report export**: The portfolio view can export Markdown, CSV or a summary PNG. Amounts stay hidden when privacy mode is on.
 - **Wording**: README and in-app text were rewritten in plainer language.
 
 ## v1.3.0 (2026-12-06)

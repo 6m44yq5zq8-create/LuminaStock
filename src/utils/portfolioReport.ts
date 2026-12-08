@@ -48,7 +48,7 @@ export function buildPortfolioMarkdownReport(input: PortfolioReportInput): strin
     `- **Account Scope**: ${scopeLabel}`,
     `- **Base Currency**: ${baseCurrency}`,
     `- **Curve Window / Benchmark**: ${input.curveRange} vs ${input.benchmarkLabel}`,
-    `- **Privacy Mask**: ${privacyMode ? 'Enabled (raw cash masked)' : 'Off'}`,
+    `- **Privacy Mask**: ${privacyMode ? 'On (amounts hidden)' : 'Off'}`,
     '',
     '## Key Metrics',
     '',
@@ -112,7 +112,7 @@ export function buildPortfolioMarkdownReport(input: PortfolioReportInput): strin
   }
 
   if (input.aiDiagnosis?.trim()) {
-    lines.push('', '## AI Portfolio Risk Diagnosis', '', input.aiDiagnosis.trim());
+    lines.push('', '## AI Portfolio Summary', '', input.aiDiagnosis.trim());
   }
 
   if (input.journal.length > 0) {
@@ -205,7 +205,7 @@ export function renderPortfolioSummaryCardPng(
   const dateStr = new Date(input.generatedAt ?? Date.now()).toISOString().slice(0, 10);
   ctx.fillStyle = textPrimary;
   ctx.font = 'bold 28px system-ui, -apple-system, sans-serif';
-  ctx.fillText('LuminaStock · Portfolio X-Ray Snapshot', 44, 60);
+  ctx.fillText('LuminaStock · Portfolio Summary', 44, 60);
 
   ctx.fillStyle = textMuted;
   ctx.font = '15px system-ui, -apple-system, sans-serif';
