@@ -2,7 +2,7 @@
   "name": "luminastock",
   "productName": "LuminaStock",
   "version": "1.4.1",
-  "description": "Desktop app for watching global stocks, crypto and commodities",
+  "description": "Global Stock Market Desktop App — Free Multi-Market Quotes, 11 Chart Styles, Watchlist & Multi-Language",
   "engines": {
     "node": ">=20.0.0"
   },
