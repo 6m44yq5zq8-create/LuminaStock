@@ -1651,7 +1651,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <ArrowUpCircle className="w-3.5 h-3.5 text-[var(--accent)]" />
             <span>{t.softwareUpdates}</span>
             <span className="font-num text-[10px] px-2 py-0.5 rounded-full glass-tile text-[var(--text-muted)]">
-              v{updateStatus?.currentVersion || '1.4.1'}
+              v{updateStatus?.currentVersion || '1.4.2'}
             </span>
             {updateStatus?.stage === 'up-to-date' && (
               <span className="text-[10px] font-medium text-emerald-500 animate-fade-scale">

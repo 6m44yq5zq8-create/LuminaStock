@@ -99,43 +99,33 @@ export const UPDATER_TRANSLATIONS: Record<LanguageCode, UpdaterTranslations> = {
     onboardingBack: 'Back',
     onboardingNext: 'Next',
     onboardingStart: 'Start Exploring',
-    onboardStep1Title: 'Global Search & Local Conventions',
+    onboardStep1Title: 'Search & Preferences',
     onboardStep1Desc:
-      'Press Ctrl+K anytime to look up US, HK, A-share, European, Japanese, or Korean tickers by symbol, name, or pinyin — or type ">" for the command palette. Pick your language and trend color convention:',
-    onboardHeroTitle: 'Live Quote Header & Quick Actions',
-    onboardHeroDesc:
-      'Track real-time pricing, valuation ratios, 52-week range, and personal P&L directly above the chart:',
-    onboardHeroClockTitle: 'Exchange Clock & Market Sessions',
-    onboardHeroClockDesc:
-      'Live DST-adjusted Open/Closed indicators alongside Open, High, Low, PE, PB, Turnover & Volume.',
-    onboardHeroAlertTitle: 'Price Alerts & Inline Position Tracking',
-    onboardHeroAlertDesc:
-      'Set above/below price triggers that continue running in the background tray, or log shares & avg cost to plot cost basis on-chart.',
-    onboardHeroFavTitle: 'One-Click Watchlist Pinning (Ctrl+D)',
-    onboardHeroFavDesc:
-      'Star any symbol to sync it into your sidebar watchlist, mini-widget, and background quote monitor.',
-    onboardStep2Title: 'Chart Styles, Quant Engine & Split View',
-    onboardStep2Desc:
-      'Every analysis module computes locally with zero API keys required:',
-    onboardFeatChartsTitle: '11 Chart Types, Overlays & Quant Consensus',
-    onboardFeatChartsDesc:
-      'Switch Candlestick, Heikin-Ashi, Hollow or HLC bars; add MA/EMA/BOLL/VWAP, MACD/RSI/KDJ, or open Quant Analysis for 8-signal scores & 1-click Pivot S/R.',
-    onboardFeatSplitTitle: 'Free 2-Split & 4-Grid Interactive Workspace',
-    onboardFeatSplitDesc:
-      'Monitor multiple tickers or timeframes simultaneously and overlay up to 3 symbols on a normalized % comparison curve.',
-    onboardFeatReplayTitle: 'Historical Bar Replay & Persistent Drawings',
-    onboardFeatReplayDesc:
-      'Scrub back in history at 1x–4x speed with a $100k paper simulator, plot horizontal S/R levels, or export PNG/CSV snapshots.',
-    onboardStep3Title: 'Watchlist, Portfolio X-Ray & Broker Sync',
+      'Press Ctrl+K to search stocks or type ">" for commands. Pick language and price colors:',
+    onboardHeroTitle: 'Quote Header & Actions',
+    onboardHeroDesc: 'Live price, market status, valuation ratios and your P&L sit above the chart:',
+    onboardHeroClockTitle: 'Market Clock & Ratios',
+    onboardHeroClockDesc: 'Shows open/closed status with OHLC, P/E, P/B, 52W range and volume.',
+    onboardHeroAlertTitle: 'Alerts & Cost Line',
+    onboardHeroAlertDesc: 'Set price or % alerts in the tray, or enter shares and cost to draw your cost line.',
+    onboardHeroFavTitle: 'Add to Watchlist (Ctrl+D)',
+    onboardHeroFavDesc: 'Starred symbols sync to the sidebar watchlist and mini-widget.',
+    onboardStep2Title: 'Charts, Quant & Split View',
+    onboardStep2Desc: 'No API key required — charts and indicators run locally on your device:',
+    onboardFeatChartsTitle: '11 Chart Types & Indicators',
+    onboardFeatChartsDesc: 'Candles, Heikin-Ashi, MA/BOLL/MACD/KDJ, 8-signal score and pivot lines.',
+    onboardFeatSplitTitle: '2-Split & 4-Grid View',
+    onboardFeatSplitDesc: 'Watch multiple symbols at once or overlay up to 3 in % mode.',
+    onboardFeatReplayTitle: 'Bar Replay & Drawings',
+    onboardFeatReplayDesc: 'Replay bars at 1x–4x, draw horizontal levels, or export PNG/CSV.',
+    onboardStep3Title: 'Watchlist, Heatmap & Portfolio',
     onboardStep3Desc:
-      'Organize custom groups or switch between Overview Grid, Market Heatmap, and Portfolio X-Ray from these header icons (Ctrl+B toggles the sidebar):',
-    onboardPortfolioCardDesc:
-      'Benchmark Alpha · Volatility · Max Drawdown · HHI · Rebalancer · Matrix',
-    onboardBrokerCardDesc:
-      'UTF-8 / GB18030 CSV, XLS & Clipboard · Encrypted IBKR Flex / Alpaca / MiniQMT',
-    onboardStep4Title: 'Desktop Companion, Storage & Appearance',
+      'Switch between card overview, heatmap and portfolio analysis above (Ctrl+B hides sidebar):',
+    onboardPortfolioCardDesc: 'Alpha · Volatility · Drawdown · HHI · Rebalance',
+    onboardBrokerCardDesc: 'CSV / XLS import · Read-only IBKR Flex / Alpaca / MiniQMT',
+    onboardStep4Title: 'Tools, Storage & Theme',
     onboardStep4Desc:
-      'Toggle privacy masking (••••••), open the floating mini-widget (Alt+Shift+M), jump windows with Alt+Shift+S, check software updates, or relocate your local data folder below:',
+      'Hide amounts, open mini-widget (Alt+Shift+M), hide window (Alt+Shift+S) or change data folder:',
   },
   'zh-CN': {
     softwareUpdates: '软件更新',
@@ -172,43 +162,30 @@ export const UPDATER_TRANSLATIONS: Record<LanguageCode, UpdaterTranslations> = {
     onboardingBack: '上一步',
     onboardingNext: '下一步',
     onboardingStart: '开始使用',
-    onboardStep1Title: '全球聚合搜索与看盘偏好',
-    onboardStep1Desc:
-      '随时按 Ctrl+K 用代码、公司名或拼音搜索美股、港股、A 股、欧日韩台股票，输入「>」即可调出命令面板。先设定您的界面语言与涨跌颜色习惯：',
-    onboardHeroTitle: '实时行情头栏与快捷操作',
-    onboardHeroDesc:
-      '盘口核心指标、交易时段状态与个人持仓成本全部集中在这里，无需切出图表页面：',
-    onboardHeroClockTitle: '多市场实时交易时钟与盘口估值',
-    onboardHeroClockDesc:
-      '自动按夏令时展示开盘/休市状态，同步汇总开高低收、市盈率、市净率、换手率、52 周高低区间与成交额。',
-    onboardHeroAlertTitle: '到价提醒与图表成本基准线',
-    onboardHeroAlertDesc:
-      '支持设 ≥ / ≤ 预警条件在后台托盘静默守候；点击「持仓」记录股数与成本价，将在主图直接画出成本线并显示浮盈。',
-    onboardHeroFavTitle: '一键加入自选列表 (Ctrl+D)',
-    onboardHeroFavDesc:
-      '标星收藏后立即进入左侧自选区，同步支持后台报价刷新与桌面悬浮小组件轮播。',
-    onboardStep2Title: '11 种图线、量化引擎与分屏工坊',
-    onboardStep2Desc:
-      '免配置任何 API Key，所有图表绘制与指标计算均在本地实时运行：',
-    onboardFeatChartsTitle: '11 种主图样式与多维技术指标',
-    onboardFeatChartsDesc:
-      '自由切换实体/空心 K 线、平均 K 线、面积线等；支持 MA/EMA/BOLL/VWAP、MACD/RSI/KDJ 副图及量化共识仪表与一键 Pivot 支撑阻力线。',
-    onboardFeatSplitTitle: '双窗 / 四窗分屏与 % 归一化叠加',
-    onboardFeatSplitDesc:
-      '免费开启 2 分屏或 2×2 四窗联动盯盘，并可叠加最多 3 只对比标的在同一收益率坐标轴下比较强弱。',
-    onboardFeatReplayTitle: 'K 线历史回放、模拟交易与画线导出',
-    onboardFeatReplayDesc:
-      '支持 1x–4x 倍速或逐根步进盲测历史行情（内置 $100k 模拟账户），点击图面保存水平参考线，一键导出 PNG 图片或 Excel CSV。',
-    onboardStep3Title: '自选分组、热力图与组合透视',
-    onboardStep3Desc:
-      '通过上方图标建立分组或一键切换到「多股卡片总览」「全球热力矩阵」与「Portfolio X-Ray 组合透视」（Ctrl+B 可收折侧边栏）：',
-    onboardPortfolioCardDesc:
-      '跨市场基准 Alpha · 年化波动率 · 最大回撤 · HHI 风险 · 再平衡 · 相关性矩阵',
-    onboardBrokerCardDesc:
-      'CSV/TSV/XLS 与剪贴板直接解析 · 本地加密 IBKR Flex / Alpaca / MiniQMT 只读接口',
-    onboardStep4Title: '桌面伴侣工具、本地存储与外观设置',
-    onboardStep4Desc:
-      '支持隐私脱敏模式、呼出置顶透明小组件 (Alt+Shift+M)、老板键秒隐藏 (Alt+Shift+S)、版本检查，并可随时更换用户资料本地保存文件夹：',
+    onboardStep1Title: '全市场搜索与偏好',
+    onboardStep1Desc: '按 Ctrl+K 搜股票，输「>」开命令面板，先选好语言和涨跌颜色：',
+    onboardHeroTitle: '行情头栏与快捷操作',
+    onboardHeroDesc: '价格、开休市状态、持仓盈亏和自选操作都在图表上方：',
+    onboardHeroClockTitle: '开休市与盘口指标',
+    onboardHeroClockDesc: '显示开闭市状态，以及高开低收、市盈率、换手率和 52 周区间。',
+    onboardHeroAlertTitle: '价格预警与成本线',
+    onboardHeroAlertDesc: '设置到价或涨跌幅提醒，填好持仓后主图会画出成本线。',
+    onboardHeroFavTitle: '加入自选 (Ctrl+D)',
+    onboardHeroFavDesc: '收藏后进入左侧自选栏，并同步到桌面悬浮小窗。',
+    onboardStep2Title: '图表、量化与分屏',
+    onboardStep2Desc: '无需 API Key，图表、指标与回测都在本地计算：',
+    onboardFeatChartsTitle: '多种图线与技术指标',
+    onboardFeatChartsDesc: '11 种图表、常见主副图指标，带指标评分与支撑阻力位。',
+    onboardFeatSplitTitle: '多窗分屏与走势对比',
+    onboardFeatSplitDesc: '支持双图、四图同屏，可叠加最多 3 只股票对比涨跌幅。',
+    onboardFeatReplayTitle: 'K 线回放与画线导出',
+    onboardFeatReplayDesc: '支持 1x–4x 回放、保存水平参考线，以及导出 PNG/CSV。',
+    onboardStep3Title: '自选、热力图与持仓分析',
+    onboardStep3Desc: '用上方图标切换概览、热力图和持仓分析，Ctrl+B 收起侧栏：',
+    onboardPortfolioCardDesc: '基准对比 Alpha · 波动率 · 回撤 · 集中度 · 再平衡',
+    onboardBrokerCardDesc: '导入 CSV / XLS · 券商只读同步',
+    onboardStep4Title: '桌面工具、存储与外观',
+    onboardStep4Desc: '支持隐去金额、悬浮小窗 (Alt+Shift+M)、隐藏 (Alt+Shift+S) 及改存储目录：',
   },
   'zh-TW': {
     softwareUpdates: '軟體更新',
@@ -245,40 +222,30 @@ export const UPDATER_TRANSLATIONS: Record<LanguageCode, UpdaterTranslations> = {
     onboardingBack: '上一步',
     onboardingNext: '下一步',
     onboardingStart: '開始使用',
-    onboardStep1Title: '全球聚合搜尋與看盤習慣',
-    onboardStep1Desc:
-      '隨時按 Ctrl+K 搜尋美、港、台、A 股與歐日市場（輸入 > 開啟指令面板）。先選定您的介面語言與漲跌顏色：',
-    onboardHeroTitle: '即時報價資訊列與快捷操作',
-    onboardHeroDesc:
-      '完整集中最新價格、市場時段時鐘、估值數據與個人持股盈虧摘要：',
-    onboardHeroClockTitle: '跨市場即時開收盤時鐘與估值',
-    onboardHeroClockDesc:
-      '依據日光節約時間顯示開休市狀態，並呈現開高收低、本益比、股價淨值比、週轉率與 52 週區間。',
-    onboardHeroAlertTitle: '到價預警與成本基準線',
-    onboardHeroAlertDesc:
-      '支援於背景系統匣持續監控價格觸發，記錄持股股數與成本後自動在圖表繪製成本線。',
-    onboardHeroFavTitle: '一鍵加入自選追蹤 (Ctrl+D)',
-    onboardHeroFavDesc:
-      '加入星號收藏後同步顯示於左側自選清單與桌面懸浮小工具。',
-    onboardStep2Title: '11 種圖線、量化引擎與多窗分屏',
-    onboardStep2Desc: '免任何 API Key 即刻運行本機專業分析工具：',
-    onboardFeatChartsTitle: '11 種主圖與多維技術指標',
-    onboardFeatChartsDesc:
-      '自由切換實體/空心 K 線、平均 K 線、階梯與面積圖；搭配 MA/BOLL/MACD/KDJ 與一鍵 Pivot 支撐壓力線。',
-    onboardFeatSplitTitle: '雙窗 / 四窗即時同屏',
-    onboardFeatSplitDesc: '同時比較多檔標的或不同時間週期走勢，並可進行百分比基準疊加對比。',
-    onboardFeatReplayTitle: 'K 線歷史回放與模擬交易',
-    onboardFeatReplayDesc: '逐根步進回測歷史 K 線、自由繪製水平參考線或匯出 PNG/CSV。',
-    onboardStep3Title: '自選分組、熱力圖與組合透視',
-    onboardStep3Desc:
-      '透過這些視圖圖示管理自選分組、切換市場熱力矩陣與「Portfolio X-Ray 投資組合透視」（Ctrl+B 收合側邊欄）：',
-    onboardPortfolioCardDesc:
-      '基準對比 Alpha · 年化波動率 · 最大回撤 · HHI · 再平衡 · 相關性矩陣',
-    onboardBrokerCardDesc:
-      'UTF-8 / GB18030 CSV 與 XLS 匯入 · 加密儲存 IBKR Flex / Alpaca 唯讀同步',
-    onboardStep4Title: '桌面小工具、本機目錄與外觀設定',
-    onboardStep4Desc:
-      '可開啟金額遮罩隱私模式、Alt+Shift+M 呼出懸浮條、Alt+Shift+S 老闆鍵秒隱藏，並可在下方變更本機資料夾：',
+    onboardStep1Title: '全市場搜尋與偏好',
+    onboardStep1Desc: '按 Ctrl+K 搜股票，輸入「>」開指令面板，先選語言與漲跌顏色：',
+    onboardHeroTitle: '行情標頭與快捷操作',
+    onboardHeroDesc: '價格、開休市狀態、持倉損益與自選操作都在圖表上方：',
+    onboardHeroClockTitle: '開休市與盤口指標',
+    onboardHeroClockDesc: '顯示開休市狀態，以及開高收低、本益比、週轉率與 52 週區間。',
+    onboardHeroAlertTitle: '價格預警與成本線',
+    onboardHeroAlertDesc: '設定到價或漲跌幅提醒，填寫持倉後主圖會畫出成本線。',
+    onboardHeroFavTitle: '加入自選 (Ctrl+D)',
+    onboardHeroFavDesc: '收藏後顯示於左側自選欄，並同步到懸浮小工具。',
+    onboardStep2Title: '圖表、量化與分割視窗',
+    onboardStep2Desc: '免 API Key，圖表、指標與回測都在本機計算：',
+    onboardFeatChartsTitle: '多種圖線與技術指標',
+    onboardFeatChartsDesc: '11 種圖表、常見主副圖指標，含指標評分與支撐壓力線。',
+    onboardFeatSplitTitle: '多窗分割與走勢對比',
+    onboardFeatSplitDesc: '支援雙窗、四窗同屏，可疊加最多 3 檔比較漲跌幅。',
+    onboardFeatReplayTitle: 'K 線回放與畫線匯出',
+    onboardFeatReplayDesc: '支援 1x–4x 回放、儲存水平參考線，以及匯出 PNG/CSV。',
+    onboardStep3Title: '自選、熱力圖與持倉分析',
+    onboardStep3Desc: '用上方圖示切換概覽、熱力圖與持倉分析，Ctrl+B 收合側欄：',
+    onboardPortfolioCardDesc: '基準 Alpha · 波動率 · 回撤 · 集中度 · 再平衡',
+    onboardBrokerCardDesc: '匯入 CSV / XLS · 券商唯讀同步',
+    onboardStep4Title: '桌面工具、儲存與外觀',
+    onboardStep4Desc: '支援隱藏金額、懸浮條 (Alt+Shift+M)、隱藏 (Alt+Shift+S) 及改儲存目錄：',
   },
   ja: {
     softwareUpdates: 'ソフトウェアアップデート',
@@ -316,11 +283,9 @@ export const UPDATER_TRANSLATIONS: Record<LanguageCode, UpdaterTranslations> = {
     onboardingNext: '次へ',
     onboardingStart: 'はじめる',
     onboardStep1Title: 'グローバル検索と表示設定',
-    onboardStep1Desc:
-      'Ctrl+K でいつでも米国・日本・香港・中国・欧州株を検索（">" でコマンドパレット）。言語と騰落カラーを設定してください：',
+    onboardStep1Desc: 'Ctrl+K で銘柄検索、">" でコマンド一覧を表示します。言語とカラーを設定：',
     onboardHeroTitle: 'リアルタイム相場ヘッダーと操作',
-    onboardHeroDesc:
-      '現在値、市場取引時間、主要指標、保有損益を一か所で素早く確認できます：',
+    onboardHeroDesc: '現在値、市場ステータス、指標、保有損益がチャート上部にまとまっています：',
     onboardHeroClockTitle: '取引所時計とバリュエーション指標',
     onboardHeroClockDesc:
       'サマータイム対応の開場・閉場ステータスと四本値・PER・PBR・出来高を表示します。',
@@ -331,7 +296,7 @@ export const UPDATER_TRANSLATIONS: Record<LanguageCode, UpdaterTranslations> = {
     onboardHeroFavDesc:
       'お気に入り登録した銘柄は左側のウォッチリストやミニウィジェットと自動同期します。',
     onboardStep2Title: '11種類のチャート・定量分析・マルチ画面',
-    onboardStep2Desc: 'API キー不要ですべてローカルで瞬時に計算されます：',
+    onboardStep2Desc: 'API キー不要。チャートや指標はすべてローカルで計算されます：',
     onboardFeatChartsTitle: '11種のチャートと定量コンセンサス',
     onboardFeatChartsDesc:
       '平均足やロウソク足、MA/BOLL/MACD/KDJ、ワンクリックでのピボットライン描画に対応。',
@@ -340,15 +305,13 @@ export const UPDATER_TRANSLATIONS: Record<LanguageCode, UpdaterTranslations> = {
     onboardFeatReplayTitle: 'バーリプレイと水平線保存',
     onboardFeatReplayDesc: '過去チャートの倍速再生やデモ売買、PNG/CSV エクスポートが可能です。',
     onboardStep3Title: 'ウォッチリスト・ポートフォリオ分析・連携',
-    onboardStep3Desc:
-      'リスト管理に加え、ヒートマップや Portfolio X-Ray 分析画面へここからワンクリックで切替（Ctrl+B でサイドバー開閉）：',
+    onboardStep3Desc: '上のアイコンで一覧・ヒートマップ・ポートフォリオ分析を切替（Ctrl+B でサイドバー開閉）：',
     onboardPortfolioCardDesc:
       'ベンチマーク Alpha · ボラティリティ · 最大ドローダウン · HHI · 相関行列',
     onboardBrokerCardDesc:
       'UTF-8 / GB18030 CSV・XLS インポート · IBKR Flex / Alpaca 読み取り専用同期',
     onboardStep4Title: 'デスクトップ常駐・保存先フォルダ・外観',
-    onboardStep4Desc:
-      '金額マスク表示、Alt+Shift+M のミニウィジェット、Alt+Shift+S ボスキーを搭載。下の保存先や外観も変更できます：',
+    onboardStep4Desc: '金額非表示、ミニ窓 (Alt+Shift+M)、非表示 (Alt+Shift+S)、保存先の変更ができます：',
   },
   ko: {
     softwareUpdates: '소프트웨어 업데이트',
@@ -386,11 +349,9 @@ export const UPDATER_TRANSLATIONS: Record<LanguageCode, UpdaterTranslations> = {
     onboardingNext: '다음',
     onboardingStart: '시작하기',
     onboardStep1Title: '글로벌 검색 및 표시 설정',
-    onboardStep1Desc:
-      'Ctrl+K 로 언제든 미국·한국·홍콩·중국·일본·유럽 종목을 검색하고 ">" 로 명령 팔레트를 여세요. 언어와 등락 색상을 선택하세요:',
+    onboardStep1Desc: 'Ctrl+K 로 종목을 검색하고 ">" 로 명령을 엽니다. 언어와 등락 색상을 선택하세요:',
     onboardHeroTitle: '실시간 시세 헤더 및 빠른 실행',
-    onboardHeroDesc:
-      '현재가, 시장 개장 시간, 주요 가치지표 및 보유 손익을 차트 위에서 바로 확인합니다:',
+    onboardHeroDesc: '현재가, 개장 상태, 주요 지표와 보유 손익이 차트 위에 표시됩니다:',
     onboardHeroClockTitle: '거래소 시간 및 시가·PER·거래대금',
     onboardHeroClockDesc:
       '서머타임이 반영된 개장/장마감 배지와 함께 52주 범위, PER, PBR, 회전율을 한눈에 제공합니다.',
@@ -401,7 +362,7 @@ export const UPDATER_TRANSLATIONS: Record<LanguageCode, UpdaterTranslations> = {
     onboardHeroFavDesc:
       '별 아이콘을 누르면 좌측 관심 목록과 플로팅 위젯에 즉시 동기화됩니다.',
     onboardStep2Title: '11가지 차트, 퀀트 분석 및 멀티 화면',
-    onboardStep2Desc: '별도 API 키 없이 모든 지표와 분석이 로컬에서 즉시 계산됩니다:',
+    onboardStep2Desc: 'API 키 없이 모든 차트와 지표가 로컬에서 계산됩니다:',
     onboardFeatChartsTitle: '11종 차트와 퀀트 컨센서스 패널',
     onboardFeatChartsDesc:
       '캔들·하이킨아시·영역형 차트, MA/BOLL/MACD/KDJ 지표, 원클릭 피벗 지지/저항선을 제공합니다.',
@@ -410,15 +371,13 @@ export const UPDATER_TRANSLATIONS: Record<LanguageCode, UpdaterTranslations> = {
     onboardFeatReplayTitle: '과거 캔들 리플레이 및 모의 투자',
     onboardFeatReplayDesc: '1x~4x 배속 재생과 가상 $100k 테스트, 수평선 저장 및 PNG/CSV 내보내기를 지원합니다.',
     onboardStep3Title: '관심 목록, 포트폴리오 X-Ray 및 가져오기',
-    onboardStep3Desc:
-      '그룹 정리, 히트맵 및 Portfolio X-Ray 분석 뷰로 바로 전환하세요 (Ctrl+B 로 사이드바 열기/닫기):',
+    onboardStep3Desc: '위 아이콘으로 카드 보기·히트맵·포트폴리오 분석을 전환합니다 (Ctrl+B 로 사이드바 토글):',
     onboardPortfolioCardDesc:
       '벤치마크 Alpha · 변동성 · 최대 낙폭 · HHI 위험 · 리밸런서 · 상관행렬',
     onboardBrokerCardDesc:
       'CSV/XLS & 클립보드 파싱 · 암호화된 IBKR Flex / Alpaca 읽기 전용 동기화',
     onboardStep4Title: '데스크톱 도우미, 로컬 폴더 및 테마',
-    onboardStep4Desc:
-      '금액 가림 모드, 미니 위젯(Alt+Shift+M), 보스 키(Alt+Shift+S), 트레이 알림 및 로컬 저장 폴더를 관리할 수 있습니다:',
+    onboardStep4Desc: '금액 숨김, 미니 위젯(Alt+Shift+M), 창 숨김(Alt+Shift+S), 저장 폴더 변경을 지원합니다:',
   },
   de: {
     softwareUpdates: 'Softwareupdate',
@@ -456,11 +415,9 @@ export const UPDATER_TRANSLATIONS: Record<LanguageCode, UpdaterTranslations> = {
     onboardingNext: 'Weiter',
     onboardingStart: 'Loslegen',
     onboardStep1Title: 'Globale Suche & Konventionen',
-    onboardStep1Desc:
-      'Drücken Sie Ctrl+K für globale Aktiensuchen oder tippen Sie ">" für Befehle. Wählen Sie Sprache und Kursfarben:',
+    onboardStep1Desc: 'Ctrl+K sucht Aktien, ">" öffnet Befehle. Sprache und Kursfarben wählen:',
     onboardHeroTitle: 'Live-Kursleiste & Schnellaktionen',
-    onboardHeroDesc:
-      'Aktueller Kurs, Handelszeiten, Bewertungskennzahlen und Ihr Positions-GuV auf einen Blick:',
+    onboardHeroDesc: 'Kurs, Börsenstatus, Kennzahlen und Ihr G/V stehen über dem Chart:',
     onboardHeroClockTitle: 'Börsenuhr & Kennzahlenband',
     onboardHeroClockDesc:
       'Live-Status (Offen/Geschlossen) inklusive Open/High/Low, KGV, KBV, 52W-Spanne und Volumen.',
@@ -471,7 +428,7 @@ export const UPDATER_TRANSLATIONS: Record<LanguageCode, UpdaterTranslations> = {
     onboardHeroFavDesc:
       'Mit einem Klick in Watchlist, Mini-Widget und Hintergrundüberwachung synchronisieren.',
     onboardStep2Title: '11 Charttypen, Quant-Engine & Split-Ansicht',
-    onboardStep2Desc: 'Alles läuft sofort lokal ohne API-Schlüssel:',
+    onboardStep2Desc: 'Kein API-Key nötig — Charts und Indikatoren laufen lokal:',
     onboardFeatChartsTitle: '11 Chartstile & Quant-Panel',
     onboardFeatChartsDesc:
       'Candlestick, Heikin-Ashi, MA/EMA/BOLL/VWAP, MACD/RSI/KDJ sowie 1-Klick-Pivot-Linien.',
@@ -481,14 +438,14 @@ export const UPDATER_TRANSLATIONS: Record<LanguageCode, UpdaterTranslations> = {
     onboardFeatReplayDesc: 'Kerzen in 1x–4x abspielen, Linien zeichnen und PNG/CSV exportieren.',
     onboardStep3Title: 'Watchlist, Portfolio X-Ray & Depotimport',
     onboardStep3Desc:
-      'Verwalten Sie Gruppen oder wechseln Sie zu Raster, Heatmap und Portfolio X-Ray (Ctrl+B klappt Seitenleiste):',
+      'Oben zwischen Übersicht, Heatmap und Portfolio-Analyse wechseln (Ctrl+B klappt Leiste):',
     onboardPortfolioCardDesc:
       'Benchmark-Alpha · Volatilität · Max Drawdown · HHI · Rebalancer · Korrelation',
     onboardBrokerCardDesc:
       'CSV/XLS & Zwischenablage · Verschlüsselte IBKR Flex / Alpaca / MiniQMT-Anbindung',
     onboardStep4Title: 'Desktop-Begleiter, Speicherort & Design',
     onboardStep4Desc:
-      'Privatmodus, schwebendes Mini-Widget (Alt+Shift+M), Boss-Key (Alt+Shift+S) sowie lokaler Speicherordner:',
+      'Beträge ausblenden, Mini-Widget (Alt+Shift+M), Fenster ausblenden (Alt+Shift+S), Speicherort ändern:',
   },
   fr: {
     softwareUpdates: 'Mise à jour',
@@ -526,11 +483,9 @@ export const UPDATER_TRANSLATIONS: Record<LanguageCode, UpdaterTranslations> = {
     onboardingNext: 'Suivant',
     onboardingStart: 'Commencer',
     onboardStep1Title: 'Recherche globale & préférences',
-    onboardStep1Desc:
-      'Appuyez sur Ctrl+K pour rechercher toute action mondiale ou tapez ">" pour les commandes. Choisissez langue et couleurs :',
+    onboardStep1Desc: 'Ctrl+K recherche un titre, ">" ouvre les commandes. Choisissez langue et couleurs :',
     onboardHeroTitle: 'En-tête en direct & raccourcis',
-    onboardHeroDesc:
-      'Consultez le cours en direct, l’heure du marché, les ratios clés et votre P&L :',
+    onboardHeroDesc: 'Cours, statut du marché, ratios et votre P&L apparaissent au-dessus du graphique :',
     onboardHeroClockTitle: 'Horloge boursière & bandeau de métriques',
     onboardHeroClockDesc:
       'Statut Ouvert/Fermé en direct avec Open/Haut/Bas, PER, PBR, volume et 52 semaines.',
@@ -541,7 +496,7 @@ export const UPDATER_TRANSLATIONS: Record<LanguageCode, UpdaterTranslations> = {
     onboardHeroFavDesc:
       'Épinglez un titre dans votre liste latérale et votre mini-widget flottant.',
     onboardStep2Title: '11 graphiques, Quant & Vue scindée',
-    onboardStep2Desc: 'Tout s’exécute localement sans clé API :',
+    onboardStep2Desc: 'Aucune clé API requise : graphiques et indicateurs tournent en local :',
     onboardFeatChartsTitle: '11 styles & moteur quantitatif',
     onboardFeatChartsDesc:
       'Chandeliers, Heikin-Ashi, MA/EMA/BOLL/VWAP, MACD/RSI/KDJ et points Pivot en un clic.',
@@ -551,14 +506,14 @@ export const UPDATER_TRANSLATIONS: Record<LanguageCode, UpdaterTranslations> = {
     onboardFeatReplayDesc: 'Rejouez les bougies (1x–4x), tracez des seuils et exportez en PNG/CSV.',
     onboardStep3Title: 'Liste, Portfolio X-Ray & import',
     onboardStep3Desc:
-      'Gérez vos groupes ou passez en Vue Grille, Carte Thermique et Portfolio X-Ray (Ctrl+B) :',
+      'Basculez entre grille, carte thermique et portefeuille via ces icônes (Ctrl+B masque la liste) :',
     onboardPortfolioCardDesc:
       'Alpha · Volatilité · Drawdown max · HHI · Rééquilibrage · Corrélation',
     onboardBrokerCardDesc:
       'Import CSV/XLS & presse-papiers · Synchro chiffrée IBKR Flex / Alpaca / MiniQMT',
     onboardStep4Title: 'Compagnon bureau, dossier & apparence',
     onboardStep4Desc:
-      'Masquage des montants, mini-widget (Alt+Shift+M), touche discrète (Alt+Shift+S) et choix du dossier local :',
+      'Masquer les montants, mini-widget (Alt+Shift+M), masquer la fenêtre (Alt+Shift+S) ou changer de dossier :',
   },
   es: {
     softwareUpdates: 'Actualización de software',
@@ -596,11 +551,9 @@ export const UPDATER_TRANSLATIONS: Record<LanguageCode, UpdaterTranslations> = {
     onboardingNext: 'Siguiente',
     onboardingStart: 'Empezar',
     onboardStep1Title: 'Búsqueda global y preferencias',
-    onboardStep1Desc:
-      'Pulsa Ctrl+K en cualquier momento para buscar acciones o escribe ">" para comandos. Elige idioma y colores:',
+    onboardStep1Desc: 'Pulsa Ctrl+K para buscar o ">" para comandos. Elige idioma y colores:',
     onboardHeroTitle: 'Cabecera de cotización en vivo',
-    onboardHeroDesc:
-      'Precio en tiempo real, reloj bursátil, métricas fundamentales y resumen de tu posición:',
+    onboardHeroDesc: 'Precio, estado del mercado, ratios y tu P&L están encima del gráfico:',
     onboardHeroClockTitle: 'Sesión de mercado y valoración',
     onboardHeroClockDesc:
       'Estado Abierto/Cerrado en tiempo real junto con PER, P/B, rango 52S y volumen.',
@@ -611,7 +564,7 @@ export const UPDATER_TRANSLATIONS: Record<LanguageCode, UpdaterTranslations> = {
     onboardHeroFavDesc:
       'Añade activos a tu lista lateral y al mini widget flotante.',
     onboardStep2Title: '11 gráficos, Quant y vista dividida',
-    onboardStep2Desc: 'Funciona sin claves API directamente en tu equipo:',
+    onboardStep2Desc: 'Sin claves API: gráficos e indicadores se calculan en local:',
     onboardFeatChartsTitle: '11 estilos y consenso cuantitativo',
     onboardFeatChartsDesc:
       'Velas, Heikin-Ashi, MA/EMA/BOLL/VWAP, MACD/RSI/KDJ y soportes Pivot en un clic.',
@@ -621,14 +574,14 @@ export const UPDATER_TRANSLATIONS: Record<LanguageCode, UpdaterTranslations> = {
     onboardFeatReplayDesc: 'Simula velas pasadas, dibuja niveles y exporta a PNG o CSV.',
     onboardStep3Title: 'Lista, Portfolio X-Ray e importación',
     onboardStep3Desc:
-      'Organiza grupos o abre la vista de cuadrícula, mapa de calor y Portfolio X-Ray (Ctrl+B):',
+      'Cambia entre tarjetas, mapa de calor y cartera desde arriba (Ctrl+B oculta el panel):',
     onboardPortfolioCardDesc:
       'Alpha · Volatilidad · Caída máxima · HHI · Rebalanceo · Correlación',
     onboardBrokerCardDesc:
       'Importación CSV/XLS · Conexiones de solo lectura cifradas IBKR Flex / Alpaca',
     onboardStep4Title: 'Widget, carpeta local y apariencia',
     onboardStep4Desc:
-      'Modo privacidad, mini widget (Alt+Shift+M), tecla jefe (Alt+Shift+S), actualizaciones y carpeta local:',
+      'Ocultar importes, mini widget (Alt+Shift+M), ocultar ventana (Alt+Shift+S) o cambiar la carpeta:',
   },
   pt: {
     softwareUpdates: 'Atualização do software',
@@ -666,11 +619,9 @@ export const UPDATER_TRANSLATIONS: Record<LanguageCode, UpdaterTranslations> = {
     onboardingNext: 'Próximo',
     onboardingStart: 'Começar',
     onboardStep1Title: 'Busca global e convenções',
-    onboardStep1Desc:
-      'Pressione Ctrl+K para buscar ativos globais ou digite ">" para comandos. Escolha idioma e cores de tendência:',
+    onboardStep1Desc: 'Pressione Ctrl+K para buscar ou ">" para comandos. Escolha idioma e cores:',
     onboardHeroTitle: 'Cabeçalho em tempo real e ações',
-    onboardHeroDesc:
-      'Preço ao vivo, relógio da bolsa, múltiplos e resumo da sua posição acima do gráfico:',
+    onboardHeroDesc: 'Preço, status do mercado, múltiplos e seu lucro ficam acima do gráfico:',
     onboardHeroClockTitle: 'Relógio do mercado e múltiplos',
     onboardHeroClockDesc:
       'Indicador Aberto/Fechado em tempo real com Abertura/Máxima/Mínima, P/L e faixa 52S.',
@@ -681,7 +632,7 @@ export const UPDATER_TRANSLATIONS: Record<LanguageCode, UpdaterTranslations> = {
     onboardHeroFavDesc:
       'Adicione à barra lateral e acompanhe também pelo mini widget flutuante.',
     onboardStep2Title: '11 gráficos, Quant e tela dividida',
-    onboardStep2Desc: 'Tudo calculado localmente sem chaves de API:',
+    onboardStep2Desc: 'Sem chaves API: gráficos e indicadores rodam localmente:',
     onboardFeatChartsTitle: '11 estilos e painel quantitativo',
     onboardFeatChartsDesc:
       'Candlestick, Heikin-Ashi, MA/BOLL/MACD/KDJ e linhas Pivot em 1 clique.',
@@ -691,14 +642,14 @@ export const UPDATER_TRANSLATIONS: Record<LanguageCode, UpdaterTranslations> = {
     onboardFeatReplayDesc: 'Simule velas passadas, desenhe níveis e exporte PNG ou CSV.',
     onboardStep3Title: 'Lista, Portfolio X-Ray e importação',
     onboardStep3Desc:
-      'Crie grupos ou abra Grade, Mapa de Calor e Portfolio X-Ray nestes ícones (Ctrl+B):',
+      'Alterne entre cards, mapa de calor e carteira acima (Ctrl+B oculta a barra lateral):',
     onboardPortfolioCardDesc:
       'Alpha · Volatilidade · Drawdown · HHI · Rebalanceamento · Correlação',
     onboardBrokerCardDesc:
       'Importação CSV/XLS · Conexão criptografada somente leitura IBKR Flex / Alpaca',
     onboardStep4Title: 'Widget flutuante, pasta local e tema',
     onboardStep4Desc:
-      'Modo privacidade, mini widget (Alt+Shift+M), atalho rápido (Alt+Shift+S) e pasta de armazenamento local:',
+      'Ocultar valores, mini widget (Alt+Shift+M), ocultar janela (Alt+Shift+S) ou alterar a pasta:',
   },
   ru: {
     softwareUpdates: 'Обновление программы',
@@ -736,11 +687,9 @@ export const UPDATER_TRANSLATIONS: Record<LanguageCode, UpdaterTranslations> = {
     onboardingNext: 'Далее',
     onboardingStart: 'Начать работу',
     onboardStep1Title: 'Глобальный поиск и настройки',
-    onboardStep1Desc:
-      'Нажмите Ctrl+K для поиска акций США, Китая, Гонконга, Европы и Японии («>» открывает команды). Выберите язык и цвета:',
+    onboardStep1Desc: 'Ctrl+K — поиск бумаг, ">" — команды. Выберите язык и цвета:',
     onboardHeroTitle: 'Панель котировки и быстрые действия',
-    onboardHeroDesc:
-      'Текущая цена, время работы биржи, мультипликаторы и ваша позиция прямо над графиком:',
+    onboardHeroDesc: 'Цена, статус биржи, коэффициенты и ваш P&L находятся над графиком:',
     onboardHeroClockTitle: 'Часы биржи и лента показателей',
     onboardHeroClockDesc:
       'Живой статус торгов с учетом летнего времени, O/H/L, P/E, P/B, объем и диапазон 52 нед.',
@@ -751,7 +700,7 @@ export const UPDATER_TRANSLATIONS: Record<LanguageCode, UpdaterTranslations> = {
     onboardHeroFavDesc:
       'Добавляет тикер в список слева и синхронизирует с мини-виджетом.',
     onboardStep2Title: '11 графиков, Quant и мультиокно',
-    onboardStep2Desc: 'Все расчеты выполняются локально без API-ключей:',
+    onboardStep2Desc: 'API-ключ не нужен — графики и индикаторы считаются локально:',
     onboardFeatChartsTitle: '11 стилей и Quant-консенсус',
     onboardFeatChartsDesc:
       'Свечи, Хейкин-Аши, MA/EMA/BOLL/VWAP, MACD/RSI/KDJ и уровни Pivot в один клик.',
@@ -760,14 +709,13 @@ export const UPDATER_TRANSLATIONS: Record<LanguageCode, UpdaterTranslations> = {
     onboardFeatReplayTitle: 'Исторический реплей и экспорт',
     onboardFeatReplayDesc: 'Прокрутка свечей (1x–4x), симулятор $100k, линии цены и PNG/CSV.',
     onboardStep3Title: 'Избранное, Portfolio X-Ray и импорт',
-    onboardStep3Desc:
-      'Списки, сетка, тепловая карта и аналитика Portfolio X-Ray через верхние кнопки (Ctrl+B):',
+    onboardStep3Desc: 'Переключайтесь между плиткой, картой рынка и портфелем (Ctrl+B скрывает панель):',
     onboardPortfolioCardDesc:
       'Alpha · Волатильность · Просадка · HHI · Ребалансировка · Корреляции',
     onboardBrokerCardDesc:
       'CSV/XLS и буфер · Зашифрованное чтение IBKR Flex / Alpaca / MiniQMT',
     onboardStep4Title: 'Мини-виджет, папка данных и тема',
     onboardStep4Desc:
-      'Режим скрытия сумм, мини-виджет (Alt+Shift+M), скрытие окна (Alt+Shift+S), автообновление и выбор локальной папки:',
+      'Скрытие сумм, мини-виджет (Alt+Shift+M), скрытие окна (Alt+Shift+S) и смена папки данных:',
   },
 };
