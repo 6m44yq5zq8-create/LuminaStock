@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.4.2 (2026-12-08)
+
+- 优化 UI 文字提示
+
 ## v1.4.1 (2026-12-08)
 
 ### UI Copy & Docs Polish

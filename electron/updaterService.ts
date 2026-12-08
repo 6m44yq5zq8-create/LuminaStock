@@ -544,7 +544,7 @@ function readPackageMetadata(): { version: string; publishRepo: string | null } 
     for (const pkgPath of pkgPaths) {
       if (!fs.existsSync(pkgPath)) continue;
       const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
-      const version = typeof pkg.version === 'string' && pkg.version ? pkg.version : '1.4.1';
+      const version = typeof pkg.version === 'string' && pkg.version ? pkg.version : '1.4.2';
       const pub = Array.isArray(pkg.build?.publish) ? pkg.build.publish[0] : pkg.build?.publish;
       let publishRepo: string | null = null;
       if (pub?.provider === 'github' && pub?.owner && pub?.repo) {
@@ -555,13 +555,13 @@ function readPackageMetadata(): { version: string; publishRepo: string | null } 
   } catch {
     // ignore read error
   }
-  return { version: app.getVersion() || '1.4.1', publishRepo: null };
+  return { version: app.getVersion() || '1.4.2', publishRepo: null };
 }
 
 function readRawAppVersion(): string {
   const meta = readPackageMetadata();
   if (meta.version) return meta.version;
-  return app.getVersion() || '1.4.1';
+  return app.getVersion() || '1.4.2';
 }
 
 function readCurrentAppVersion(forceRefreshReceipt = false): string {

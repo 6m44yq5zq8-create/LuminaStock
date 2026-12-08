@@ -196,7 +196,7 @@ export const App: React.FC = () => {
   const [storageInfo, setStorageInfo] = useState<StorageLocationInfo | null>(null);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({
     stage: 'idle',
-    currentVersion: '1.4.1',
+    currentVersion: '1.4.2',
   });
   const [activeCustomFormula, setActiveCustomFormula] = useState<string | null>(null);
   const [backtestTrades, setBacktestTrades] = useState<BacktestTrade[]>([]);
