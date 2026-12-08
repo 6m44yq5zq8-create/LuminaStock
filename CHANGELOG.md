@@ -2,27 +2,18 @@
 
 ## v1.4.0 (2026-12-07)
 
-### AI Research Copilot, Script Lab Markers & Batch Scanner, Crypto/Commodities & Review Export
-1. **BYOK / Local Ollama AI Research Copilot (`electron/aiService.ts`, `electron/storage.ts`, `src/components/SettingsModal.tsx`)**:
-   - Added OS-encrypted (`safeStorage` / isolated AES-256-GCM fallback) OpenAI-compatible AI configuration supporting local Ollama (`http://127.0.0.1:11434/v1`) and remote `https://` providers (OpenAI, DeepSeek, OpenRouter, Custom REST), complete with preset buttons, model checks, connection test latency reporting, and strict API key redaction.
-2. **Natural Language → AST Formula Compiler (`electron/aiService.ts`, `src/utils/customScript.ts`, `src/components/QuantPanel.tsx`)**:
-   - Added 1-click Natural Language strategy generation directly in Script Lab, strictly verified via `validateFormulaSyntax` AST parsing (zero `eval`/`new Function`), auto-populating entry/exit/overlay formulas and executing backtests immediately.
-3. **Sanitized Technical & Portfolio AI Diagnosis (`src/components/QuantPanel.tsx`, `src/components/PortfolioAnalytics.tsx`)**:
-   - Added allow-listed, sanitized AI technical analysis (8-indicator consensus, risk metrics, valuation snapshot) and anonymized Portfolio Risk Diagnosis (weights, Alpha, HHI, drawdown, correlation pairs — never raw cash balances or keys).
-4. **Main Chart Buy/Sell Signal Markers (`src/components/StockChart.tsx`, `src/App.tsx`)**:
-   - Wired `lightweight-charts` v5 `createSeriesMarkers` onto the primary price series to display ascending Buy (`arrowUp`) and closed Sell (`arrowDown`) markers directly from Script Lab backtests with instant show/hide toggle.
-5. **Professional Backtest Metrics & Strategy vs Buy & Hold Curve (`src/utils/customScript.ts`, `src/components/QuantPanel.tsx`)**:
-   - Added `avgHoldingBars`, `avgHoldingDays`, `isOpen` MTM flag, and `buyHoldCurve` to `BacktestResult`, accompanied by an inline dual-line SVG equity comparison curve (`Strategy` vs `Buy & Hold`) inside Script Lab.
-6. **Watchlist Batch Strategy Scanner (`electron/historyCache.ts`, `src/utils/customScript.ts`, `src/components/QuantPanel.tsx`)**:
-   - Added sub-second `cache:readBatch` (`readCachedCandlesBatch`) IPC scanning local cached daily candles across all watchlist symbols for active AST Buy/Sell triggers, with signal filters and click-to-jump navigation.
-7. **Explicit Crypto & Commodities Coverage (`electron/catalog.ts`, `electron/stockService.ts`, `src/components/TopBar.tsx`, `src/utils/format.ts`)**:
-   - Added `BTC-USD`, `ETH-USD`, `SOL-USD`, `GC=F`, `SI=F`, and `CL=F` presets, fixed Yahoo futures `=F` search classification, added search bar asset-class filter tabs (`All / Equities / Crypto / Commodities`), and extended `formatPrice` / `formatPlainPrice` precision up to 6 decimals for micro-priced crypto.
-8. **Explicit K-Line Adjustment Basis & Cross-Provider Alignment (`electron/stockService.ts`, `electron/historyCache.ts`, `src/components/StockHeroHeader.tsx`)**:
-   - Aligned Yahoo daily/weekly/monthly OHLC bars with Eastmoney/Tencent QFQ via `applyYahooForwardAdjustment` (`adjclose / close` ratio), persisted `adjustment` (`'qfq' | 'adjusted' | 'raw'`) in disk cache, and added an explicit status badge with explanatory tooltip in `StockHeroHeader`.
-9. **Price Alerts: Intraday ±% Change & Daily Silence Auto-Reset (`shared/alertUtils.ts`, `src/components/AlertsModal.tsx`, `src/App.tsx`, `electron/main.ts`)**:
-   - Added `changePctUp` / `changePctDown` conditions, quick `3% / 5% / 8%` chips, `once` vs `daily` repeat mode (silences for today on `YYYY-MM-DD`, auto-rearms tomorrow), shared evaluation in both foreground React and background tray monitor, and converted `%` alerts cleanly into `prevClose`-based target lines on `StockChart`.
-10. **One-Click Portfolio X-Ray Report Export (`src/utils/portfolioReport.ts`, `src/components/PortfolioAnalytics.tsx`, `electron/main.ts`)**:
-    - Added header Export menu producing structured `.md` review reports (`file:exportMarkdown`), RFC-4180 `.csv` spreadsheets, and high-DPI rendered `.png` summary cards (respecting `privacyMode`).
+### AI assistant, Script Lab upgrades, crypto and commodities, alert and report improvements
+- **AI assistant (optional)**: Settings now has an AI section for any OpenAI-compatible API or a local Ollama (`http://127.0.0.1:11434/v1`). The key is stored encrypted and redacted in logs. Remote addresses must use `https://`.
+- **Formula from a description**: Script Lab can turn a plain-language idea into entry/exit formulas. Every result is checked by `validateFormulaSyntax` before it is used, and then backtested.
+- **AI summaries**: The Quant panel and Portfolio X-Ray can ask the model for a short summary. Only indicator values, weights and risk figures are sent, never cash amounts or keys.
+- **Backtest markers**: Buy and sell points from a Script Lab backtest are drawn on the main chart, with a toggle to hide them.
+- **More backtest numbers**: Average holding days, open-position flag, and a Strategy vs Buy & Hold curve, next to the existing win rate, profit factor and trade count.
+- **Watchlist scan**: Runs the current entry/exit formulas over the cached daily data of every watchlist symbol and lists fresh buy/sell signals (`cache:readBatch`).
+- **Crypto and commodities**: Presets for `BTC-USD`, `ETH-USD`, `SOL-USD`, `GC=F`, `SI=F`, `CL=F`, an asset-class filter in the search list, correct Yahoo futures (`=F`) classification, and up to 6 decimals for low-priced coins.
+- **Price adjustment label**: The chart header shows QFQ, ADJ or RAW. Yahoo daily/weekly/monthly bars are forward-adjusted with `adjclose / close` to match Eastmoney and Tencent, and the adjustment type is saved in the disk cache.
+- **Alerts**: New conditions for a daily % rise or fall, quick 3% / 5% / 8% choices, and a daily repeat mode that stays quiet after firing and re-arms the next day. The window and the tray monitor share the same logic. % alerts are drawn as lines on the chart based on the previous close.
+- **Report export**: Portfolio X-Ray can export Markdown, CSV or a summary PNG. Amounts stay hidden when privacy mode is on.
+- **Wording**: README and in-app text were rewritten in plainer language.
 
 ## v1.3.0 (2026-12-06)
 
