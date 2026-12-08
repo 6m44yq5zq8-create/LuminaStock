@@ -45,13 +45,13 @@ Markets covered: US, UK, Europe, Japan, Korea, Taiwan, Hong Kong, mainland China
 
 ### What's new
 
-v1.4.1 is a wording release: the README, changelog and in-app text were rewritten in plainer language, and the AI settings section is now titled "AI Assistant" with its hint underneath. Full list in [CHANGELOG.md](CHANGELOG.md).
+v1.4.1 rewrites the README, changelog and in-app wording in plainer language across all 10 languages, renames the data source mode to **Smart Select** (`智能选择`), and updates the AI section title to "AI Assistant" with its hint underneath. Full list in [CHANGELOG.md](CHANGELOG.md).
 
 In v1.4.0:
 
-- **AI assistant (optional).** Connect any OpenAI-compatible API or a local Ollama. It can turn a plain-language idea into a Script Lab formula and write a short summary of a stock's indicators or your portfolio risk. Only indicators and weights are sent, never cash amounts or keys.
-- **Script Lab.** Backtest buy/sell points are drawn on the main chart. Results now include win rate, profit factor, trade count, average holding days and a Buy & Hold comparison curve. A watchlist scan checks your cached daily data for fresh signals.
-- **Crypto and commodities.** Quick presets and a category filter in search, and prices show up to 6 decimals for small-value coins. The chart header shows whether prices are forward-adjusted (QFQ), adjusted (ADJ) or raw.
+- **AI assistant (optional).** Connect any OpenAI-compatible API or a local Ollama. It can turn a text description into a Script Lab formula and write a short summary of a stock's indicators or your portfolio risk. Only indicators and weights are sent, never cash amounts or keys.
+- **Script Lab.** Backtest buy/sell points are drawn on the main chart. Results now include win rate, profit factor, trade count, average holding days and a Buy & Hold comparison curve. A watchlist scan checks your cached daily data for active buy/sell signals.
+- **Crypto and commodities.** Presets and a category filter in search, and prices show up to 6 decimals for small-value coins. The chart header shows whether prices are forward-adjusted (QFQ), adjusted (ADJ) or raw.
 - **Alerts and export.** Price alerts can trigger on a daily % move, and can repeat daily (quiet after firing until the next day). The portfolio view exports to Markdown, CSV or a summary PNG.
 
 ---
@@ -59,33 +59,34 @@ In v1.4.0:
 ## What it does
 
 ### Charts and quant tools
-- 11 chart types (candlestick, hollow candles, Heikin-Ashi, OHLC bars, HLC band, area, line, smooth line, baseline, step line, columns) built on TradingView `lightweight-charts` v5.
-- 1, 2 or 4 chart panes, each with its own symbol, timeframe and controls.
-- Overlays: MA (5/10/20/60), EMA (12/26), Bollinger Bands (20,2), VWAP. Sub-panes: Volume, MACD, RSI (14), KDJ (9,3,3).
-- Quant panel: 8-indicator consensus score, annualized volatility, max drawdown, return/volatility ratio, pivot support and resistance lines.
-- Compare up to 3 symbols on one % axis, and draw horizontal price levels that are saved per symbol.
-- Bar replay: step candle by candle or auto-play at 1x / 2x / 4x with a practice account.
-- Script Lab: write your own formulas (for example `(EMA(C, 12) + EMA(C, 26)) / 2`), plot them on the chart, and backtest entry/exit rules. Formulas run in a small parser, not `eval`.
+- **11 chart types** (candlestick, hollow candles, Heikin-Ashi, OHLC bars, HLC band, area, line, smooth line, baseline, step line, columns) built on TradingView `lightweight-charts` v5.
+- **1, 2 or 4 chart panes**, each with its own symbol, timeframe and controls.
+- **Indicators and overlays**: MA (5/10/20/60), EMA (12/26), Bollinger Bands (20,2), VWAP, plus Volume, MACD, RSI (14) and KDJ (9,3,3) sub-panes.
+- **Quant panel**: 8-indicator score, annualized volatility, max drawdown, return/volatility ratio, valuation metrics, and pivot support/resistance lines on the chart.
+- **Compare and draw**: overlay up to 3 symbols on a % scale, and draw horizontal price lines saved per symbol.
+- **Bar replay**: step through history candle by candle or auto-play at 1x / 2x / 4x with a $100k practice account.
+- **Script Lab**: write formulas (such as `(EMA(C, 12) + EMA(C, 26)) / 2`), plot them on the chart, backtest entry/exit rules, plot trade markers, and scan cached watchlist data. Formulas run in a built-in parser, not `eval`.
 
 ### Portfolio and broker import
-- Multiple accounts and currencies (USD, CNY, EUR, JPY, HKD, GBP), viewable together or one account at a time.
-- Compare returns with S&P 500, NASDAQ, SSE Composite, Hang Seng or Nikkei 225. Shows alpha, volatility, max drawdown and HHI concentration.
-- Allocation by holding, market or currency, a rebalancing calculator (equal weight or your own targets), a correlation matrix and a trade journal.
-- Import broker statements from CSV, TSV, XLS or the clipboard. UTF-8 and GB18030/GBK files are detected automatically, including old Chinese HTML-table `.xls` exports.
-- Read-only sync with IBKR Flex Query, Alpaca, or a local `127.0.0.1` bridge (MiniQMT / Futu OpenD).
-- Export a review report as Markdown, CSV or PNG.
+- **Multi-account and multi-currency** tracking (`USD`, `CNY`, `EUR`, `JPY`, `HKD`, `GBP`), viewable together or per account.
+- **Benchmark comparison**: compare returns against S&P 500, NASDAQ, SSE Composite, Hang Seng or Nikkei 225, with alpha, volatility, max drawdown and HHI concentration.
+- **Allocation, rebalancing and journal**: allocation by holding/market/currency, rebalancing calculator (equal weight or custom targets), return correlation matrix and a trade journal.
+- **Statement import**: read CSV, TSV, XLS or clipboard tables with automatic `UTF-8` / `GB18030` / `GBK` detection (including Chinese HTML-table `.xls` exports).
+- **Read-only broker sync**: IBKR Flex Query, Alpaca, or a local `127.0.0.1` bridge (MiniQMT / Futu OpenD).
+- **Report export**: save a portfolio review as Markdown, CSV or a summary PNG (with amounts hidden when privacy mode is on).
 
-### Data sources and local cache
-- Built-in feeds: Eastmoney, Tencent and Yahoo Finance. Smart Auto picks a source per market and switches when one keeps failing.
-- Custom API: add up to 3 of your own (Twelve Data, Finnhub, Alpha Vantage, Polygon.io, or a custom REST endpoint) under Settings → Custom Stock API. Keys are encrypted. If a plan only gives live quotes (for example Finnhub free), history is filled in from the built-in sources.
-- Local history cache under `<dataDir>/market-cache/` with separate expiry times for daily/weekly/monthly and intraday data. Ctrl+R skips the cache.
+### Data sources, cache and alerts
+- **Built-in feeds & Smart Select**: Eastmoney, Tencent and Yahoo Finance. **Smart Select** (`智能选择`) picks a source per market, switches to backups when one fails, and displays whether bars are `QFQ` (forward-adjusted, including Yahoo `adjclose` alignment), `ADJ` or `RAW`.
+- **Custom Stock API**: add up to 3 of your own (Twelve Data, Finnhub, Alpha Vantage, Polygon.io, or a custom REST URL) under Settings → Custom Stock API. Keys are encrypted. If a plan only provides live quotes (such as Finnhub free), history is filled from built-in feeds.
+- **Local history cache**: cached under `<dataDir>/market-cache/` with separate expiry times for daily/weekly/monthly and intraday data. `Ctrl + R` skips the cache.
+- **Price alerts**: trigger on target price or daily `%` change, fire once or repeat daily (quiet until the next day), and send desktop notifications when running in the tray.
 
 ### Desktop features
-- First-launch guided tour (replay it from Preferences or Ctrl+K).
-- Floating mini-widget (Alt+Shift+M): a ticker capsule or a small watchlist, always on top, with adjustable opacity.
-- Tray mode: closing the window can keep the app running so price alerts still fire with desktop notifications.
-- Choose where your data is stored; export chart PNGs, OHLCV CSVs or a full JSON backup.
-- 10 languages (EN, 简体中文, 繁體中文, 日本語, 한국어, DE, FR, ES, PT, RU), 10 themes, light/dark/system mode, 3 glass levels, custom accent color, and red-up or green-up price colors.
+- **Guided tour**: shown on first launch; replay anytime from Preferences or `Ctrl + K`.
+- **Floating mini-widget (`Alt + Shift + M`)**: always-on-top ticker capsule or small watchlist with adjustable opacity.
+- **Tray mode & hotkeys**: keep running in the tray when closed, hide/show the window with `Alt + Shift + S`, and hide cash amounts with privacy mode.
+- **Local storage & export**: move your data directory anytime, or export chart PNGs, OHLCV CSVs and JSON backups.
+- **10 languages & 10 themes**: `EN`, `简体中文`, `繁體中文`, `日本語`, `한국어`, `DE`, `FR`, `ES`, `PT`, `RU`, light/dark/system mode, 3 glass levels, accent colors, and red-up or green-up colors.
 
 ---
 

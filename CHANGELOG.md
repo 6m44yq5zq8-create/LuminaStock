@@ -4,6 +4,7 @@
 
 ### Plainer wording
 - The AI section in Settings is now titled "AI Assistant" in all 10 languages. The hint below the title reads "Use an API key or a local Ollama. Supports OpenAI-format APIs." across all 10 languages.
+- Renamed "Smart Auto" / health-routing labels to "Smart Select" (`智能选择`) across all 10 languages and README.
 - README, the v1.4.0 changelog entry, and in-app hints and titles (AI settings, formula generation, watchlist scan, custom API, portfolio, onboarding, Script Lab, and exported reports) were rewritten in plainer language across all 10 languages.
 - Report footer now reads "Generated locally by LuminaStock v1.4.1."
 
