@@ -201,3 +201,4 @@ git push origin v1.4.2
 - Bug reports, ideas and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md).
 - Security and local storage notes are in [SECURITY.md](SECURITY.md).
 - Released under the [MIT License](LICENSE). Quotes and news come from public web endpoints and are for personal information and learning only, not investment advice.
+- Community: [LINUX DO](https://linux.do) — 欢迎在 LINUX DO 社区交流与反馈
