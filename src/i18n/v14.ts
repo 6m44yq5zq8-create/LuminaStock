@@ -82,9 +82,9 @@ export interface V14Translations {
 
 export const V14_TRANSLATIONS: Record<LanguageCode, V14Translations> = {
   en: {
-    aiCopilotSection: 'AI Assistant (your own API key or local Ollama)',
+    aiCopilotSection: 'AI Assistant',
     aiCopilotDesc:
-      'Works with any OpenAI-compatible API, including Ollama running on this computer (127.0.0.1:11434). Your key is stored encrypted by the OS.',
+      'Bring your own API key or use a local Ollama (127.0.0.1:11434). Any OpenAI-compatible API works. The key is stored encrypted by the OS.',
     aiEnable: 'Enable AI assistant',
     aiPreset: 'Preset',
     aiPresetOllama: 'Local Ollama',
@@ -163,8 +163,9 @@ export const V14_TRANSLATIONS: Record<LanguageCode, V14Translations> = {
     exportedPngCard: 'Summary image exported.',
   },
   'zh-CN': {
-    aiCopilotSection: 'AI 助手（自备 API Key 或本地 Ollama）',
-    aiCopilotDesc: '支持任何兼容 OpenAI 格式的接口，也可以连本机运行的 Ollama（127.0.0.1:11434）。API Key 由系统加密保存。',
+    aiCopilotSection: 'AI 助手',
+    aiCopilotDesc:
+      '自备 API Key 或使用本地 Ollama（127.0.0.1:11434），支持任何兼容 OpenAI 格式的接口。API Key 由系统加密保存。',
     aiEnable: '启用 AI 助手',
     aiPreset: '服务预设',
     aiPresetOllama: '本地 Ollama',
@@ -242,8 +243,9 @@ export const V14_TRANSLATIONS: Record<LanguageCode, V14Translations> = {
     exportedPngCard: '汇总图片已导出。',
   },
   'zh-TW': {
-    aiCopilotSection: 'AI 助手（自備 API Key 或本機 Ollama）',
-    aiCopilotDesc: '支援任何相容 OpenAI 格式的介面，也可連線本機執行的 Ollama（127.0.0.1:11434）。API Key 由系統加密保存。',
+    aiCopilotSection: 'AI 助手',
+    aiCopilotDesc:
+      '自備 API Key 或使用本機 Ollama（127.0.0.1:11434），支援任何相容 OpenAI 格式的介面。API Key 由系統加密保存。',
     aiEnable: '啟用 AI 助手',
     aiPreset: '服務預設',
     aiPresetOllama: '本地 Ollama',
@@ -321,7 +323,7 @@ export const V14_TRANSLATIONS: Record<LanguageCode, V14Translations> = {
     exportedPngCard: '彙總圖片已匯出。',
   },
   ja: {
-    aiCopilotSection: 'AI リサーチ副操縦士 (BYOK / Ollama)',
+    aiCopilotSection: 'AI アシスタント',
     aiCopilotDesc: 'OpenAI互換エンドポイント：ローカル Ollama (127.0.0.1:11434) または暗号化保存された API Key に対応。',
     aiEnable: 'AI コパイロットを有効化',
     aiPreset: 'プリセット',
@@ -400,7 +402,7 @@ export const V14_TRANSLATIONS: Record<LanguageCode, V14Translations> = {
     exportedPngCard: 'サマリーカード PNG を出力しました。',
   },
   ko: {
-    aiCopilotSection: 'AI 리서치 코파일럿 (BYOK / 로컬 Ollama)',
+    aiCopilotSection: 'AI 어시스턴트',
     aiCopilotDesc: 'OpenAI 호환 엔드포인트: 로컬 Ollama(127.0.0.1:11434) 또는 OS 암호화 API 키를 지원합니다.',
     aiEnable: 'AI 코파일럿 활성화',
     aiPreset: '프리셋',
@@ -479,7 +481,7 @@ export const V14_TRANSLATIONS: Record<LanguageCode, V14Translations> = {
     exportedPngCard: '포트폴리오 요약 PNG 카드를 저장했습니다.',
   },
   de: {
-    aiCopilotSection: 'KI-Research-Copilot (BYOK / Lokales Ollama)',
+    aiCopilotSection: 'KI-Assistent',
     aiCopilotDesc: 'OpenAI-kompatibler Endpunkt für lokales Ollama (127.0.0.1:11434) oder OS-verschlüsselte API-Keys.',
     aiEnable: 'KI-Copilot aktivieren',
     aiPreset: 'Vorlage',
@@ -558,7 +560,7 @@ export const V14_TRANSLATIONS: Record<LanguageCode, V14Translations> = {
     exportedPngCard: 'Portfolio-Übersichtskarte als PNG exportiert.',
   },
   fr: {
-    aiCopilotSection: 'Copilote IA (BYOK / Ollama Local)',
+    aiCopilotSection: 'Assistant IA',
     aiCopilotDesc: 'Point de terminaison compatible OpenAI pour Ollama local (127.0.0.1:11434) ou clé API chiffrée.',
     aiEnable: 'Activer le copilote IA',
     aiPreset: 'Préréglage',
@@ -637,7 +639,7 @@ export const V14_TRANSLATIONS: Record<LanguageCode, V14Translations> = {
     exportedPngCard: 'Carte résumé PNG exportée.',
   },
   es: {
-    aiCopilotSection: 'Copiloto IA (BYOK / Ollama Local)',
+    aiCopilotSection: 'Asistente IA',
     aiCopilotDesc: 'Endpoint compatible con OpenAI para Ollama local (127.0.0.1:11434) o clave API cifrada.',
     aiEnable: 'Activar Copiloto IA',
     aiPreset: 'Preajuste',
@@ -716,7 +718,7 @@ export const V14_TRANSLATIONS: Record<LanguageCode, V14Translations> = {
     exportedPngCard: 'Tarjeta resumen PNG exportada.',
   },
   pt: {
-    aiCopilotSection: 'Copiloto IA (BYOK / Ollama Local)',
+    aiCopilotSection: 'Assistente IA',
     aiCopilotDesc: 'Endpoint compatível com OpenAI para Ollama local (127.0.0.1:11434) ou API Key criptografada.',
     aiEnable: 'Ativar Copiloto IA',
     aiPreset: 'Predefinição',
@@ -795,7 +797,7 @@ export const V14_TRANSLATIONS: Record<LanguageCode, V14Translations> = {
     exportedPngCard: 'Cartão de resumo PNG exportado.',
   },
   ru: {
-    aiCopilotSection: 'ИИ-ассистент (BYOK / Локальный Ollama)',
+    aiCopilotSection: 'ИИ-ассистент',
     aiCopilotDesc: 'OpenAI-совместимый API: поддержка локального Ollama (127.0.0.1:11434) или зашифрованного ключа API.',
     aiEnable: 'Включить ИИ-ассистента',
     aiPreset: 'Профиль',

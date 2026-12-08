@@ -5,7 +5,7 @@
   <p>桌面端行情工具：无需注册、无需 API Key，自选股、K 线、量化指标、持仓分析都在本地运行。</p>
   <p>
     <a href="https://github.com/6m44yq5zq8-create/LuminaStock/releases/latest">
-      <img src="https://img.shields.io/badge/Version-v1.4.0-0A84FF.svg" alt="LuminaStock v1.4.0" />
+      <img src="https://img.shields.io/badge/Version-v1.4.1-0A84FF.svg" alt="LuminaStock v1.4.1" />
     </a>
     <a href="https://github.com/6m44yq5zq8-create/LuminaStock/releases/latest">
       <img src="https://img.shields.io/github/v/release/6m44yq5zq8-create/LuminaStock?display_name=tag&sort=semver" alt="GitHub Release" />
@@ -43,9 +43,11 @@ LuminaStock pulls quotes straight from public sources (Eastmoney, Tencent, Yahoo
 
 Markets covered: US, UK, Europe, Japan, Korea, Taiwan, Hong Kong, mainland China (SSE / SZSE / BSE), plus crypto (BTC-USD, ETH-USD, SOL-USD) and commodity futures (GC=F, SI=F, CL=F).
 
-### What's new in v1.4.0
+### What's new
 
-Full list in [CHANGELOG.md](CHANGELOG.md).
+v1.4.1 is a wording release: the README, changelog and in-app text were rewritten in plainer language, and the AI settings section is now titled "AI Assistant" with its hint underneath. Full list in [CHANGELOG.md](CHANGELOG.md).
+
+In v1.4.0:
 
 - **AI assistant (optional).** Connect any OpenAI-compatible API or a local Ollama. It can turn a plain-language idea into a Script Lab formula and write a short summary of a stock's indicators or your portfolio risk. Only indicators and weights are sent, never cash amounts or keys.
 - **Script Lab.** Backtest buy/sell points are drawn on the main chart. Results now include win rate, profit factor, trade count, average holding days and a Buy & Hold comparison curve. A watchlist scan checks your cached daily data for fresh signals.
@@ -173,8 +175,8 @@ npm run dist:linux   # Linux AppImage + DEB (run on Linux) -> release/LuminaStoc
 ### Releasing
 Pushing a `v*` tag runs [`.github/workflows/release.yml`](.github/workflows/release.yml). It syncs `package.json`, builds Windows, macOS (arm64 and x64) and Linux (x64 and arm64) packages, publishes the update manifests (`latest.yml`, `latest-mac.yml`, `latest-linux.yml`, `latest-linux-arm64.yml`) and generates `SHA256SUMS.txt`:
 ```bash
-git tag v1.4.0
-git push origin v1.4.0
+git tag v1.4.1
+git push origin v1.4.1
 ```
 
 ---

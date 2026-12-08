@@ -1,7 +1,7 @@
 {
   "name": "luminastock",
   "productName": "LuminaStock",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Desktop app for watching global stocks, crypto and commodities",
   "engines": {
     "node": ">=20.0.0"

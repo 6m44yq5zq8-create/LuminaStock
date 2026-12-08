@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.4.1 (2026-12-08)
+
+### Plainer wording
+- The AI section in Settings is now titled "AI Assistant" in all 10 languages. The note about using your own API key or a local Ollama sits below the title instead of in brackets.
+- README, the v1.4.0 changelog entry and in-app hints and titles were rewritten in plainer language (English, Simplified and Traditional Chinese).
+- Report footer now reads "Generated locally by LuminaStock v1.4.1."
+
 ## v1.4.0 (2026-12-07)
 
 ### AI assistant, Script Lab upgrades, crypto and commodities, alert and report improvements
