@@ -83,8 +83,7 @@ export interface V14Translations {
 export const V14_TRANSLATIONS: Record<LanguageCode, V14Translations> = {
   en: {
     aiCopilotSection: 'AI Assistant',
-    aiCopilotDesc:
-      'Bring your own API key or use a local Ollama (127.0.0.1:11434). Any OpenAI-compatible API works. The key is stored encrypted by the OS.',
+    aiCopilotDesc: 'Use an API key or a local Ollama. Supports OpenAI-format APIs.',
     aiEnable: 'Enable AI assistant',
     aiPreset: 'Preset',
     aiPresetOllama: 'Local Ollama',
@@ -164,8 +163,7 @@ export const V14_TRANSLATIONS: Record<LanguageCode, V14Translations> = {
   },
   'zh-CN': {
     aiCopilotSection: 'AI 助手',
-    aiCopilotDesc:
-      '自备 API Key 或使用本地 Ollama（127.0.0.1:11434），支持任何兼容 OpenAI 格式的接口。API Key 由系统加密保存。',
+    aiCopilotDesc: '使用 API Key 或本地 Ollama，支持 OpenAI 格式接口',
     aiEnable: '启用 AI 助手',
     aiPreset: '服务预设',
     aiPresetOllama: '本地 Ollama',
@@ -244,8 +242,7 @@ export const V14_TRANSLATIONS: Record<LanguageCode, V14Translations> = {
   },
   'zh-TW': {
     aiCopilotSection: 'AI 助手',
-    aiCopilotDesc:
-      '自備 API Key 或使用本機 Ollama（127.0.0.1:11434），支援任何相容 OpenAI 格式的介面。API Key 由系統加密保存。',
+    aiCopilotDesc: '使用 API Key 或本機 Ollama，支援 OpenAI 格式介面',
     aiEnable: '啟用 AI 助手',
     aiPreset: '服務預設',
     aiPresetOllama: '本地 Ollama',
