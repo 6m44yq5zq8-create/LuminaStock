@@ -2,10 +2,10 @@
 
 ## v1.4.1 (2026-12-08)
 
-### UI Copy Polish
+### UI Copy & Docs Polish
 - **AI Assistant Section**: Removed parenthetical suffixes from the AI settings header across all 10 languages, moved the API key / local Ollama note below the title (`"使用 API Key 或本地 Ollama，支持 OpenAI 格式接口"` / `"Use an API key or a local Ollama. Supports OpenAI-format APIs."`), and aligned AI Assistant naming across `QuantPanel`, `PortfolioAnalytics`, and `aiService`.
-- **Smart Select Label**: Renamed the automatic data source option to **Smart Select (Includes Custom API)** (`智能选择（含自定义API）`) and updated related status labels across all 10 languages.
-- **Version Bump**: Bumped application version to `v1.4.1`.
+- **Smart Select & Tray Labels**: Renamed the automatic data source option to **Smart Select (Includes Custom API)** (`智能选择（含自定义API）`) with matching status labels across all 10 languages, and simplified tray minimize settings (`关闭窗口最小化到系统托盘` / `开机启动后最小化到托盘`).
+- **README & Version Bump**: Rewrote `README.md` in plainer language and bumped application version to `v1.4.1`.
 
 ## v1.4.0 (2026-12-07)
 
