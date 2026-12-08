@@ -172,7 +172,7 @@ export const UPDATER_TRANSLATIONS: Record<LanguageCode, UpdaterTranslations> = {
     onboardingBack: '上一步',
     onboardingNext: '下一步',
     onboardingStart: '开始使用',
-    onboardStep1Title: '全球聚合搜索与看盘偏好',
+    onboardStep1Title: '全市场搜索与看盘偏好',
     onboardStep1Desc:
       '随时按 Ctrl+K 用代码、公司名或拼音搜索美股、港股、A 股、欧日韩台股票，输入「>」即可调出命令面板。先设定您的界面语言与涨跌颜色习惯：',
     onboardHeroTitle: '实时行情头栏与快捷操作',
@@ -199,9 +199,9 @@ export const UPDATER_TRANSLATIONS: Record<LanguageCode, UpdaterTranslations> = {
     onboardFeatReplayTitle: 'K 线历史回放、模拟交易与画线导出',
     onboardFeatReplayDesc:
       '支持 1x–4x 倍速或逐根步进盲测历史行情（内置 $100k 模拟账户），点击图面保存水平参考线，一键导出 PNG 图片或 Excel CSV。',
-    onboardStep3Title: '自选分组、热力图与组合透视',
+    onboardStep3Title: '自选分组、热力图与持仓分析',
     onboardStep3Desc:
-      '通过上方图标建立分组或一键切换到「多股卡片总览」「全球热力矩阵」与「Portfolio X-Ray 组合透视」（Ctrl+B 可收折侧边栏）：',
+      '通过上方图标建立分组，或切换到「多股卡片总览」「热力图」与「持仓分析」（Ctrl+B 可收起侧边栏）：',
     onboardPortfolioCardDesc:
       '跨市场基准 Alpha · 年化波动率 · 最大回撤 · HHI 风险 · 再平衡 · 相关性矩阵',
     onboardBrokerCardDesc:
@@ -245,7 +245,7 @@ export const UPDATER_TRANSLATIONS: Record<LanguageCode, UpdaterTranslations> = {
     onboardingBack: '上一步',
     onboardingNext: '下一步',
     onboardingStart: '開始使用',
-    onboardStep1Title: '全球聚合搜尋與看盤習慣',
+    onboardStep1Title: '全市場搜尋與看盤習慣',
     onboardStep1Desc:
       '隨時按 Ctrl+K 搜尋美、港、台、A 股與歐日市場（輸入 > 開啟指令面板）。先選定您的介面語言與漲跌顏色：',
     onboardHeroTitle: '即時報價資訊列與快捷操作',
@@ -269,9 +269,9 @@ export const UPDATER_TRANSLATIONS: Record<LanguageCode, UpdaterTranslations> = {
     onboardFeatSplitDesc: '同時比較多檔標的或不同時間週期走勢，並可進行百分比基準疊加對比。',
     onboardFeatReplayTitle: 'K 線歷史回放與模擬交易',
     onboardFeatReplayDesc: '逐根步進回測歷史 K 線、自由繪製水平參考線或匯出 PNG/CSV。',
-    onboardStep3Title: '自選分組、熱力圖與組合透視',
+    onboardStep3Title: '自選分組、熱力圖與持倉分析',
     onboardStep3Desc:
-      '透過這些視圖圖示管理自選分組、切換市場熱力矩陣與「Portfolio X-Ray 投資組合透視」（Ctrl+B 收合側邊欄）：',
+      '透過上方圖示管理自選分組，或切換到卡片總覽、「熱力圖」與「持倉分析」（Ctrl+B 收合側邊欄）：',
     onboardPortfolioCardDesc:
       '基準對比 Alpha · 年化波動率 · 最大回撤 · HHI · 再平衡 · 相關性矩陣',
     onboardBrokerCardDesc:
