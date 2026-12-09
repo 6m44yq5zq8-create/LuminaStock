@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Briefcase, Plus, Trash2, X } from 'lucide-react';
+import { getAdaptivePriceDecimals, isCryptoAsset } from '../../shared/cryptoUtils';
 import type {
   ColorScheme,
   ResolvedAppearance,
@@ -48,6 +49,7 @@ export const PositionModal: React.FC<PositionModalProps> = ({
   const [shares, setShares] = useState('');
   const [avgCost, setAvgCost] = useState('');
   const [accountName, setAccountName] = useState('');
+  const isCrypto = isCryptoAsset(stock);
 
   const entries = useMemo(() => {
     if (positionsForStock && positionsForStock.length > 0) return positionsForStock;
@@ -74,7 +76,11 @@ export const PositionModal: React.FC<PositionModalProps> = ({
     } else {
       setSelectedKey(null);
       setShares('');
-      setAvgCost(quote?.price ? String(Number(quote.price.toFixed(2))) : '');
+      setAvgCost(
+        quote?.price
+          ? String(Number(quote.price.toFixed(getAdaptivePriceDecimals(quote.price))))
+          : ''
+      );
       setAccountName('');
     }
   }, [open, stock.id, entries, quote?.price]);
@@ -89,7 +95,11 @@ export const PositionModal: React.FC<PositionModalProps> = ({
   const handleStartNewAccount = () => {
     setSelectedKey(null);
     setShares('');
-    setAvgCost(quote?.price ? String(Number(quote.price.toFixed(2))) : '');
+    setAvgCost(
+      quote?.price
+        ? String(Number(quote.price.toFixed(getAdaptivePriceDecimals(quote.price))))
+        : ''
+    );
     setAccountName('');
   };
 
@@ -162,14 +172,16 @@ export const PositionModal: React.FC<PositionModalProps> = ({
         <form onSubmit={handleSubmit} className="flex flex-col gap-3">
           <div className="grid grid-cols-2 gap-2.5">
             <label className="flex flex-col gap-1">
-              <span className="text-[11px] font-medium text-[var(--text-secondary)]">{t.shares}</span>
+              <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                {isCrypto ? t.quantityLabel : t.shares}
+              </span>
               <input
                 type="number"
                 step="any"
                 min="0"
                 value={shares}
                 onChange={(e) => setShares(e.target.value)}
-                placeholder="100"
+                placeholder={isCrypto ? '0.5' : '100'}
                 className="px-3 py-2 rounded-xl glass-tile bg-transparent outline-none text-xs font-num text-[var(--text-primary)] focus:border-[var(--accent-border)]"
               />
             </label>

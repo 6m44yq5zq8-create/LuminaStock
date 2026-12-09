@@ -61,6 +61,7 @@ import type {
   Timeframe,
   WorkspaceViewMode,
 } from '../../shared/types';
+import { getAdaptivePriceDecimals, getChartPriceFormat } from '../../shared/cryptoUtils';
 import {
   formatAlertConditionSummary,
   getAlertThresholdValue,
@@ -743,6 +744,11 @@ export const StockChart: React.FC<StockChartProps> = ({
         }
       }
     } else {
+      const overlayPriceFormat =
+        candlesData.length > 0
+          ? getChartPriceFormat(candlesData.map((c) => c.close))
+          : undefined;
+
       if (updateMain && bundle.mainHandle && candlesData.length > 0) {
         const isUpOverall =
           (snap.quote?.change ??
@@ -764,17 +770,26 @@ export const StockChart: React.FC<StockChartProps> = ({
       }
 
       for (const { period, series } of bundle.maSeries) {
+        if (overlayPriceFormat) {
+          series.applyOptions({ priceFormat: overlayPriceFormat });
+        }
         const pts = computeSMA(candlesData, period);
         series.setData(pts.map((p) => ({ time: p.time as UTCTimestamp, value: p.value })));
       }
 
       if (bundle.ema12Series) {
+        if (overlayPriceFormat) {
+          bundle.ema12Series.applyOptions({ priceFormat: overlayPriceFormat });
+        }
         const ema12 = computeEMA(candlesData, 12);
         bundle.ema12Series.setData(
           ema12.map((p) => ({ time: p.time as UTCTimestamp, value: p.value }))
         );
       }
       if (bundle.ema26Series) {
+        if (overlayPriceFormat) {
+          bundle.ema26Series.applyOptions({ priceFormat: overlayPriceFormat });
+        }
         const ema26 = computeEMA(candlesData, 26);
         bundle.ema26Series.setData(
           ema26.map((p) => ({ time: p.time as UTCTimestamp, value: p.value }))
@@ -782,6 +797,11 @@ export const StockChart: React.FC<StockChartProps> = ({
       }
 
       if (bundle.bollSeries) {
+        if (overlayPriceFormat) {
+          bundle.bollSeries.upper.applyOptions({ priceFormat: overlayPriceFormat });
+          bundle.bollSeries.mid.applyOptions({ priceFormat: overlayPriceFormat });
+          bundle.bollSeries.lower.applyOptions({ priceFormat: overlayPriceFormat });
+        }
         const boll = computeBollingerBands(candlesData, 20, 2);
         bundle.bollSeries.upper.setData(
           boll.map((b) => ({ time: b.time as UTCTimestamp, value: b.upper }))
@@ -795,6 +815,9 @@ export const StockChart: React.FC<StockChartProps> = ({
       }
 
       if (bundle.vwapSeries) {
+        if (overlayPriceFormat) {
+          bundle.vwapSeries.applyOptions({ priceFormat: overlayPriceFormat });
+        }
         const vwap = computeVWAP(candlesData);
         bundle.vwapSeries.setData(
           vwap.map((p) => ({ time: p.time as UTCTimestamp, value: p.value }))
@@ -803,6 +826,13 @@ export const StockChart: React.FC<StockChartProps> = ({
 
       if (bundle.customOverlaySeries) {
         const pts = snap.customOverlay?.points ?? [];
+        const customPriceFormat =
+          pts.length > 0
+            ? getChartPriceFormat(pts.map((p) => Math.abs(p.value)))
+            : overlayPriceFormat;
+        if (customPriceFormat) {
+          bundle.customOverlaySeries.applyOptions({ priceFormat: customPriceFormat });
+        }
         bundle.customOverlaySeries.setData(
           pts.map((p) => ({ time: p.time as UTCTimestamp, value: p.value }))
         );
@@ -821,6 +851,17 @@ export const StockChart: React.FC<StockChartProps> = ({
 
     if (bundle.macdSeries) {
       const macd = computeMACD(candlesData);
+      const macdValues = macd.flatMap((p) => [
+        Math.abs(p.macd),
+        Math.abs(p.signal),
+        Math.abs(p.histogram),
+      ]);
+      if (macdValues.length > 0) {
+        const macdPriceFormat = getChartPriceFormat(macdValues);
+        bundle.macdSeries.hist.applyOptions({ priceFormat: macdPriceFormat });
+        bundle.macdSeries.dif.applyOptions({ priceFormat: macdPriceFormat });
+        bundle.macdSeries.dea.applyOptions({ priceFormat: macdPriceFormat });
+      }
       bundle.macdSeries.hist.setData(
         macd.map((p) => ({
           time: p.time as UTCTimestamp,
@@ -1303,7 +1344,7 @@ export const StockChart: React.FC<StockChartProps> = ({
       if (!drawModeRef.current || !param.point || !seriesBundleRef.current) return;
       const price = seriesBundleRef.current.mainSeries.coordinateToPrice(param.point.y);
       if (price !== null && Number.isFinite(price) && price > 0) {
-        onAddCustomLineRef.current(Number(price.toFixed(2)));
+        onAddCustomLineRef.current(Number(price.toFixed(getAdaptivePriceDecimals(price))));
         setDrawMode(false);
       }
     });

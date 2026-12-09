@@ -1,3 +1,4 @@
+import { isCryptoAsset, toBinanceSymbol, toOkxInstId } from '../shared/cryptoUtils';
 import type {
   CustomStockApiConfigSummary,
   CustomStockApiProvider,
@@ -61,14 +62,14 @@ export function classifyProviderError(err: unknown): ProviderErrorKind {
     return 'entitlement';
   }
   if (
-    /\bHTTP\s*429\b|rate limit|too many requests|quota exceeded|api call frequency|limit reached|standard api call/i.test(
+    /\bHTTP\s*(?:429|418)\b|rate limit|too many requests|quota exceeded|api call frequency|limit reached|standard api call/i.test(
       msg
     )
   ) {
     return 'rate-limit';
   }
   if (
-    /\bHTTP\s*404\b|no data found|symbol may be delisted|does not support|no eastmoney|empty eastmoney|eastmoney quote empty|tencent quote unavailable|empty tencent|empty yahoo finance|no (?:twelve data|finnhub|alpha vantage|polygon|candle)|quote payload is missing valid price|missing valid price/i.test(
+    /\bHTTP\s*(?:400|404)\b|no data found|symbol may be delisted|does not support|no eastmoney|empty eastmoney|eastmoney quote empty|tencent quote unavailable|empty tencent|empty yahoo finance|no (?:twelve data|finnhub|alpha vantage|polygon|binance|okx|candle)|returned empty quote|invalid symbol|quote payload is missing valid price|missing valid price/i.test(
       msg
     )
   ) {
@@ -214,8 +215,12 @@ function normalizeCustomProfilesInput(
 
 export function customProviderSupportsMarket(
   provider: CustomStockApiProvider,
-  market: MarketCode
+  market: MarketCode,
+  stock?: StockIdentifier
 ): boolean {
+  if (stock && isCryptoAsset(stock)) {
+    return true;
+  }
   switch (provider) {
     case 'twelvedata':
     case 'custom-http':
@@ -259,11 +264,21 @@ function supportsTencentMarket(stock: StockIdentifier): boolean {
   );
 }
 
+export type BuiltinProviderId = 'eastmoney' | 'tencent' | 'yahoo' | 'binance' | 'okx';
+
 function buildOrderedBuiltins(
   stock: StockIdentifier,
   now: number,
   timeframe?: Timeframe
-): Array<'eastmoney' | 'tencent' | 'yahoo'> {
+): BuiltinProviderId[] {
+  if (isCryptoAsset(stock)) {
+    const orderedCrypto: MarketDataProviderId[] = [];
+    if (toBinanceSymbol(stock)) orderedCrypto.push('binance');
+    if (toOkxInstId(stock)) orderedCrypto.push('okx');
+    orderedCrypto.push('yahoo');
+    return partitionByHealth(orderedCrypto, now) as BuiltinProviderId[];
+  }
+
   const isCnHk =
     stock.market === 'SH' ||
     stock.market === 'SZ' ||
@@ -319,7 +334,7 @@ function buildOrderedBuiltins(
     ordered = ['yahoo'];
   }
 
-  return partitionByHealth(ordered, now) as Array<'eastmoney' | 'tencent' | 'yahoo'>;
+  return partitionByHealth(ordered, now) as BuiltinProviderId[];
 }
 
 function isCustomEligibleForAuto(
@@ -329,7 +344,7 @@ function isCustomEligibleForAuto(
 ): customSummary is CustomStockApiConfigSummary {
   if (!customSummary || !isCustomProfileUsable(customSummary)) return false;
   if (isCustomProfileInCooldown(customSummary, now)) return false;
-  if (!customProviderSupportsMarket(customSummary.provider, stock.market)) return false;
+  if (!customProviderSupportsMarket(customSummary.provider, stock.market, stock)) return false;
   if (
     (stock.symbol.startsWith('^') || stock.assetType === 'INDEX') &&
     customSummary.provider !== 'custom-http'
@@ -351,7 +366,7 @@ function isCustomEligibleForAuto(
 
 export type ChartRouteStep =
   | { kind: 'custom'; profile: CustomStockApiConfigSummary }
-  | { kind: 'builtin'; provider: 'eastmoney' | 'tencent' | 'yahoo' };
+  | { kind: 'builtin'; provider: BuiltinProviderId };
 
 export interface AutoChartPlan {
   chartCandidates: MarketDataProviderId[];
@@ -469,7 +484,7 @@ export function getDataSourceHealthSnapshot(
   customInput?: CustomStockApiConfigSummary | CustomStockApiConfigSummary[] | null,
   now = Date.now()
 ): DataSourceHealthEntry[] {
-  const builtins: Array<'eastmoney' | 'tencent' | 'yahoo'> = ['eastmoney', 'tencent', 'yahoo'];
+  const builtins: BuiltinProviderId[] = ['eastmoney', 'tencent', 'yahoo', 'binance', 'okx'];
   const entries: DataSourceHealthEntry[] = builtins.map((provider) => {
     const state = healthMap.get(provider);
     const inCooldown = Boolean(state && state.cooldownUntil > now);

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { isCryptoAsset } from '../../shared/cryptoUtils';
 import type {
   ColorScheme,
   ResolvedAppearance,
@@ -48,13 +49,23 @@ export const MarketTickerBar: React.FC<MarketTickerBarProps> = ({
           const isUp = idx.change >= 0;
           const color = isUp ? palette.up : palette.down;
           const label = (idx.i18nKey && t.indices[idx.i18nKey]) || idx.name;
-          const session = getMarketSessionStatus(idx.market, now);
+          const session = getMarketSessionStatus(
+            idx.market,
+            now,
+            isCryptoAsset(idx) ? 'CRYPTO' : idx.assetType
+          );
           return (
             <button
               key={idx.id}
               type="button"
               onClick={() => onSelectIndex(idx)}
-              title={`${label} · ${session.isOpen ? t.marketOpen : t.marketClosed} (${session.localTime})`}
+              title={`${label} · ${
+                session.is24x7
+                  ? t.market24x7
+                  : session.isOpen
+                  ? t.marketOpen
+                  : t.marketClosed
+              } (${session.localTime})`}
               className={`liquid-glass rounded-full flex items-center gap-1.5 shrink-0 hover:bg-[var(--glass-bg-hover)] hover:-translate-y-[1px] cursor-pointer transition-all duration-150 ${
                 compactVertical ? 'px-2 py-0.5 text-[10.5px]' : 'px-2.5 py-1 text-[11px]'
               }`}

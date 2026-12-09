@@ -31,6 +31,11 @@ import type {
   WorkspaceViewMode,
 } from '../shared/types';
 import {
+  buildCryptoIdentifier,
+  isCryptoAsset,
+  parseCryptoPair,
+} from '../shared/cryptoUtils';
+import {
   evaluatePriceAlert,
   formatAlertConditionSummary,
   isAlertArmed,
@@ -196,7 +201,7 @@ export const App: React.FC = () => {
   const [storageInfo, setStorageInfo] = useState<StorageLocationInfo | null>(null);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({
     stage: 'idle',
-    currentVersion: '1.4.2',
+    currentVersion: '1.4.3',
   });
   const [activeCustomFormula, setActiveCustomFormula] = useState<string | null>(null);
   const [backtestTrades, setBacktestTrades] = useState<BacktestTrade[]>([]);
@@ -253,8 +258,8 @@ export const App: React.FC = () => {
   }, [layout.isCompactScreen]);
 
   const quantReport = useMemo(
-    () => computeQuantReport(candles, isIntraday),
-    [candles, isIntraday]
+    () => computeQuantReport(candles, isIntraday, isCryptoAsset(selectedStock)),
+    [candles, isIntraday, selectedStock]
   );
 
   const customOverlay = useMemo<CustomFormulaOverlay | null>(() => {
@@ -759,15 +764,31 @@ export const App: React.FC = () => {
           const hintMarket = colonIdx > 0 ? al.stockId.slice(0, colonIdx) : undefined;
           const rawSym = colonIdx > 0 ? al.stockId.slice(colonIdx + 1) : al.symbol;
           if (hintMarket === 'GLOBAL') {
-            stockMap.set(al.stockId, {
-              id: al.stockId,
-              symbol: al.symbol,
-              yahooSymbol: al.symbol,
-              name: al.name,
-              market: 'GLOBAL',
-              exchange: 'INDEX',
-              currency: al.currency || 'USD',
+            const cryptoParsed = parseCryptoPair(rawSym || al.symbol, {
+              allowBareCatalog: true,
             });
+            if (cryptoParsed) {
+              const built = buildCryptoIdentifier(
+                cryptoParsed.base,
+                cryptoParsed.currency,
+                al.name
+              );
+              stockMap.set(al.stockId, {
+                ...built,
+                id: al.stockId,
+                currency: al.currency || built.currency,
+              });
+            } else {
+              stockMap.set(al.stockId, {
+                id: al.stockId,
+                symbol: al.symbol,
+                yahooSymbol: al.symbol,
+                name: al.name,
+                market: 'GLOBAL',
+                exchange: 'INDEX',
+                currency: al.currency || 'USD',
+              });
+            }
           } else {
             const normalized = normalizeBrokerSymbol(
               rawSym || al.symbol,

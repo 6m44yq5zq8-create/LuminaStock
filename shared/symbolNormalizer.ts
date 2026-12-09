@@ -1,3 +1,4 @@
+import { buildCryptoIdentifier, parseCryptoPair } from './cryptoUtils';
 import type { MarketCode, StockIdentifier } from './types';
 
 function padHkCode(code: string): string {
@@ -11,8 +12,8 @@ function toYahooHkSymbol(code5: string): string {
 }
 
 /**
- * Normalizes a ticker / symbol string from any brokerage CSV, API response, or Flex XML
- * into a canonical LuminaStock StockIdentifier across US, CN, HK, EU, UK, JP, KR, and TW markets.
+ * Normalizes a ticker / symbol string from any brokerage CSV, crypto exchange CSV, API response, or Flex XML
+ * into a canonical LuminaStock StockIdentifier across US, CN, HK, EU, UK, JP, KR, TW, and Crypto markets.
  */
 export function normalizeBrokerSymbol(
   rawSymbol: string,
@@ -25,6 +26,25 @@ export function normalizeBrokerSymbol(
     .trim()
     .toUpperCase()
     .replace(/\s+/g, '');
+
+  const hintMarketUpper = (hintMarket || '').trim().toUpperCase();
+  const hintExchangeUpper = (hintExchange || '').trim().toUpperCase();
+  const hintCurrencyUpper = (hintCurrency || '').trim().toUpperCase();
+  const hasCryptoHint =
+    hintMarketUpper === 'CRYPTO' ||
+    hintMarketUpper === 'GLOBAL' ||
+    /BINANCE|OKX|COINBASE|BYBIT|KRAKEN|GATE|BITGET|CRYPTO|SPOT/.test(hintExchangeUpper) ||
+    /^(USDT|USDC|FDUSD|BUSD|DAI)$/.test(hintCurrencyUpper);
+
+  if (raw.startsWith('GLOBAL:')) {
+    raw = raw.slice('GLOBAL:'.length);
+  }
+
+  // Crypto pairs / exchange-prefixed crypto / unambiguous coins
+  const cryptoMatch = parseCryptoPair(raw, { allowBareCatalog: hasCryptoHint });
+  if (cryptoMatch) {
+    return buildCryptoIdentifier(cryptoMatch.base, cryptoMatch.currency, name);
+  }
 
   // Handle common broker prefixes/formats (e.g., "SH600519", "SZ000001", "SH.600519", "HK.00700", "US.AAPL")
   if (/^(SH|SZ|BJ|HK|US)[.:](\d+|[A-Z0-9._-]+)$/.test(raw)) {

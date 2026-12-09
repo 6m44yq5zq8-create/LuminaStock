@@ -15,6 +15,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { isCryptoAsset } from '../../shared/cryptoUtils';
 import type {
   AiDiagnosisResult,
   AiStockDiagnosisInput,
@@ -554,89 +555,129 @@ export const QuantPanel: React.FC<QuantPanelProps> = ({
             </div>
           </div>
 
-          {/* 3b. Valuation & 52-Week Range Snapshot */}
-          {quote && (
-            <div className="rounded-[16px] p-3 glass-tile flex flex-col gap-2">
-              <div className="flex items-center justify-between gap-2">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  {t.valuationTitle}
+          {/* 3b. Valuation (Equities) or 24h Snapshot (Crypto) & 52-Week Range */}
+          {quote && (() => {
+            const isCrypto = isCryptoAsset(stock);
+            return (
+              <div className="rounded-[16px] p-3 glass-tile flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                    {isCrypto ? t.cryptoOverviewTitle : t.valuationTitle}
+                  </div>
+                  {onOpenNews && (
+                    <button
+                      type="button"
+                      onClick={onOpenNews}
+                      className="liquid-pill px-2 py-0.5 text-[10px] gap-1"
+                    >
+                      <Newspaper className="w-3 h-3" />
+                      <span>{t.openNewsBtn}</span>
+                    </button>
+                  )}
                 </div>
-                {onOpenNews && (
-                  <button
-                    type="button"
-                    onClick={onOpenNews}
-                    className="liquid-pill px-2 py-0.5 text-[10px] gap-1"
-                  >
-                    <Newspaper className="w-3 h-3" />
-                    <span>{t.openNewsBtn}</span>
-                  </button>
+
+                {isCrypto ? (
+                  <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                    <div className="px-2.5 py-1.5 rounded-[10px] glass-tile flex items-center justify-between gap-1">
+                      <span className="text-[var(--text-muted)] text-[10px]">{t.high}</span>
+                      <span className="font-num font-semibold" style={{ color: palette.up }}>
+                        {formatPlainPrice(quote.high)}
+                      </span>
+                    </div>
+                    <div className="px-2.5 py-1.5 rounded-[10px] glass-tile flex items-center justify-between gap-1">
+                      <span className="text-[var(--text-muted)] text-[10px]">{t.low}</span>
+                      <span className="font-num font-semibold" style={{ color: palette.down }}>
+                        {formatPlainPrice(quote.low)}
+                      </span>
+                    </div>
+                    <div className="px-2.5 py-1.5 rounded-[10px] glass-tile flex items-center justify-between gap-1">
+                      <span className="text-[var(--text-muted)] text-[10px]">{t.volume24h}</span>
+                      <span className="font-num font-semibold text-[var(--text-primary)]">
+                        {formatCompactNumber(quote.volume, language)}
+                      </span>
+                    </div>
+                    <div className="px-2.5 py-1.5 rounded-[10px] glass-tile flex items-center justify-between gap-1">
+                      <span className="text-[var(--text-muted)] text-[10px]">{t.turnover24h}</span>
+                      <span className="font-num font-semibold text-[var(--text-primary)]">
+                        {formatCompactNumber(quote.amount, language)}
+                      </span>
+                    </div>
+                    {quote.marketCap ? (
+                      <div className="col-span-2 px-2.5 py-1.5 rounded-[10px] glass-tile flex items-center justify-between gap-1">
+                        <span className="text-[var(--text-muted)] text-[10px]">{t.marketCap}</span>
+                        <span className="font-num font-semibold text-[var(--text-primary)]">
+                          {formatCompactNumber(quote.marketCap, language)}
+                        </span>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                    <div className="px-2.5 py-1.5 rounded-[10px] glass-tile flex items-center justify-between gap-1">
+                      <span className="text-[var(--text-muted)] text-[10px]">{t.peRatio}</span>
+                      <span className="font-num font-semibold text-[var(--text-primary)]">
+                        {quote.peRatio != null && Number.isFinite(quote.peRatio)
+                          ? quote.peRatio.toFixed(2)
+                          : '—'}
+                      </span>
+                    </div>
+                    <div className="px-2.5 py-1.5 rounded-[10px] glass-tile flex items-center justify-between gap-1">
+                      <span className="text-[var(--text-muted)] text-[10px]">{t.earningsYieldLabel}</span>
+                      <span className="font-num font-semibold text-[var(--text-primary)]">
+                        {earningsYieldText}
+                      </span>
+                    </div>
+                    <div className="px-2.5 py-1.5 rounded-[10px] glass-tile flex items-center justify-between gap-1">
+                      <span className="text-[var(--text-muted)] text-[10px]">{t.pbRatio}</span>
+                      <span className="font-num font-semibold text-[var(--text-primary)]">
+                        {quote.pbRatio != null && Number.isFinite(quote.pbRatio)
+                          ? quote.pbRatio.toFixed(2)
+                          : '—'}
+                      </span>
+                    </div>
+                    <div className="px-2.5 py-1.5 rounded-[10px] glass-tile flex items-center justify-between gap-1">
+                      <span className="text-[var(--text-muted)] text-[10px]">{t.marketCap}</span>
+                      <span className="font-num font-semibold text-[var(--text-primary)]">
+                        {formatCompactNumber(quote.marketCap, language)}
+                      </span>
+                    </div>
+                    <div className="col-span-2 px-2.5 py-1.5 rounded-[10px] glass-tile flex items-center justify-between gap-1">
+                      <span className="text-[var(--text-muted)] text-[10px]">{t.turnover}</span>
+                      <span className="font-num font-semibold text-[var(--text-primary)]">
+                        {quote.turnoverRate != null && Number.isFinite(quote.turnoverRate)
+                          ? `${quote.turnoverRate.toFixed(2)}%`
+                          : '—'}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {has52W && (
+                  <div className="flex flex-col gap-1 pt-0.5">
+                    <div className="flex items-center justify-between text-[10px]">
+                      <span className="text-[var(--text-muted)]">{t.range52WPosLabel}</span>
+                      <span className="font-num font-semibold text-[var(--text-primary)]">
+                        {pos52WPct.toFixed(1)}%
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-black/15 dark:bg-white/10 overflow-hidden">
+                      <div
+                        className="h-full rounded-full transition-all duration-300"
+                        style={{
+                          width: `${pos52WPct}%`,
+                          backgroundColor: 'var(--accent)',
+                        }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between font-num text-[9.5px] text-[var(--text-muted)]">
+                      <span>{formatPlainPrice(quote!.fiftyTwoWeekLow)}</span>
+                      <span>{formatPlainPrice(quote!.fiftyTwoWeekHigh)}</span>
+                    </div>
+                  </div>
                 )}
               </div>
-
-              <div className="grid grid-cols-2 gap-1.5 text-[11px]">
-                <div className="px-2.5 py-1.5 rounded-[10px] glass-tile flex items-center justify-between gap-1">
-                  <span className="text-[var(--text-muted)] text-[10px]">{t.peRatio}</span>
-                  <span className="font-num font-semibold text-[var(--text-primary)]">
-                    {quote.peRatio != null && Number.isFinite(quote.peRatio)
-                      ? quote.peRatio.toFixed(2)
-                      : '—'}
-                  </span>
-                </div>
-                <div className="px-2.5 py-1.5 rounded-[10px] glass-tile flex items-center justify-between gap-1">
-                  <span className="text-[var(--text-muted)] text-[10px]">{t.earningsYieldLabel}</span>
-                  <span className="font-num font-semibold text-[var(--text-primary)]">
-                    {earningsYieldText}
-                  </span>
-                </div>
-                <div className="px-2.5 py-1.5 rounded-[10px] glass-tile flex items-center justify-between gap-1">
-                  <span className="text-[var(--text-muted)] text-[10px]">{t.pbRatio}</span>
-                  <span className="font-num font-semibold text-[var(--text-primary)]">
-                    {quote.pbRatio != null && Number.isFinite(quote.pbRatio)
-                      ? quote.pbRatio.toFixed(2)
-                      : '—'}
-                  </span>
-                </div>
-                <div className="px-2.5 py-1.5 rounded-[10px] glass-tile flex items-center justify-between gap-1">
-                  <span className="text-[var(--text-muted)] text-[10px]">{t.marketCap}</span>
-                  <span className="font-num font-semibold text-[var(--text-primary)]">
-                    {formatCompactNumber(quote.marketCap, language)}
-                  </span>
-                </div>
-                <div className="col-span-2 px-2.5 py-1.5 rounded-[10px] glass-tile flex items-center justify-between gap-1">
-                  <span className="text-[var(--text-muted)] text-[10px]">{t.turnover}</span>
-                  <span className="font-num font-semibold text-[var(--text-primary)]">
-                    {quote.turnoverRate != null && Number.isFinite(quote.turnoverRate)
-                      ? `${quote.turnoverRate.toFixed(2)}%`
-                      : '—'}
-                  </span>
-                </div>
-              </div>
-
-              {has52W && (
-                <div className="flex flex-col gap-1 pt-0.5">
-                  <div className="flex items-center justify-between text-[10px]">
-                    <span className="text-[var(--text-muted)]">{t.range52WPosLabel}</span>
-                    <span className="font-num font-semibold text-[var(--text-primary)]">
-                      {pos52WPct.toFixed(1)}%
-                    </span>
-                  </div>
-                  <div className="h-1.5 w-full rounded-full bg-black/15 dark:bg-white/10 overflow-hidden">
-                    <div
-                      className="h-full rounded-full transition-all duration-300"
-                      style={{
-                        width: `${pos52WPct}%`,
-                        backgroundColor: 'var(--accent)',
-                      }}
-                    />
-                  </div>
-                  <div className="flex items-center justify-between font-num text-[9.5px] text-[var(--text-muted)]">
-                    <span>{formatPlainPrice(quote!.fiftyTwoWeekLow)}</span>
-                    <span>{formatPlainPrice(quote!.fiftyTwoWeekHigh)}</span>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
+            );
+          })()}
 
           {/* 3c. AI Technical Diagnosis Card */}
           <div className="rounded-[16px] p-3 glass-tile flex flex-col gap-2">

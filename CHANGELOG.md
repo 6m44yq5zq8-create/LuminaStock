@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.4.3 (2026-12-09)
+
+### Comprehensive Crypto Support
+- **Multi-Engine Crypto Feed & Smart Routing (`electron/cryptoService.ts`, `electron/sourceRouter.ts`, `electron/stockService.ts`, `electron/customApiService.ts`)**: Added zero-key Binance and OKX spot data feeds with automatic `Binance -> OKX -> Yahoo` failover routing, built-in crypto catalog & Chinese/English alias search (`BTC`/`比特币`, `ETH`/`以太坊`, `DOGE`/`狗狗币`, `PEPE`, `SHIB`, etc.), stablecoin FX parity (`USDT`/`USDC`/`FDUSD`/`BUSD`/`DAI = 1`), and custom API symbol formatters for Twelve Data, Finnhub, Alpha Vantage, and Polygon.
+- **Micro-Cap Precision & Chart Formatting (`shared/cryptoUtils.ts`, `src/utils/format.ts`, `src/utils/chartSeries.ts`, `src/components/StockChart.tsx`, `src/utils/indicators.ts`)**: Extended price, indicator, script, quant pivot/MACD, alert, and chart axis formatting up to 8–10 decimals for sub-dollar tokens like `PEPE`/`SHIB`/`DOGE` while preserving fractional trading volumes.
+- **24/7 UTC Sessions, 365-Day Quant & Crypto Portfolio Analytics (`src/utils/marketHours.ts`, `src/utils/quant.ts`, `src/utils/statementParser.ts`, `src/utils/portfolioAnalytics.ts`, `src/components/StockHeroHeader.tsx`, `src/components/MarketHeatmap.tsx`, `src/components/PortfolioAnalytics.tsx`)**: Added 24/7 UTC trading session indicators, `Spot` badges, 365-day/24h volatility annualization, crypto CSV statement parsing, fractional share holdings & rebalance quantities, `CRYPTO`/`COMMODITY` allocation buckets, `BTC-USD` benchmark option, and heatmap asset filters.
+
 ## v1.4.2 (2026-12-08)
 
 - 优化 UI 文字提示

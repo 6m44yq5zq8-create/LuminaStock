@@ -39,6 +39,11 @@ import {
   formatAlertConditionSummary,
   isAlertArmed,
 } from '../shared/alertUtils';
+import {
+  buildCryptoIdentifier,
+  getAdaptivePriceDecimals,
+  parseCryptoPair,
+} from '../shared/cryptoUtils';
 import { normalizeBrokerSymbol } from '../shared/symbolNormalizer';
 import {
   diagnosePortfolioRisk,
@@ -235,6 +240,10 @@ function resolveAlertStock(
   const hintMarket = colonIdx > 0 ? alert.stockId.slice(0, colonIdx) : undefined;
   const rawSym = colonIdx > 0 ? alert.stockId.slice(colonIdx + 1) : alert.symbol;
   if (hintMarket === 'GLOBAL') {
+    const parsedCrypto = parseCryptoPair(rawSym || alert.symbol, { allowBareCatalog: true });
+    if (parsedCrypto) {
+      return buildCryptoIdentifier(parsedCrypto.base, parsedCrypto.currency, alert.name);
+    }
     return {
       id: alert.stockId,
       symbol: alert.symbol,
@@ -608,8 +617,7 @@ async function runBackgroundMonitorTick(): Promise<void> {
       let alertsChanged = false;
       const labels = getTrayLabels(settings.language);
       const nowMs = Date.now();
-      const fmtNum = (val: number) =>
-        Math.abs(val) < 1 ? val.toFixed(4) : val.toFixed(2);
+      const fmtNum = (val: number) => val.toFixed(getAdaptivePriceDecimals(val));
       const updatedAlerts = alerts.map((al) => {
         const q = quotes[al.stockId];
         const res = evaluatePriceAlert(al, q, nowMs);

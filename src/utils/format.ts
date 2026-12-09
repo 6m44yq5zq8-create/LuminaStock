@@ -4,7 +4,18 @@ export function formatPrice(value: number | undefined | null, currency?: string)
   if (value === undefined || value === null || !Number.isFinite(value)) return '—';
   const abs = Math.abs(value);
   const noDecimals = currency?.toUpperCase() === 'JPY' || currency?.toUpperCase() === 'KRW';
-  const decimals = noDecimals && abs >= 1 ? 0 : abs > 0 && abs < 0.001 ? 6 : abs > 0 && abs < 0.01 ? 5 : abs > 0 && abs < 1 ? 4 : 2;
+  const decimals =
+    noDecimals && abs >= 1
+      ? 0
+      : abs > 0 && abs < 0.0001
+      ? 8
+      : abs > 0 && abs < 0.001
+      ? 6
+      : abs > 0 && abs < 0.01
+      ? 5
+      : abs > 0 && abs < 1
+      ? 4
+      : 2;
   const formatted = value.toLocaleString('en-US', {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
@@ -17,7 +28,16 @@ export function formatPrice(value: number | undefined | null, currency?: string)
 export function formatPlainPrice(value: number | undefined | null): string {
   if (value === undefined || value === null || !Number.isFinite(value)) return '—';
   const abs = Math.abs(value);
-  const decimals = abs > 0 && abs < 0.001 ? 6 : abs > 0 && abs < 0.01 ? 5 : abs > 0 && abs < 1 ? 4 : 2;
+  const decimals =
+    abs > 0 && abs < 0.0001
+      ? 8
+      : abs > 0 && abs < 0.001
+      ? 6
+      : abs > 0 && abs < 0.01
+      ? 5
+      : abs > 0 && abs < 1
+      ? 4
+      : 2;
   return value.toLocaleString('en-US', {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
@@ -28,6 +48,11 @@ export function currencySymbol(currency?: string): string {
   if (currency === 'GBp') return '';
   switch (currency?.toUpperCase()) {
     case 'USD':
+    case 'USDT':
+    case 'USDC':
+    case 'FDUSD':
+    case 'BUSD':
+    case 'DAI':
       return '$';
     case 'CNY':
     case 'RMB':
@@ -46,6 +71,10 @@ export function currencySymbol(currency?: string): string {
       return 'NT$';
     case 'CHF':
       return 'CHF ';
+    case 'BTC':
+      return '₿';
+    case 'ETH':
+      return 'Ξ';
     default:
       return '';
   }
@@ -55,6 +84,29 @@ export function formatSigned(value: number | undefined | null, suffix = ''): str
   if (value === undefined || value === null || !Number.isFinite(value)) return '—';
   const sign = value > 0 ? '+' : '';
   return `${sign}${value.toFixed(2)}${suffix}`;
+}
+
+export function formatSignedPrice(value: number | undefined | null): string {
+  if (value === undefined || value === null || !Number.isFinite(value)) return '—';
+  if (value === 0) return '0.00';
+  const abs = Math.abs(value);
+  const sign = value > 0 ? '+' : '';
+  if (abs >= 1) return `${sign}${value.toFixed(2)}`;
+  const decimals = abs < 0.0001 ? 8 : abs < 0.001 ? 6 : abs < 0.01 ? 5 : 4;
+  return `${sign}${value.toFixed(decimals)}`;
+}
+
+export function formatQuantity(value: number | undefined | null, isCrypto = false): string {
+  if (value === undefined || value === null || !Number.isFinite(value)) return '—';
+  if (!isCrypto && Number.isInteger(value)) {
+    return value.toLocaleString('en-US');
+  }
+  const abs = Math.abs(value);
+  const maxDigits = abs < 0.001 ? 8 : abs < 1 ? 6 : abs < 100 ? 4 : 2;
+  return value.toLocaleString('en-US', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: maxDigits,
+  });
 }
 
 export function formatCompactNumber(value: number | undefined | null, lang: LanguageCode): string {

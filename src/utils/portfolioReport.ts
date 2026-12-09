@@ -1,3 +1,4 @@
+import { isCryptoAsset, roundAdaptivePrice } from '../../shared/cryptoUtils';
 import type {
   JournalEntry,
   PortfolioCurrency,
@@ -72,7 +73,9 @@ export function buildPortfolioMarkdownReport(input: PortfolioReportInput): strin
 
   for (const r of summary.rows) {
     lines.push(
-      `| ${r.stock.symbol} | ${r.stock.name.replace(/\|/g, '/')} | ${r.stock.market} | ${r.accountName} | ${
+      `| ${r.stock.symbol} | ${r.stock.name.replace(/\|/g, '/')} | ${
+        isCryptoAsset(r.stock) ? 'CRYPTO' : r.stock.market
+      } | ${r.accountName} | ${
         privacyMode ? '••••' : r.position.shares
       } | ${fmtMoney(r.marketValueBase, baseCurrency, privacyMode)} | ${r.weightPct.toFixed(1)}% | ${formatSigned(
         r.totalPnlPct,
@@ -125,7 +128,7 @@ export function buildPortfolioMarkdownReport(input: PortfolioReportInput): strin
     }
   }
 
-  lines.push('', '---', '_Generated locally by LuminaStock v1.4.2 Analytics Engine._');
+  lines.push('', '---', '_Generated locally by LuminaStock v1.4.3 Analytics Engine._');
   return lines.join('\n');
 }
 
@@ -152,9 +155,9 @@ export function buildPortfolioCsvReport(input: PortfolioReportInput): string {
     r.stock.market,
     r.accountName,
     r.currency,
-    privacyMode ? 'MASKED' : r.position.shares,
-    privacyMode ? 'MASKED' : r.position.avgCost.toFixed(4),
-    r.price.toFixed(4),
+    privacyMode ? 'MASKED' : Number(r.position.shares.toFixed(8)),
+    privacyMode ? 'MASKED' : roundAdaptivePrice(r.position.avgCost, 4),
+    roundAdaptivePrice(r.price, 4),
     privacyMode ? 'MASKED' : r.marketValueBase.toFixed(2),
     r.weightPct.toFixed(2),
     privacyMode ? 'MASKED' : r.totalPnlBase.toFixed(2),
@@ -341,7 +344,7 @@ export function renderPortfolioSummaryCardPng(
 
   ctx.fillStyle = textMuted;
   ctx.font = '12px system-ui, -apple-system, sans-serif';
-  ctx.fillText('Generated locally by LuminaStock v1.4.2', 44, 772);
+  ctx.fillText('Generated locally by LuminaStock v1.4.3', 44, 772);
 
   return canvas.toDataURL('image/png');
 }

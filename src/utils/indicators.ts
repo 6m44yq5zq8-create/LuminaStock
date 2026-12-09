@@ -1,3 +1,4 @@
+import { roundAdaptivePrice } from '../../shared/cryptoUtils';
 import type { CandlePoint } from '../../shared/types';
 
 export interface LinePoint {
@@ -43,10 +44,10 @@ export function computeHeikinAshi(candles: CandlePoint[]): CandlePoint[] {
 
     result.push({
       time: cur.time,
-      open: Number(haOpen.toFixed(4)),
-      high: Number(haHigh.toFixed(4)),
-      low: Number(haLow.toFixed(4)),
-      close: Number(haClose.toFixed(4)),
+      open: roundAdaptivePrice(haOpen, 4),
+      high: roundAdaptivePrice(haHigh, 4),
+      low: roundAdaptivePrice(haLow, 4),
+      close: roundAdaptivePrice(haClose, 4),
       volume: cur.volume,
     });
   }
@@ -67,7 +68,7 @@ export function computeSMA(candles: CandlePoint[], period: number): LinePoint[] 
     if (i >= period - 1) {
       result.push({
         time: candles[i].time,
-        value: Number((sum / period).toFixed(4)),
+        value: roundAdaptivePrice(sum / period, 4),
       });
     }
   }
@@ -89,7 +90,7 @@ export function computeEMA(candles: CandlePoint[], period: number): LinePoint[] 
     if (i >= period - 1 || candles.length < period) {
       result.push({
         time: candles[i].time,
-        value: Number(ema.toFixed(4)),
+        value: roundAdaptivePrice(ema, 4),
       });
     }
   }
@@ -119,9 +120,9 @@ export function computeBollingerBands(
     const stdDev = Math.sqrt(sqDiffSum / period);
     result.push({
       time: candles[i].time,
-      upper: Number((mean + stdDevMultiplier * stdDev).toFixed(4)),
-      middle: Number(mean.toFixed(4)),
-      lower: Number((mean - stdDevMultiplier * stdDev).toFixed(4)),
+      upper: roundAdaptivePrice(mean + stdDevMultiplier * stdDev, 4),
+      middle: roundAdaptivePrice(mean, 4),
+      lower: roundAdaptivePrice(mean - stdDevMultiplier * stdDev, 4),
     });
   }
   return result;
@@ -135,16 +136,16 @@ export function computeVWAP(candles: CandlePoint[]): LinePoint[] {
 
   for (const c of candles) {
     if (typeof c.avg === 'number' && Number.isFinite(c.avg) && c.avg > 0) {
-      result.push({ time: c.time, value: Number(c.avg.toFixed(4)) });
+      result.push({ time: c.time, value: roundAdaptivePrice(c.avg, 4) });
       continue;
     }
     const typical = (c.high + c.low + c.close) / 3;
-    const vol = Math.max(c.volume || 0, 1);
+    const vol = c.volume && c.volume > 0 ? c.volume : 1;
     cumPV += typical * vol;
     cumVol += vol;
     result.push({
       time: c.time,
-      value: Number((cumPV / cumVol).toFixed(4)),
+      value: roundAdaptivePrice(cumPV / cumVol, 4),
     });
   }
   return result;
@@ -177,9 +178,9 @@ export function computeMACD(
     if (i >= slow - 1) {
       result.push({
         time: candles[i].time,
-        macd: Number(macd.toFixed(4)),
-        signal: Number(signal.toFixed(4)),
-        histogram: Number(histogram.toFixed(4)),
+        macd: roundAdaptivePrice(macd, 4, 10),
+        signal: roundAdaptivePrice(signal, 4, 10),
+        histogram: roundAdaptivePrice(histogram, 4, 10),
       });
     }
   }

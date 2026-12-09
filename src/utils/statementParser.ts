@@ -53,8 +53,9 @@ function parseNumericCell(raw?: string): number {
   if (!raw) return NaN;
   const cleaned = raw
     .replace(/\u00A0/g, '')
-    .replace(/[$¥￥€£,%\s]/g, '')
-    .replace(/^(HK|US|CNY|USD|EUR|JPY|GBP|CHF|TWD|KRW)\$?/i, '')
+    .replace(/[$¥￥€£₿Ξ,%\s]/g, '')
+    .replace(/^(HK|US|CNY|USD|USDT|USDC|EUR|JPY|GBP|CHF|TWD|KRW)\$?/i, '')
+    .replace(/(USDT|USDC|USD|BTC|ETH|CNY|HKD|EUR)$/i, '')
     .trim();
   if (!cleaned || cleaned === '-' || cleaned === '--') return NaN;
   const n = Number(cleaned);
@@ -78,7 +79,25 @@ interface ColumnMap {
   currency: number;
 }
 
-const SYMBOL_ALIASES = ['symbol', 'ticker', 'stockcode', 'code', '证券代码', '股票代码', '代码', '标的', '證券代碼', '銘柄コード'];
+const SYMBOL_ALIASES = [
+  'symbol',
+  'ticker',
+  'stockcode',
+  'code',
+  'coin',
+  'asset',
+  'token',
+  'pair',
+  '证券代码',
+  '股票代码',
+  '代码',
+  '标的',
+  '币种',
+  '交易对',
+  '代币',
+  '證券代碼',
+  '銘柄コード',
+];
 const NAME_ALIASES = ['name', 'description', 'security', 'company', '证券名称', '股票名称', '名称', '證券名稱', '銘柄名'];
 const SHARES_ALIASES = [
   'shares',
@@ -87,11 +106,18 @@ const SHARES_ALIASES = [
   'position',
   'units',
   'holdingqty',
+  'balance',
+  'amount',
+  'available',
+  'holding',
   '持仓数量',
+  '持仓量',
   '股票余额',
   '当前持仓',
   '实际持仓',
   '可用余额',
+  '可用',
+  '余额',
   '持仓',
   '数量',
   '持股數',
@@ -102,23 +128,27 @@ const COST_ALIASES = [
   'avgprice',
   'averageprice',
   'avgentryprice',
+  'avgbuyprice',
+  'buyprice',
   'costbasisprice',
   'costprice',
   'cost',
   'entryprice',
   'unitcost',
   '成本价',
+  '成本均价',
   '持仓成本',
   '持仓成本价',
   '买入均价',
+  '开仓均价',
   '参考成本价',
   '摊薄成本价',
   '成本',
   '均价',
 ];
 const MARKET_VAL_ALIASES = ['marketvalue', 'value', 'positionvalue', '市值', '最新市值', '参考市值'];
-const ACCOUNT_ALIASES = ['account', 'accountname', 'broker', '账户', '资金账号', '券商'];
-const CURRENCY_ALIASES = ['currency', 'ccy', '币种', '幣種', '通貨'];
+const ACCOUNT_ALIASES = ['account', 'accountname', 'broker', 'exchange', '账户', '资金账号', '券商', '交易所'];
+const CURRENCY_ALIASES = ['currency', 'ccy', 'quote', '币种', '計價幣種', '幣種', '通貨'];
 
 function matchColumnHeader(cells: string[]): ColumnMap | null {
   const normalized = cells.map(normalizeHeaderKey);
@@ -244,8 +274,14 @@ export function parseBrokerStatement(
   }
 
   const headerJoined = headerIdx >= 0 ? rawLines[headerIdx] : '';
+  const headerLower = headerJoined.toLowerCase();
+  const isCryptoCsvHeader =
+    /\b(coin|token|pair)\b|币种|交易对|代币/.test(headerLower);
+
   const detectedBrokerHint = htmlTsv
     ? 'HTML Table / XLS'
+    : isCryptoCsvHeader
+    ? 'Crypto Exchange CSV'
     : /[\u4e00-\u9fff]/.test(headerJoined)
     ? 'A-Share / CN Broker CSV'
     : colMap && (headerJoined.toLowerCase().includes('costbasis') || headerJoined.toLowerCase().includes('listing'))
@@ -319,7 +355,7 @@ export function parseBrokerStatement(
       Number.isFinite(avgCost) &&
       avgCost > 0
     ) {
-      shares = Number((marketValue / avgCost).toFixed(4));
+      shares = Number((marketValue / avgCost).toFixed(8));
     }
 
     if (!Number.isFinite(shares) || shares <= 0 || !Number.isFinite(avgCost) || avgCost <= 0) {
@@ -334,20 +370,21 @@ export function parseBrokerStatement(
       defaultAccountName.trim() ||
       'Imported';
 
-    const stock = normalizeBrokerSymbol(rawSym, undefined, undefined, currency, name);
+    const hintMarket = isCryptoCsvHeader ? 'CRYPTO' : undefined;
+    const stock = normalizeBrokerSymbol(rawSym, hintMarket, accountName, currency, name);
     const key = `${accountName.toLowerCase()}::${stock.id}`;
     const existing = merged.get(key);
     if (existing) {
-      const totalShares = existing.shares + shares;
+      const totalShares = Number((existing.shares + shares).toFixed(8));
       existing.avgCost = Number(
-        ((existing.shares * existing.avgCost + shares * avgCost) / totalShares).toFixed(4)
+        ((existing.shares * existing.avgCost + shares * avgCost) / totalShares).toFixed(8)
       );
       existing.shares = totalShares;
     } else {
       merged.set(key, {
         stock,
-        shares,
-        avgCost: Number(avgCost.toFixed(4)),
+        shares: Number(shares.toFixed(8)),
+        avgCost: Number(avgCost.toFixed(8)),
         accountName,
       });
     }

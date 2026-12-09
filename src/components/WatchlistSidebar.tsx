@@ -17,6 +17,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { isCryptoAsset } from '../../shared/cryptoUtils';
 import type {
   ColorScheme,
   FavoriteStock,
@@ -29,7 +30,7 @@ import type {
   WorkspaceViewMode,
 } from '../../shared/types';
 import type { FullTranslationDict } from '../i18n/extra';
-import { formatPlainPrice, formatSigned, getTrendPalette } from '../utils/format';
+import { formatPlainPrice, formatSigned, formatSignedPrice, getTrendPalette } from '../utils/format';
 import { AnchoredPopover } from './AnchoredPopover';
 import { GlassCard, GlassPill } from './LiquidGlass';
 import { Sparkline } from './Sparkline';
@@ -403,7 +404,7 @@ export const WatchlistSidebar: React.FC<WatchlistSidebarProps> = ({
                         </span>
                         {!isUltraNarrow && (
                           <span className="text-[9px] font-semibold px-1.5 py-[1px] rounded glass-tile text-[var(--text-muted)] shrink-0">
-                            {t.markets[fav.market]}
+                            {isCryptoAsset(fav) ? t.assetFilterCrypto : t.markets[fav.market]}
                           </span>
                         )}
                         {hasPos && (
@@ -445,7 +446,7 @@ export const WatchlistSidebar: React.FC<WatchlistSidebarProps> = ({
                             className="font-num text-[10px] font-medium opacity-80"
                             style={{ color: trendColor }}
                           >
-                            {formatSigned(q.change)}
+                            {formatSignedPrice(q.change)}
                           </span>
                         )}
                         <span

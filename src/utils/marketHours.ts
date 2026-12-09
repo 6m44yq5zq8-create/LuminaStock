@@ -52,13 +52,37 @@ const MARKET_SCHEDULES: Record<MarketCode, ExchangeSchedule> = {
 export interface MarketSessionStatus {
   isOpen: boolean;
   localTime: string;
+  is24x7?: boolean;
 }
 
 /**
  * Evaluates whether a given exchange is currently in regular trading hours
  * using IANA timezones (automatically DST-accurate across US/EU/UK/Asia).
+ * Cryptocurrency assets trade 24/7 year-round (UTC clock).
  */
-export function getMarketSessionStatus(market: MarketCode, now = new Date()): MarketSessionStatus {
+export function getMarketSessionStatus(
+  market: MarketCode,
+  now = new Date(),
+  assetType?: string
+): MarketSessionStatus {
+  if (assetType === 'CRYPTO') {
+    try {
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'UTC',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }).formatToParts(now);
+      const hour = Number(parts.find((p) => p.type === 'hour')?.value || '0') % 24;
+      const minute = Number(parts.find((p) => p.type === 'minute')?.value || '0');
+      const hh = String(hour).padStart(2, '0');
+      const mm = String(minute).padStart(2, '0');
+      return { isOpen: true, localTime: `${hh}:${mm}`, is24x7: true };
+    } catch {
+      return { isOpen: true, localTime: '--:--', is24x7: true };
+    }
+  }
+
   const sched = MARKET_SCHEDULES[market] ?? MARKET_SCHEDULES.US;
   try {
     const parts = new Intl.DateTimeFormat('en-US', {

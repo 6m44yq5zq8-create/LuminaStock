@@ -78,6 +78,14 @@ export interface V14Translations {
   exportPngCard: string;
   exportedMarkdown: string;
   exportedPngCard: string;
+
+  market24x7: string;
+  cryptoSpot: string;
+  cryptoSpotTooltip: string;
+  volume24h: string;
+  turnover24h: string;
+  cryptoOverviewTitle: string;
+  quantityLabel: string;
 }
 
 export const V14_TRANSLATIONS: Record<LanguageCode, V14Translations> = {
@@ -159,6 +167,14 @@ export const V14_TRANSLATIONS: Record<LanguageCode, V14Translations> = {
     exportPngCard: 'Summary PNG (.png)',
     exportedMarkdown: 'Portfolio Markdown report exported.',
     exportedPngCard: 'Portfolio summary card exported.',
+
+    market24x7: '24/7',
+    cryptoSpot: 'SPOT',
+    cryptoSpotTooltip: '24/7 spot price (no splits or dividends)',
+    volume24h: '24h Vol',
+    turnover24h: '24h Turnover',
+    cryptoOverviewTitle: '24h Market Snapshot',
+    quantityLabel: 'Quantity',
   },
   'zh-CN': {
     aiCopilotSection: 'AI 助手',
@@ -238,6 +254,14 @@ export const V14_TRANSLATIONS: Record<LanguageCode, V14Translations> = {
     exportPngCard: '汇总卡片 (.png)',
     exportedMarkdown: '组合复盘 Markdown 报告已导出。',
     exportedPngCard: '组合汇总卡片 PNG 已导出。',
+
+    market24x7: '24h 交易',
+    cryptoSpot: '现货',
+    cryptoSpotTooltip: '加密货币 24 小时现货行情（无除权复权）',
+    volume24h: '24h 成交量',
+    turnover24h: '24h 成交额',
+    cryptoOverviewTitle: '24h 行情概览',
+    quantityLabel: '持仓数量',
   },
   'zh-TW': {
     aiCopilotSection: 'AI 助手',
@@ -317,6 +341,14 @@ export const V14_TRANSLATIONS: Record<LanguageCode, V14Translations> = {
     exportPngCard: '彙總卡片 (.png)',
     exportedMarkdown: '投資組合 Markdown 報告已匯出。',
     exportedPngCard: '投資組合彙總圖卡已匯出。',
+
+    market24x7: '24h 交易',
+    cryptoSpot: '現貨',
+    cryptoSpotTooltip: '加密貨幣 24 小時現貨行情（無除權復權）',
+    volume24h: '24h 成交量',
+    turnover24h: '24h 成交額',
+    cryptoOverviewTitle: '24h 行情概覽',
+    quantityLabel: '持倉數量',
   },
   ja: {
     aiCopilotSection: 'AI アシスタント',
@@ -396,6 +428,14 @@ export const V14_TRANSLATIONS: Record<LanguageCode, V14Translations> = {
     exportPngCard: 'サマリー PNG (.png)',
     exportedMarkdown: 'Markdown レポートを出力しました。',
     exportedPngCard: 'サマリーカード PNG を出力しました。',
+
+    market24x7: '24時間',
+    cryptoSpot: '現物',
+    cryptoSpotTooltip: '24時間現物価格（分割・配当調整なし）',
+    volume24h: '24h出来高',
+    turnover24h: '24h売買代金',
+    cryptoOverviewTitle: '24時間サマリー',
+    quantityLabel: '保有数量',
   },
   ko: {
     aiCopilotSection: 'AI 어시스턴트',
@@ -475,6 +515,14 @@ export const V14_TRANSLATIONS: Record<LanguageCode, V14Translations> = {
     exportPngCard: '요약 카드 (.png)',
     exportedMarkdown: '포트폴리오 Markdown 리포트를 저장했습니다.',
     exportedPngCard: '포트폴리오 요약 PNG 카드를 저장했습니다.',
+
+    market24x7: '24시간',
+    cryptoSpot: '현물',
+    cryptoSpotTooltip: '24시간 현물 시세 (분할·배당 없음)',
+    volume24h: '24h 거래량',
+    turnover24h: '24h 거래대금',
+    cryptoOverviewTitle: '24시간 시세 요약',
+    quantityLabel: '보유 수량',
   },
   de: {
     aiCopilotSection: 'KI-Assistent',
@@ -555,6 +603,14 @@ export const V14_TRANSLATIONS: Record<LanguageCode, V14Translations> = {
     exportPngCard: 'Übersichtskarte (.png)',
     exportedMarkdown: 'Portfolio-Markdown-Bericht exportiert.',
     exportedPngCard: 'Portfolio-Übersichtskarte als PNG exportiert.',
+
+    market24x7: '24/7',
+    cryptoSpot: 'SPOT',
+    cryptoSpotTooltip: '24/7-Spotkurs (ohne Splits oder Dividenden)',
+    volume24h: '24h Vol',
+    turnover24h: '24h Umsatz',
+    cryptoOverviewTitle: '24h Marktübersicht',
+    quantityLabel: 'Menge',
   },
   fr: {
     aiCopilotSection: 'Assistant IA',
@@ -634,6 +690,14 @@ export const V14_TRANSLATIONS: Record<LanguageCode, V14Translations> = {
     exportPngCard: 'Carte résumé (.png)',
     exportedMarkdown: 'Rapport Markdown exporté.',
     exportedPngCard: 'Carte résumé PNG exportée.',
+
+    market24x7: '24h/24',
+    cryptoSpot: 'SPOT',
+    cryptoSpotTooltip: 'Cours spot 24h/24 (sans division ni dividende)',
+    volume24h: 'Vol 24h',
+    turnover24h: 'Montant 24h',
+    cryptoOverviewTitle: 'Aperçu 24h',
+    quantityLabel: 'Quantité',
   },
   es: {
     aiCopilotSection: 'Asistente IA',
@@ -713,6 +777,14 @@ export const V14_TRANSLATIONS: Record<LanguageCode, V14Translations> = {
     exportPngCard: 'Tarjeta resumen (.png)',
     exportedMarkdown: 'Informe Markdown exportado.',
     exportedPngCard: 'Tarjeta resumen PNG exportada.',
+
+    market24x7: '24/7',
+    cryptoSpot: 'SPOT',
+    cryptoSpotTooltip: 'Precio spot 24/7 (sin splits ni dividendos)',
+    volume24h: 'Vol 24h',
+    turnover24h: 'Negoc. 24h',
+    cryptoOverviewTitle: 'Resumen 24h',
+    quantityLabel: 'Cantidad',
   },
   pt: {
     aiCopilotSection: 'Assistente IA',
@@ -792,6 +864,14 @@ export const V14_TRANSLATIONS: Record<LanguageCode, V14Translations> = {
     exportPngCard: 'Cartão PNG (.png)',
     exportedMarkdown: 'Relatório Markdown exportado.',
     exportedPngCard: 'Cartão de resumo PNG exportado.',
+
+    market24x7: '24/7',
+    cryptoSpot: 'SPOT',
+    cryptoSpotTooltip: 'Preço spot 24/7 (sem desdobramentos)',
+    volume24h: 'Vol 24h',
+    turnover24h: 'Giro 24h',
+    cryptoOverviewTitle: 'Resumo 24h',
+    quantityLabel: 'Quantidade',
   },
   ru: {
     aiCopilotSection: 'ИИ-ассистент',
@@ -871,5 +951,13 @@ export const V14_TRANSLATIONS: Record<LanguageCode, V14Translations> = {
     exportPngCard: 'Карточка PNG (.png)',
     exportedMarkdown: 'Отчёт Markdown экспортирован.',
     exportedPngCard: 'Карточка портфеля PNG экспортирована.',
+
+    market24x7: '24/7',
+    cryptoSpot: 'СПОТ',
+    cryptoSpotTooltip: 'Спотовая цена 24/7 (без сплитов и дивидендов)',
+    volume24h: 'Объём 24ч',
+    turnover24h: 'Оборот 24ч',
+    cryptoOverviewTitle: 'Сводка за 24ч',
+    quantityLabel: 'Количество',
   },
 };

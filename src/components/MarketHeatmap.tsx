@@ -1,5 +1,6 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { ArrowLeft, Grid3X3 } from 'lucide-react';
+import { isCryptoAsset } from '../../shared/cryptoUtils';
 import type {
   ColorScheme,
   FavoriteStock,
@@ -66,6 +67,8 @@ export const MarketHeatmap: React.FC<MarketHeatmapProps> = ({
   onSelectStock,
   onBackToChart,
 }) => {
+  const [assetFilter, setAssetFilter] = useState<'all' | 'equities' | 'crypto'>('all');
+
   const items = useMemo(() => {
     const map = new Map<string, StockIdentifier>();
     for (const f of favorites) map.set(f.id, f);
@@ -74,16 +77,31 @@ export const MarketHeatmap: React.FC<MarketHeatmapProps> = ({
     }
 
     const sorted = [...map.values()]
+      .filter((s) => {
+        const crypto = isCryptoAsset(s);
+        if (assetFilter === 'crypto') return crypto;
+        if (assetFilter === 'equities') return !crypto && s.assetType !== 'COMMODITY';
+        return true;
+      })
       .map((s) => {
         const q = quotes[s.id];
         if (!q) return null;
         const curr = q.currency || s.currency || 'USD';
         const rate = fxRates[curr] || 1;
-        const mcapUsd = q.marketCap && q.marketCap > 0 ? q.marketCap / rate : 0;
+        const rawWeight =
+          q.marketCap && q.marketCap > 0
+            ? q.marketCap
+            : q.amount && q.amount > 0
+            ? q.amount
+            : (q.volume || 0) * (q.price || 0);
+        const mcapUsd = rawWeight > 0 ? rawWeight / rate : 0;
         return { stock: s, quote: q, mcapUsd };
       })
       .filter((x): x is NonNullable<typeof x> => Boolean(x))
-      .sort((a, b) => b.mcapUsd - a.mcapUsd || Math.abs(b.quote.changePercent) - Math.abs(a.quote.changePercent));
+      .sort(
+        (a, b) =>
+          b.mcapUsd - a.mcapUsd || Math.abs(b.quote.changePercent) - Math.abs(a.quote.changePercent)
+      );
 
     return sorted.map((entry, idx) => {
       // Proportional visual hierarchy: top 2 mega-caps 2x2, next 3 large-caps 2x1, others 1x1
@@ -91,11 +109,11 @@ export const MarketHeatmap: React.FC<MarketHeatmapProps> = ({
       const rowSpan = idx < 2 ? 2 : 1;
       return { ...entry, colSpan, rowSpan };
     });
-  }, [favorites, popularStocks, quotes, fxRates]);
+  }, [favorites, popularStocks, quotes, fxRates, assetFilter]);
 
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-3 overflow-hidden animate-view-in">
-      <GlassCard elevated className="rounded-[22px] px-4 py-3 flex items-center justify-between gap-3">
+      <GlassCard elevated className="rounded-[22px] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <Grid3X3 className="w-4 h-4 text-[var(--accent)]" />
@@ -106,10 +124,35 @@ export const MarketHeatmap: React.FC<MarketHeatmapProps> = ({
           </p>
         </div>
 
-        <GlassPill onClick={onBackToChart} active>
-          <ArrowLeft className="w-3.5 h-3.5" />
-          <span>{t.backToChart}</span>
-        </GlassPill>
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-1 p-0.5 rounded-full glass-tile text-[11px]">
+            {(
+              [
+                { id: 'all', label: t.assetFilterAll },
+                { id: 'equities', label: t.assetFilterEquities },
+                { id: 'crypto', label: t.assetFilterCrypto },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setAssetFilter(opt.id)}
+                className={`px-2.5 py-1 rounded-full font-medium cursor-pointer transition-colors ${
+                  assetFilter === opt.id
+                    ? 'liquid-pill-active text-[var(--text-primary)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <GlassPill onClick={onBackToChart} active>
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>{t.backToChart}</span>
+          </GlassPill>
+        </div>
       </GlassCard>
 
       <GlassCard
@@ -129,6 +172,7 @@ export const MarketHeatmap: React.FC<MarketHeatmapProps> = ({
             const style = getHeatTileColors(pct, colorScheme, resolvedMode);
             const isLarge = colSpan === 2 && rowSpan === 2;
             const isWide = colSpan === 2;
+            const isCrypto = isCryptoAsset(stock);
 
             return (
               <button
@@ -156,7 +200,7 @@ export const MarketHeatmap: React.FC<MarketHeatmapProps> = ({
                     <div className="text-[11px] opacity-80 truncate">{stock.name}</div>
                   </div>
                   <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-black/15 text-current shrink-0">
-                    {t.markets[stock.market]}
+                    {isCrypto ? t.assetFilterCrypto : t.markets[stock.market]}
                   </span>
                 </div>
 

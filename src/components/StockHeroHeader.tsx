@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownRight, ArrowUpRight, Bell, Briefcase, Check, Clock, Star } from 'lucide-react';
+import { isCryptoAsset } from '../../shared/cryptoUtils';
 import type {
   ColorScheme,
   LanguageCode,
@@ -15,7 +16,9 @@ import {
   formatCompactNumber,
   formatPlainPrice,
   formatPrice,
+  formatQuantity,
   formatSigned,
+  formatSignedPrice,
   formatTimeLabel,
   getTrendPalette,
 } from '../utils/format';
@@ -76,8 +79,13 @@ export const StockHeroHeader: React.FC<StockHeroHeaderProps> = ({
   const isUp = (quote?.change ?? 0) >= 0;
   const trendColor = quote ? (isUp ? palette.up : palette.down) : palette.flat;
 
+  const isCrypto = isCryptoAsset(stock);
   const displayName = (stock.i18nKey && t.indices[stock.i18nKey]) || quote?.name || stock.name;
-  const session = getMarketSessionStatus(stock.market);
+  const session = getMarketSessionStatus(
+    stock.market,
+    new Date(),
+    isCrypto ? 'CRYPTO' : stock.assetType
+  );
 
   const prevTickRef = useRef<{ stockId: string; price: number } | null>(null);
   const [tickClass, setTickClass] = useState<'animate-tick-up' | 'animate-tick-down' | ''>('');
@@ -125,21 +133,27 @@ export const StockHeroHeader: React.FC<StockHeroHeaderProps> = ({
       { label: t.high, value: quote ? formatPlainPrice(quote.high) : '—', tone: palette.up },
       { label: t.low, value: quote ? formatPlainPrice(quote.low) : '—', tone: palette.down },
       { label: t.prevClose, value: quote ? formatPlainPrice(quote.prevClose) : '—' },
-      { label: t.volume, value: formatCompactNumber(quote?.volume, language) },
+      {
+        label: isCrypto ? t.volume24h : t.volume,
+        value: formatCompactNumber(quote?.volume, language),
+      },
     ];
     if (quote?.amount) {
-      items.push({ label: t.turnover, value: formatCompactNumber(quote.amount, language) });
+      items.push({
+        label: isCrypto ? t.turnover24h : t.turnover,
+        value: formatCompactNumber(quote.amount, language),
+      });
     }
     if (quote?.marketCap) {
       items.push({ label: t.marketCap, value: formatCompactNumber(quote.marketCap, language) });
     }
-    if (quote?.peRatio) {
+    if (!isCrypto && quote?.peRatio) {
       items.push({ label: t.peRatio, value: quote.peRatio.toFixed(2) });
     }
-    if (quote?.pbRatio) {
+    if (!isCrypto && quote?.pbRatio) {
       items.push({ label: t.pbRatio, value: quote.pbRatio.toFixed(2) });
     }
-    if (quote?.turnoverRate !== undefined) {
+    if (!isCrypto && quote?.turnoverRate !== undefined) {
       items.push({ label: t.turnoverRate, value: `${quote.turnoverRate.toFixed(2)}%` });
     }
     if (quote?.fiftyTwoWeekLow && quote?.fiftyTwoWeekHigh) {
@@ -210,9 +224,16 @@ export const StockHeroHeader: React.FC<StockHeroHeaderProps> = ({
                   }`}
                 />
                 <span>
-                  {t.markets[stock.market]} · {session.isOpen ? t.marketOpen : t.marketClosed}
+                  {isCrypto ? t.assetFilterCrypto : t.markets[stock.market]} ·{' '}
+                  {session.is24x7
+                    ? t.market24x7
+                    : session.isOpen
+                    ? t.marketOpen
+                    : t.marketClosed}
                 </span>
-                <span className="font-num opacity-70">{session.localTime}</span>
+                <span className="font-num opacity-70">
+                  {session.is24x7 ? `${session.localTime} UTC` : session.localTime}
+                </span>
               </span>
             )}
           </div>
@@ -239,7 +260,7 @@ export const StockHeroHeader: React.FC<StockHeroHeaderProps> = ({
                 ) : (
                   <ArrowDownRight className="w-3.5 h-3.5" />
                 )}
-                <span>{formatSigned(quote.change)}</span>
+                <span>{formatSignedPrice(quote.change)}</span>
                 <span>({formatSigned(quote.changePercent, '%')})</span>
               </span>
             )}
@@ -251,21 +272,27 @@ export const StockHeroHeader: React.FC<StockHeroHeaderProps> = ({
           {quote && (() => {
             const effAdj: PriceAdjustmentType =
               adjustment ??
-              (isIntraday
+              (isCrypto || isIntraday
                 ? 'raw'
                 : (historyProvider ?? quote.provider) === 'eastmoney' ||
                   (historyProvider ?? quote.provider) === 'tencent' ||
                   (historyProvider ?? quote.provider) === 'yahoo'
                 ? 'qfq'
                 : 'adjusted');
-            const adjLabel =
-              effAdj === 'qfq' ? t.adjQfq : effAdj === 'raw' ? t.adjRaw : t.adjAdjusted;
-            const adjTooltip =
-              effAdj === 'qfq'
-                ? t.adjQfqTooltip
-                : effAdj === 'raw'
-                ? t.adjRawTooltip
-                : t.adjAdjustedTooltip;
+            const adjLabel = isCrypto
+              ? t.cryptoSpot
+              : effAdj === 'qfq'
+              ? t.adjQfq
+              : effAdj === 'raw'
+              ? t.adjRaw
+              : t.adjAdjusted;
+            const adjTooltip = isCrypto
+              ? t.cryptoSpotTooltip
+              : effAdj === 'qfq'
+              ? t.adjQfqTooltip
+              : effAdj === 'raw'
+              ? t.adjRawTooltip
+              : t.adjAdjustedTooltip;
             return cw >= 820 ? (
               <div
                 title={
@@ -401,9 +428,9 @@ export const StockHeroHeader: React.FC<StockHeroHeaderProps> = ({
               {t.position}
             </span>
             <span className="text-[var(--text-secondary)]">
-              {t.shares}:{' '}
+              {isCrypto ? t.quantityLabel : t.shares}:{' '}
               <b className="font-num text-[var(--text-primary)]">
-                {privacyMode ? '••••' : position.shares}
+                {privacyMode ? '••••' : formatQuantity(position.shares, isCrypto)}
               </b>
             </span>
             <span className="text-[var(--text-secondary)]">

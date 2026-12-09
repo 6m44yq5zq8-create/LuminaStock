@@ -11,6 +11,7 @@ import {
   type ISeriesApi,
   type UTCTimestamp,
 } from 'lightweight-charts';
+import { getChartPriceFormat } from '../../shared/cryptoUtils';
 import type { CandlePoint, ChartStyle } from '../../shared/types';
 import { computeHeikinAshi } from './indicators';
 
@@ -76,6 +77,7 @@ export function createMainPriceSeriesHandle(
       }
     }
   };
+  const priceFormat = getChartPriceFormat(candles.map((c) => c.close));
 
   if (chartStyle === 'candlestick') {
     const s = chart.addSeries(
@@ -87,6 +89,7 @@ export function createMainPriceSeriesHandle(
         borderDownColor: palette.down,
         wickUpColor: palette.up,
         wickDownColor: palette.down,
+        priceFormat,
       },
       0
     );
@@ -103,6 +106,7 @@ export function createMainPriceSeriesHandle(
           borderDownColor: nextPalette.down,
           wickUpColor: nextPalette.up,
           wickDownColor: nextPalette.down,
+          priceFormat: getChartPriceFormat(nextCandles.map((c) => c.close)),
         });
         s.setData(toOhlcData(nextCandles));
       },
@@ -120,6 +124,7 @@ export function createMainPriceSeriesHandle(
         borderDownColor: palette.down,
         wickUpColor: palette.up,
         wickDownColor: palette.down,
+        priceFormat,
       },
       0
     );
@@ -136,6 +141,7 @@ export function createMainPriceSeriesHandle(
           borderDownColor: nextPalette.down,
           wickUpColor: nextPalette.up,
           wickDownColor: nextPalette.down,
+          priceFormat: getChartPriceFormat(nextCandles.map((c) => c.close)),
         });
         s.setData(toOhlcData(nextCandles));
       },
@@ -153,6 +159,7 @@ export function createMainPriceSeriesHandle(
         borderDownColor: palette.down,
         wickUpColor: palette.up,
         wickDownColor: palette.down,
+        priceFormat,
       },
       0
     );
@@ -169,6 +176,7 @@ export function createMainPriceSeriesHandle(
           borderDownColor: nextPalette.down,
           wickUpColor: nextPalette.up,
           wickDownColor: nextPalette.down,
+          priceFormat: getChartPriceFormat(nextCandles.map((c) => c.close)),
         });
         s.setData(toOhlcData(computeHeikinAshi(nextCandles)));
       },
@@ -183,6 +191,7 @@ export function createMainPriceSeriesHandle(
         upColor: palette.up,
         downColor: palette.down,
         thinBars: false,
+        priceFormat,
       },
       0
     );
@@ -196,6 +205,7 @@ export function createMainPriceSeriesHandle(
           upColor: nextPalette.up,
           downColor: nextPalette.down,
           thinBars: false,
+          priceFormat: getChartPriceFormat(nextCandles.map((c) => c.close)),
         });
         s.setData(toOhlcData(nextCandles));
       },
@@ -215,6 +225,7 @@ export function createMainPriceSeriesHandle(
         priceLineVisible: false,
         lastValueVisible: false,
         crosshairMarkerVisible: false,
+        priceFormat,
       },
       0
     );
@@ -229,6 +240,7 @@ export function createMainPriceSeriesHandle(
         priceLineVisible: false,
         lastValueVisible: false,
         crosshairMarkerVisible: false,
+        priceFormat,
       },
       0
     );
@@ -240,6 +252,7 @@ export function createMainPriceSeriesHandle(
         color: accentColor,
         lineWidth: 2,
         lineType: LineType.Curved,
+        priceFormat,
       },
       0
     );
@@ -250,21 +263,25 @@ export function createMainPriceSeriesHandle(
       allSeries: list,
       style: chartStyle,
       updateData: (nextCandles, nextPalette, nextAccent) => {
+        const nextPf = getChartPriceFormat(nextCandles.map((c) => c.close));
         highBand.applyOptions({
           lineColor: nextPalette.up,
           topColor: nextPalette.upSoft,
+          priceFormat: nextPf,
         });
         highBand.setData(
           nextCandles.map((c) => ({ time: c.time as UTCTimestamp, value: c.high }))
         );
         lowBand.applyOptions({
           color: nextPalette.down,
+          priceFormat: nextPf,
         });
         lowBand.setData(
           nextCandles.map((c) => ({ time: c.time as UTCTimestamp, value: c.low }))
         );
         s.applyOptions({
           color: nextAccent,
+          priceFormat: nextPf,
         });
         s.setData(toCloseData(nextCandles));
       },
@@ -280,6 +297,7 @@ export function createMainPriceSeriesHandle(
         lineWidth: 2,
         topColor: isUpOverall ? palette.upSoft : palette.downSoft,
         bottomColor: 'rgba(0, 0, 0, 0)',
+        priceFormat,
       },
       0
     );
@@ -292,6 +310,7 @@ export function createMainPriceSeriesHandle(
         s.applyOptions({
           lineColor: nextPrimaryLineColor,
           topColor: nextIsUp ? nextPalette.upSoft : nextPalette.downSoft,
+          priceFormat: getChartPriceFormat(nextCandles.map((c) => c.close)),
         });
         s.setData(toCloseData(nextCandles));
       },
@@ -311,6 +330,7 @@ export function createMainPriceSeriesHandle(
         bottomFillColor1: 'rgba(0, 0, 0, 0)',
         bottomFillColor2: palette.downSoft,
         lineWidth: 2,
+        priceFormat,
       },
       0
     );
@@ -326,6 +346,7 @@ export function createMainPriceSeriesHandle(
           topFillColor1: nextPalette.upSoft,
           bottomLineColor: nextPalette.down,
           bottomFillColor2: nextPalette.downSoft,
+          priceFormat: getChartPriceFormat(nextCandles.map((c) => c.close)),
         });
         s.setData(toCloseData(nextCandles));
       },
@@ -340,6 +361,7 @@ export function createMainPriceSeriesHandle(
         color: accentColor,
         lineWidth: 2,
         lineType: LineType.Curved,
+        priceFormat,
       },
       0
     );
@@ -349,7 +371,10 @@ export function createMainPriceSeriesHandle(
       allSeries: [s],
       style: chartStyle,
       updateData: (nextCandles, _nextPalette, nextAccent) => {
-        s.applyOptions({ color: nextAccent });
+        s.applyOptions({
+          color: nextAccent,
+          priceFormat: getChartPriceFormat(nextCandles.map((c) => c.close)),
+        });
         s.setData(toCloseData(nextCandles));
       },
       remove: (targetChart) => removeSeriesList(targetChart, [s]),
@@ -363,6 +388,7 @@ export function createMainPriceSeriesHandle(
         color: accentColor,
         lineWidth: 2,
         lineType: LineType.WithSteps,
+        priceFormat,
       },
       0
     );
@@ -372,7 +398,10 @@ export function createMainPriceSeriesHandle(
       allSeries: [s],
       style: chartStyle,
       updateData: (nextCandles, _nextPalette, nextAccent) => {
-        s.applyOptions({ color: nextAccent });
+        s.applyOptions({
+          color: nextAccent,
+          priceFormat: getChartPriceFormat(nextCandles.map((c) => c.close)),
+        });
         s.setData(toCloseData(nextCandles));
       },
       remove: (targetChart) => removeSeriesList(targetChart, [s]),
@@ -393,7 +422,7 @@ export function createMainPriceSeriesHandle(
     const s = chart.addSeries(
       HistogramSeries,
       {
-        priceFormat: { type: 'price', precision: 2, minMove: 0.01 },
+        priceFormat,
       },
       0
     );
@@ -403,6 +432,9 @@ export function createMainPriceSeriesHandle(
       allSeries: [s],
       style: chartStyle,
       updateData: (nextCandles, nextPalette) => {
+        s.applyOptions({
+          priceFormat: getChartPriceFormat(nextCandles.map((c) => c.close)),
+        });
         s.setData(mapHistogram(nextCandles, nextPalette));
       },
       remove: (targetChart) => removeSeriesList(targetChart, [s]),
@@ -414,6 +446,7 @@ export function createMainPriceSeriesHandle(
     {
       color: primaryLineColor,
       lineWidth: 2,
+      priceFormat,
     },
     0
   );
@@ -423,7 +456,10 @@ export function createMainPriceSeriesHandle(
     allSeries: [s],
     style: chartStyle,
     updateData: (nextCandles, _nextPalette, _nextAccent, nextPrimaryLineColor) => {
-      s.applyOptions({ color: nextPrimaryLineColor });
+      s.applyOptions({
+        color: nextPrimaryLineColor,
+        priceFormat: getChartPriceFormat(nextCandles.map((c) => c.close)),
+      });
       s.setData(toCloseData(nextCandles));
     },
     remove: (targetChart) => removeSeriesList(targetChart, [s]),

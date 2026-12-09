@@ -1,3 +1,4 @@
+import { getAdaptivePriceDecimals, roundAdaptivePrice } from '../../shared/cryptoUtils';
 import type { CandlePoint } from '../../shared/types';
 import {
   computeBollingerBands,
@@ -41,8 +42,14 @@ export interface QuantReport {
   pivots: PivotLevels;
 }
 
-export function estimatePeriodsPerYear(candles: CandlePoint[], isIntraday: boolean): number {
-  const fallback = isIntraday ? 252 * 12 : 252;
+export function estimatePeriodsPerYear(
+  candles: CandlePoint[],
+  isIntraday: boolean,
+  isCrypto = false
+): number {
+  const daysPerYear = isCrypto ? 365 : 252;
+  const hoursPerDay = isCrypto ? 24 : 6.5;
+  const fallback = isIntraday ? daysPerYear * (isCrypto ? 24 : 12) : daysPerYear;
   if (candles.length < 2) return fallback;
 
   const deltas: number[] = [];
@@ -61,14 +68,18 @@ export function estimatePeriodsPerYear(candles: CandlePoint[], isIntraday: boole
   if (!Number.isFinite(medianDtSec) || medianDtSec <= 0) return fallback;
   if (medianDtSec >= 20 * 86400) return 12;
   if (medianDtSec >= 4 * 86400) return 52;
-  if (!isIntraday || medianDtSec >= 18 * 3600) return 252;
+  if (!isIntraday || medianDtSec >= 18 * 3600) return daysPerYear;
 
-  const tradingSecondsPerDay = 6.5 * 3600;
+  const tradingSecondsPerDay = hoursPerDay * 3600;
   const barsPerDay = Math.max(1, Math.min(480, tradingSecondsPerDay / medianDtSec));
-  return Math.round(252 * barsPerDay);
+  return Math.round(daysPerYear * barsPerDay);
 }
 
-export function computeQuantReport(candles: CandlePoint[], isIntraday: boolean): QuantReport | null {
+export function computeQuantReport(
+  candles: CandlePoint[],
+  isIntraday: boolean,
+  isCrypto = false
+): QuantReport | null {
   if (candles.length < 15) return null;
 
   const latest = candles[candles.length - 1];
@@ -151,10 +162,13 @@ export function computeQuantReport(candles: CandlePoint[], isIntraday: boolean):
         : m.histogram < 0 && m.macd < m.signal
         ? 'sell'
         : 'neutral';
+    const histAbs = Math.abs(m.histogram);
+    const histDec = histAbs > 0 && histAbs < 0.05 ? getAdaptivePriceDecimals(histAbs * 10) : 2;
+    const histStr = m.histogram.toFixed(Math.min(8, Math.max(2, histDec)));
     signals.push({
       id: 'macd',
       name: 'MACD (12,26,9)',
-      valueText: m.histogram >= 0 ? `+${m.histogram.toFixed(2)}` : m.histogram.toFixed(2),
+      valueText: m.histogram >= 0 ? `+${histStr}` : histStr,
       bias,
     });
   }
@@ -248,7 +262,7 @@ export function computeQuantReport(candles: CandlePoint[], isIntraday: boolean):
     const variance =
       logReturns.reduce((acc, r) => acc + (r - mean) * (r - mean), 0) / (logReturns.length - 1);
     const std = Math.sqrt(variance);
-    const periodsPerYear = estimatePeriodsPerYear(candles, isIntraday);
+    const periodsPerYear = estimatePeriodsPerYear(candles, isIntraday, isCrypto);
     annualizedVolPct = std * Math.sqrt(periodsPerYear) * 100;
     if (std > 1e-9) {
       returnVolRatio = (mean / std) * Math.sqrt(periodsPerYear);
@@ -260,11 +274,12 @@ export function computeQuantReport(candles: CandlePoint[], isIntraday: boolean):
   const h = Math.max(...recentWindow.map((c) => c.high));
   const l = Math.min(...recentWindow.map((c) => c.low));
   const c = latest.close;
+  const pivotDec = getAdaptivePriceDecimals(c);
   const pivot = (h + l + c) / 3;
   const r1 = 2 * pivot - l;
   const s1 = 2 * pivot - h;
   const r2 = pivot + (h - l);
-  const s2 = Math.max(0.01, pivot - (h - l));
+  const s2 = Math.max(0, pivot - (h - l));
 
   return {
     score,
@@ -279,11 +294,11 @@ export function computeQuantReport(candles: CandlePoint[], isIntraday: boolean):
     returnVolRatio,
     volumeRatio,
     pivots: {
-      r2: Number(r2.toFixed(2)),
-      r1: Number(r1.toFixed(2)),
-      pivot: Number(pivot.toFixed(2)),
-      s1: Number(s1.toFixed(2)),
-      s2: Number(s2.toFixed(2)),
+      r2: roundAdaptivePrice(r2, pivotDec),
+      r1: roundAdaptivePrice(r1, pivotDec),
+      pivot: roundAdaptivePrice(pivot, pivotDec),
+      s1: roundAdaptivePrice(s1, pivotDec),
+      s2: roundAdaptivePrice(s2, pivotDec),
     },
   };
 }
