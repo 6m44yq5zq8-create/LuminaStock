@@ -1,3 +1,4 @@
+import { roundAdaptivePrice } from '../../shared/cryptoUtils';
 import type { CandlePoint } from '../../shared/types';
 import { computeRSI } from './indicators';
 
@@ -578,7 +579,7 @@ export function evaluateFormulaSeries(
     const points: Array<{ time: number; value: number }> = [];
     for (let i = 0; i < candles.length; i++) {
       if (Number.isFinite(raw[i])) {
-        points.push({ time: candles[i].time, value: Number(raw[i].toFixed(4)) });
+        points.push({ time: candles[i].time, value: roundAdaptivePrice(raw[i], 4) });
       }
     }
     if (points.length === 0) {

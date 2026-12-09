@@ -17,6 +17,8 @@ const customScript = require(path.join(UTIL_DIR, 'customScript.cjs'));
 const alertUtils = require(path.join(UTIL_DIR, 'alertUtils.cjs'));
 const format = require(path.join(UTIL_DIR, 'format.cjs'));
 const portfolioReport = require(path.join(UTIL_DIR, 'portfolioReport.cjs'));
+const marketHours = require(path.join(UTIL_DIR, 'marketHours.cjs'));
+const cryptoUtils = require(path.join(UTIL_DIR, 'cryptoUtils.cjs'));
 
 function makeCandles(closes, opts = {}) {
   const start = opts.startSec ?? 1700000000;
@@ -586,3 +588,195 @@ test('format & portfolioReport v1.4: crypto micro decimals and Markdown/CSV priv
   assert.match(csvMasked, /Symbol,Name,Market/);
   assert.match(csvMasked, /BTC-USD,Bitcoin \(BTC\/USD\),GLOBAL,Manual,USD,MASKED/);
 });
+
+test('cryptoUtils: pair parsing, ambiguous stock non-collisions, catalog search, and adaptive precision', () => {
+  assert.deepEqual(cryptoUtils.parseCryptoPair('BTC-USD'), {
+    base: 'BTC',
+    quote: 'USD',
+    canonicalSymbol: 'BTC-USD',
+    currency: 'USD',
+    isStableUsdQuote: true,
+  });
+  assert.equal(cryptoUtils.parseCryptoPair('btcusdt')?.canonicalSymbol, 'BTC-USD');
+  assert.equal(cryptoUtils.parseCryptoPair('OKX:DOGE-USDT')?.canonicalSymbol, 'DOGE-USD');
+  assert.equal(cryptoUtils.parseCryptoPair('BINANCE:SOLUSDT')?.canonicalSymbol, 'SOL-USD');
+  assert.equal(cryptoUtils.parseCryptoPair('CRYPTO:SOL')?.canonicalSymbol, 'SOL-USD');
+  assert.equal(cryptoUtils.parseCryptoPair('XBT')?.canonicalSymbol, 'BTC-USD');
+  assert.equal(cryptoUtils.parseCryptoPair('PEPE')?.canonicalSymbol, 'PEPE-USD');
+
+  // Ambiguous bare equity tickers MUST NOT be treated as crypto without quote or crypto prefix
+  for (const ticker of ['SOL', 'LINK', 'OP', 'ADA', 'UNI', 'AAPL', '600519.SS', 'GC=F', '^GSPC']) {
+    assert.equal(cryptoUtils.parseCryptoPair(ticker), null, `Expected ${ticker} not to mis-parse`);
+  }
+
+  const pepe = cryptoUtils.buildCryptoIdentifier('PEPE', 'USDT');
+  assert.equal(pepe.id, 'GLOBAL:PEPE-USD');
+  assert.equal(pepe.market, 'GLOBAL');
+  assert.equal(pepe.exchange, 'CRYPTO');
+  assert.equal(pepe.assetType, 'CRYPTO');
+  assert.equal(pepe.currency, 'USD');
+  assert.equal(cryptoUtils.toBinanceSymbol(pepe), 'PEPEUSDT');
+  assert.equal(cryptoUtils.toOkxInstId(pepe), 'PEPE-USDT');
+
+  const usdt = cryptoUtils.buildCryptoIdentifier('USDT', 'USD');
+  assert.equal(cryptoUtils.toBinanceSymbol(usdt), null);
+  assert.equal(cryptoUtils.toOkxInstId(usdt), null);
+
+  const zhBtc = cryptoUtils.searchCryptoCatalog('比特币', 5);
+  assert.equal(zhBtc[0]?.id, 'GLOBAL:BTC-USD');
+  const zhDoge = cryptoUtils.searchCryptoCatalog('狗狗币', 5);
+  assert.equal(zhDoge[0]?.id, 'GLOBAL:DOGE-USD');
+  const altPair = cryptoUtils.searchCryptoCatalog('RENDERUSDT', 5);
+  assert.equal(altPair[0]?.id, 'GLOBAL:RENDER-USD');
+
+  assert.equal(cryptoUtils.getAdaptivePriceDecimals(97500), 2);
+  assert.equal(cryptoUtils.getAdaptivePriceDecimals(0.2468), 4);
+  assert.equal(cryptoUtils.getAdaptivePriceDecimals(0.00452), 5);
+  assert.equal(cryptoUtils.getAdaptivePriceDecimals(0.000452), 6);
+  assert.equal(cryptoUtils.getAdaptivePriceDecimals(0.00001234), 8);
+  assert.equal(cryptoUtils.roundAdaptivePrice(0.0000123456, 4, 8), 0.00001235);
+  assert.deepEqual(cryptoUtils.getChartPriceFormat([0.000012, 0.000015]), {
+    type: 'price',
+    precision: 8,
+    minMove: 0.00000001,
+  });
+});
+
+test('crypto formatting, micro-cap indicators, fractional VWAP, and 365-day quant annualization', () => {
+  assert.equal(format.formatPrice(0.00001234, 'USD'), '$0.00001234');
+  assert.equal(format.formatPlainPrice(0.00001234), '0.00001234');
+  assert.equal(format.formatSignedPrice(0.00001234), '+0.00001234');
+  assert.equal(format.formatSignedPrice(-0.2468), '-0.2468');
+  assert.equal(format.formatQuantity(0.025, true), '0.025');
+  assert.equal(format.formatQuantity(12, false), '12');
+  assert.equal(format.currencySymbol('USDT'), '$');
+  assert.equal(format.currencySymbol('BTC'), '₿');
+  assert.equal(format.currencySymbol('ETH'), 'Ξ');
+
+  // Sub-penny PEPE-like series with fractional crypto volumes
+  const microCloses = Array.from({ length: 45 }, (_, i) => 0.000011 + i * 0.00000015 + (i % 3) * 0.00000008);
+  const microCandles = makeCandles(microCloses, { volume: 0.05 });
+
+  const sma = indicators.computeSMA(microCandles, 5);
+  assert.ok(sma.length > 0);
+  assert.ok(sma[sma.length - 1].value > 0.00001 && sma[sma.length - 1].value < 0.0001);
+
+  const boll = indicators.computeBollingerBands(microCandles, 20, 2);
+  assert.ok(boll.length > 0);
+  const lastBoll = boll[boll.length - 1];
+  assert.ok(lastBoll.upper > lastBoll.middle && lastBoll.middle > lastBoll.lower);
+
+  const macd = indicators.computeMACD(microCandles);
+  assert.ok(macd.length > 0);
+  assert.ok(Math.abs(macd[macd.length - 1].macd) > 0);
+
+  const vwap = indicators.computeVWAP(microCandles);
+  assert.equal(vwap.length, microCandles.length);
+  assert.ok(vwap[vwap.length - 1].value > 0.00001);
+
+  // Annualization: 365d/24h for crypto vs 252d for equities
+  assert.equal(quant.estimatePeriodsPerYear(microCandles, false, false), 252);
+  assert.equal(quant.estimatePeriodsPerYear(microCandles, false, true), 365);
+
+  const hourlyCrypto = Array.from({ length: 30 }, (_, i) => ({
+    time: 1700000000 + i * 3600,
+    open: 90000 + i * 10,
+    high: 90100 + i * 10,
+    low: 89900 + i * 10,
+    close: 90050 + i * 10,
+    volume: 12.5,
+  }));
+  assert.equal(quant.estimatePeriodsPerYear(hourlyCrypto, true, true), 365 * 24);
+
+  const report = quant.computeQuantReport(microCandles, false, true);
+  assert.ok(report.pivots.pivot > 0 && report.pivots.pivot < 0.0001);
+  assert.ok(report.pivots.r1 > report.pivots.pivot && report.pivots.pivot > report.pivots.s1);
+  const macdSig = report.signals.find((s) => s.id === 'macd');
+  assert.ok(macdSig && !macdSig.valueText.endsWith('0.00 / 0.00'));
+});
+
+test('marketHours: crypto stays 24/7 open in UTC while equity markets close on weekends', () => {
+  const sundayUtc = new Date('2026-12-06T03:05:00Z');
+  const cryptoSession = marketHours.getMarketSessionStatus('GLOBAL', sundayUtc, 'CRYPTO');
+  assert.equal(cryptoSession.isOpen, true);
+  assert.equal(cryptoSession.is24x7, true);
+  assert.equal(cryptoSession.localTime, '03:05');
+
+  const usSession = marketHours.getMarketSessionStatus('US', sundayUtc, 'EQUITY');
+  assert.equal(usSession.isOpen, false);
+  assert.notEqual(usSession.is24x7, true);
+});
+
+test('crypto CSV parsing, CRYPTO/COMMODITY allocation buckets, and fractional rebalancing', () => {
+  const csv = [
+    'Coin,Balance,AvgBuyPrice,Account',
+    'BTC,0.25,65000,Binance',
+    'PEPE,1500000,0.00001234,OKX',
+  ].join('\n');
+  const parsed = statementParser.parseBrokerStatement(csv);
+  assert.equal(parsed.rows.length, 2);
+  const btcRow = parsed.rows.find((p) => p.stock.symbol === 'BTC-USD');
+  const pepeRow = parsed.rows.find((p) => p.stock.symbol === 'PEPE-USD');
+  assert.ok(btcRow && pepeRow);
+  assert.equal(btcRow.stock.assetType, 'CRYPTO');
+  assert.equal(btcRow.shares, 0.25);
+  assert.equal(btcRow.avgCost, 65000);
+  assert.equal(pepeRow.shares, 1500000);
+  assert.equal(pepeRow.avgCost, 0.00001234);
+
+  const gold = {
+    id: 'GLOBAL:GC=F',
+    symbol: 'GC=F',
+    yahooSymbol: 'GC=F',
+    name: 'Gold Futures',
+    market: 'GLOBAL',
+    exchange: 'COMEX',
+    currency: 'USD',
+    assetType: 'COMMODITY',
+  };
+  const btc = cryptoUtils.buildCryptoIdentifier('BTC', 'USD');
+  const aapl = {
+    id: 'US:AAPL',
+    symbol: 'AAPL',
+    yahooSymbol: 'AAPL',
+    name: 'Apple',
+    market: 'US',
+    exchange: 'NASDAQ',
+    currency: 'USD',
+    assetType: 'EQUITY',
+  };
+  const btcKey = portfolio.makePositionKey(btc.id, 'Binance');
+  const goldKey = portfolio.makePositionKey(gold.id, 'IBKR');
+  const aaplKey = portfolio.makePositionKey(aapl.id, 'IBKR');
+  const posMap = {
+    [btcKey]: { stockId: btc.id, shares: 0.1, avgCost: 80000, accountName: 'Binance' },
+    [goldKey]: { stockId: gold.id, shares: 2, avgCost: 2400, accountName: 'IBKR' },
+    [aaplKey]: { stockId: aapl.id, shares: 10, avgCost: 180, accountName: 'IBKR' },
+  };
+  const stockMap = new Map([
+    [btc.id, btc],
+    [gold.id, gold],
+    [aapl.id, aapl],
+  ]);
+  const qMap = {
+    [btc.id]: { ...btc, price: 90000, prevClose: 88000, open: 88000, high: 91000, low: 87000, change: 2000, changePercent: 2.27, volume: 1000, timestamp: 1, provider: 'binance' },
+    [gold.id]: { ...gold, price: 2500, prevClose: 2480, open: 2480, high: 2510, low: 2470, change: 20, changePercent: 0.8, volume: 500, timestamp: 1, provider: 'yahoo' },
+    [aapl.id]: { ...aapl, price: 200, prevClose: 198, open: 198, high: 201, low: 197, change: 2, changePercent: 1.0, volume: 1000, timestamp: 1, provider: 'yahoo' },
+  };
+
+  const summary = portfolio.computePortfolioSummary(posMap, stockMap, qMap, { USD: 1 }, 'USD');
+  const marketKeys = summary.byMarket.map((m) => m.key);
+  assert.ok(marketKeys.includes('CRYPTO'), 'Expected CRYPTO allocation bucket');
+  assert.ok(marketKeys.includes('COMMODITY'), 'Expected COMMODITY allocation bucket');
+
+  const plan = portfolio.computeRebalancePlan(summary.rows, {
+    [btcKey]: 70,
+    [goldKey]: 15,
+    [aaplKey]: 15,
+  });
+  const btcRebal = plan.find((p) => p.row.stock.id === btc.id);
+  assert.ok(btcRebal);
+  assert.equal(btcRebal.action, 'buy');
+  assert.ok(!Number.isInteger(btcRebal.deltaShares) && btcRebal.deltaShares > 0);
+});
+

@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { ArrowLeft, Briefcase, PieChart, Pin, Star, Trash2 } from 'lucide-react';
+import { isCryptoAsset } from '../../shared/cryptoUtils';
 import type {
   ColorScheme,
   FavoriteStock,
@@ -14,7 +15,9 @@ import type { FullTranslationDict } from '../i18n/extra';
 import {
   formatCompactNumber,
   formatPrice,
+  formatQuantity,
   formatSigned,
+  formatSignedPrice,
   getTrendPalette,
 } from '../utils/format';
 import { aggregateStockPosition } from '../utils/portfolioAnalytics';
@@ -198,6 +201,8 @@ export const WatchlistGrid: React.FC<WatchlistGridProps> = ({
                   ? ((q.price - pos.avgCost) / pos.avgCost) * 100
                   : null;
 
+              const isCrypto = isCryptoAsset(fav);
+
               return (
                 <GlassCard
                   key={fav.id}
@@ -213,7 +218,7 @@ export const WatchlistGrid: React.FC<WatchlistGridProps> = ({
                           {fav.symbol}
                         </span>
                         <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-md glass-tile text-[var(--text-secondary)]">
-                          {t.markets[fav.market]}
+                          {isCrypto ? t.assetFilterCrypto : t.markets[fav.market]}
                         </span>
                       </div>
                       <div className="text-xs text-[var(--text-secondary)] truncate mt-0.5">
@@ -261,7 +266,7 @@ export const WatchlistGrid: React.FC<WatchlistGridProps> = ({
                           backgroundColor: q ? (isUp ? palette.upBg : palette.downBg) : 'transparent',
                         }}
                       >
-                        <span>{q ? formatSigned(q.change) : '—'}</span>
+                        <span>{q ? formatSignedPrice(q.change) : '—'}</span>
                         <span>({q ? formatSigned(q.changePercent, '%') : '—'})</span>
                       </div>
                     </div>
@@ -273,7 +278,9 @@ export const WatchlistGrid: React.FC<WatchlistGridProps> = ({
                     <div className="flex items-center justify-between px-2.5 py-1.5 rounded-xl glass-tile text-[11px] relative z-10">
                       <span className="text-[var(--text-secondary)]">
                         <Briefcase className="w-3 h-3 inline mr-1 text-[var(--accent)]" />
-                        {privacyMode ? '••••' : `${pos.shares} @ ${formatPrice(pos.avgCost, q?.currency)}`}
+                        {privacyMode
+                          ? '••••'
+                          : `${formatQuantity(pos.shares, isCrypto)} @ ${formatPrice(pos.avgCost, q?.currency)}`}
                       </span>
                       <span
                         className="font-num font-semibold"

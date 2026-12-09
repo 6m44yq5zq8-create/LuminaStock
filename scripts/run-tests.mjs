@@ -31,7 +31,9 @@ const utilEntries = [
   'src/utils/layoutMetrics.ts',
   'src/utils/format.ts',
   'src/utils/portfolioReport.ts',
+  'src/utils/marketHours.ts',
   'shared/alertUtils.ts',
+  'shared/cryptoUtils.ts',
 ];
 
 const electronEntries = [
@@ -42,6 +44,7 @@ const electronEntries = [
   'electron/historyCache.ts',
   'electron/sourceRouter.ts',
   'electron/stockService.ts',
+  'electron/cryptoService.ts',
   'electron/updaterService.ts',
   'electron/platformUtils.ts',
   'electron/aiService.ts',

@@ -1,3 +1,4 @@
+import { isCryptoAsset } from '../../shared/cryptoUtils';
 import type {
   CandlePoint,
   MarketCode,
@@ -164,8 +165,8 @@ export function aggregateStockPosition(
 
   return {
     stockId,
-    shares: Number(totalShares.toFixed(4)),
-    avgCost: Number((totalCost / totalShares).toFixed(4)),
+    shares: Number(totalShares.toFixed(8)),
+    avgCost: Number((totalCost / totalShares).toFixed(8)),
     updatedAt: maxUpdatedAt,
     accountName: accounts.join(', '),
     source: matches[0].source,
@@ -213,13 +214,13 @@ export function applyImportedPositions(
     }
 
     if (cur && mode === 'merge') {
-      const totalShares = cur.shares + pos.shares;
+      const totalShares = Number((cur.shares + pos.shares).toFixed(8));
       next[key] = {
         ...pos,
         accountName: acct,
         shares: totalShares,
         avgCost: Number(
-          ((cur.shares * cur.avgCost + pos.shares * pos.avgCost) / totalShares).toFixed(4)
+          ((cur.shares * cur.avgCost + pos.shares * pos.avgCost) / totalShares).toFixed(8)
         ),
         updatedAt: Date.now(),
       };
@@ -360,7 +361,12 @@ export function computePortfolioSummary(
   const marketAgg = new Map<string, number>();
   const currencyAgg = new Map<string, number>();
   for (const r of rows) {
-    marketAgg.set(r.stock.market, (marketAgg.get(r.stock.market) || 0) + r.marketValueBase);
+    const mktKey = isCryptoAsset(r.stock)
+      ? 'CRYPTO'
+      : r.stock.assetType === 'COMMODITY' || r.stock.exchange === 'COMMODITY'
+      ? 'COMMODITY'
+      : r.stock.market;
+    marketAgg.set(mktKey, (marketAgg.get(mktKey) || 0) + r.marketValueBase);
     const ccyLabel = r.currency === 'GBp' ? 'GBP' : r.currency;
     currencyAgg.set(ccyLabel, (currencyAgg.get(ccyLabel) || 0) + r.marketValueBase);
   }
@@ -550,6 +556,9 @@ export function computeEquityCurveAndRisk(
     }
   }
 
+  const isAllCrypto = activeHoldings.length > 0 && activeHoldings.every((h) => isCryptoAsset(h.stock));
+  const annualDays = isAllCrypto ? 365 : 252;
+
   let annualizedVolPct: number | null = null;
   let returnVolRatio: number | null = null;
   if (dailyReturns.length >= 10) {
@@ -557,10 +566,10 @@ export function computeEquityCurveAndRisk(
     const variance =
       dailyReturns.reduce((acc, r) => acc + (r - mean) * (r - mean), 0) /
       (dailyReturns.length - 1);
-    const annVol = Math.sqrt(variance) * Math.sqrt(252);
+    const annVol = Math.sqrt(variance) * Math.sqrt(annualDays);
     annualizedVolPct = Number((annVol * 100).toFixed(2));
     if (annVol > 0) {
-      returnVolRatio = Number(((mean * 252) / annVol).toFixed(2));
+      returnVolRatio = Number(((mean * annualDays) / annVol).toFixed(2));
     }
   }
 
@@ -689,7 +698,15 @@ export function computeRebalancePlan(
     const deltaValueBase = targetValueBase - row.marketValueBase;
     const sharePriceBase = row.price * row.fxFactor;
     const rawDeltaShares = sharePriceBase > 0 ? deltaValueBase / sharePriceBase : 0;
-    const deltaShares = Math.round(rawDeltaShares);
+    const isCrypto = isCryptoAsset(row.stock);
+    let deltaShares: number;
+    if (isCrypto) {
+      const absDelta = Math.abs(rawDeltaShares);
+      const dec = absDelta < 0.01 ? 6 : absDelta < 1 ? 4 : absDelta < 100 ? 3 : 2;
+      deltaShares = Number(rawDeltaShares.toFixed(dec));
+    } else {
+      deltaShares = Math.round(rawDeltaShares);
+    }
     const driftRatio = Math.abs(deltaValueBase) / totalValue;
     const action: 'buy' | 'sell' | 'hold' =
       driftRatio <= 0.005 || deltaShares === 0

@@ -10,6 +10,10 @@ const ELEC_DIR = path.join(
   process.env.LUMINASTOCK_TEST_BUILD || path.resolve('.tmp-test-build'),
   'electron'
 );
+const UTIL_DIR = path.join(
+  process.env.LUMINASTOCK_TEST_BUILD || path.resolve('.tmp-test-build'),
+  'utils'
+);
 
 const storage = require(path.join(ELEC_DIR, 'storage.cjs'));
 const customApiService = require(path.join(ELEC_DIR, 'customApiService.cjs'));
@@ -18,9 +22,11 @@ const logger = require(path.join(ELEC_DIR, 'logger.cjs'));
 const historyCache = require(path.join(ELEC_DIR, 'historyCache.cjs'));
 const sourceRouter = require(path.join(ELEC_DIR, 'sourceRouter.cjs'));
 const stockService = require(path.join(ELEC_DIR, 'stockService.cjs'));
+const cryptoService = require(path.join(ELEC_DIR, 'cryptoService.cjs'));
 const updaterService = require(path.join(ELEC_DIR, 'updaterService.cjs'));
 const platformUtils = require(path.join(ELEC_DIR, 'platformUtils.cjs'));
 const aiService = require(path.join(ELEC_DIR, 'aiService.cjs'));
+const cryptoUtils = require(path.join(UTIL_DIR, 'cryptoUtils.cjs'));
 
 test('security/storage: Linux fallback keystore stays isolated in userData across directory moves', () => {
   const userDataDir = process.env.LUMINASTOCK_TEST_USERDATA;
@@ -912,3 +918,123 @@ test('data rigor v1.4: Yahoo QFQ adjclose scaling and fast readCachedCandlesBatc
     fs.rmSync(batchTmp, { recursive: true, force: true });
   }
 });
+
+test('cryptoService: pure Binance & OKX parsers handle micro-cap precision, numeric UTC times, and reverse-order candles', () => {
+  const pepe = cryptoUtils.buildCryptoIdentifier('PEPE', 'USDT');
+
+  const binanceQuote = cryptoService.parseBinanceTicker24h(
+    {
+      symbol: 'PEPEUSDT',
+      lastPrice: '0.00001234',
+      openPrice: '0.00001100',
+      prevClosePrice: '0.00001100',
+      highPrice: '0.00001300',
+      lowPrice: '0.00001050',
+      priceChange: '0.00000134',
+      priceChangePercent: '12.18',
+      volume: '12.5',
+      quoteVolume: '1500000',
+      closeTime: 1730000000000,
+    },
+    pepe
+  );
+  assert.ok(binanceQuote);
+  assert.equal(binanceQuote.price, 0.00001234);
+  assert.equal(binanceQuote.prevClose, 0.000011);
+  assert.equal(binanceQuote.volume, 12.5);
+  assert.equal(binanceQuote.amount, 1500000);
+  assert.equal(binanceQuote.provider, 'binance');
+  assert.equal(binanceQuote.assetType, 'CRYPTO');
+  assert.equal(binanceQuote.exchange, 'CRYPTO');
+
+  const binanceCandles = cryptoService.parseBinanceKlines(
+    [
+      [1730073600000, '0.00001200', '0.00001280', '0.00001180', '0.00001250', '55.5'],
+      [1730000000000, '0.00001100', '0.00001210', '0.00001090', '0.00001200', '25.25'],
+    ],
+    false
+  );
+  assert.equal(binanceCandles.length, 2);
+  assert.equal(typeof binanceCandles[0].time, 'number');
+  assert.ok(binanceCandles[0].time < binanceCandles[1].time);
+  assert.equal(binanceCandles[1].close, 0.0000125);
+  assert.equal(binanceCandles[0].volume, 25.25);
+
+  const okxQuote = cryptoService.parseOkxTicker(
+    {
+      instId: 'PEPE-USDT',
+      last: '0.00001245',
+      open24h: '0.00001150',
+      high24h: '0.00001310',
+      low24h: '0.00001110',
+      vol24h: '88.75',
+      volCcy24h: '999999',
+      ts: '1730000005000',
+    },
+    pepe
+  );
+  assert.ok(okxQuote);
+  assert.equal(okxQuote.price, 0.00001245);
+  assert.equal(okxQuote.provider, 'okx');
+  assert.equal(okxQuote.volume, 88.75);
+
+  // OKX returns newest-first rows; parser must reverse to ascending UTC timestamps
+  const okxCandles = cryptoService.parseOkxCandles(
+    [
+      ['1730073600000', '0.00001210', '0.00001290', '0.00001190', '0.00001245', '42.2'],
+      ['1729987200000', '0.00001100', '0.00001220', '0.00001080', '0.00001210', '31.4'],
+    ],
+    false
+  );
+  assert.equal(okxCandles.length, 2);
+  assert.ok(okxCandles[0].time < okxCandles[1].time);
+  assert.equal(okxCandles[0].time % 86400, 0);
+  assert.equal(okxCandles[1].close, 0.00001245);
+});
+
+test('sourceRouter & customApiService: crypto failover binance -> okx -> yahoo and exchange symbol adapters', () => {
+  sourceRouter.resetProviderHealth();
+  const btc = cryptoUtils.buildCryptoIdentifier('BTC', 'USD');
+  const usdt = cryptoUtils.buildCryptoIdentifier('USDT', 'USD');
+
+  const btcPlan = sourceRouter.buildAutoChartPlan(btc, null, 20000);
+  assert.deepEqual(btcPlan.chartCandidates, ['binance', 'okx', 'yahoo']);
+  const btcQuotePlan = sourceRouter.buildAutoQuoteProfilePlan(btc, null, 20000);
+  assert.deepEqual(
+    btcQuotePlan.map((s) => s.provider),
+    ['binance', 'okx', 'yahoo']
+  );
+
+  // Stablecoin USDT-USD has no spot ticker on Binance/OKX, routes directly to Yahoo
+  const usdtPlan = sourceRouter.buildAutoChartPlan(usdt, null, 20000);
+  assert.deepEqual(usdtPlan.chartCandidates, ['yahoo']);
+
+  // Binance rate-limit cooldown demotes binance below okx
+  sourceRouter.recordProviderFailure('binance', new Error('HTTP 429 rate limit'), 20000);
+  sourceRouter.recordProviderFailure('binance', new Error('HTTP 429 rate limit'), 20050);
+  assert.equal(sourceRouter.isProviderInCooldown('binance', 20100), true);
+  const failover = sourceRouter.buildAutoChartPlan(btc, null, 20100);
+  assert.equal(failover.chartCandidates[0], 'okx');
+
+  const snapshot = sourceRouter.getDataSourceHealthSnapshot(null, 20100);
+  const binanceHealth = snapshot.find((e) => e.provider === 'binance');
+  const okxHealth = snapshot.find((e) => e.provider === 'okx');
+  assert.ok(binanceHealth && okxHealth);
+  assert.equal(binanceHealth.inCooldown, true);
+  sourceRouter.resetProviderHealth();
+
+  // Custom API symbol formatters & GLOBAL crypto support
+  assert.equal(customApiService.formatTwelveDataSymbol(btc), 'BTC/USD');
+  assert.equal(customApiService.formatFinnhubSymbol(btc), 'BINANCE:BTCUSDT');
+  assert.equal(customApiService.formatAlphaVantageSymbol(btc), 'BTC-USD');
+  assert.equal(customApiService.formatPolygonSymbol(btc), 'X:BTCUSD');
+
+  for (const p of ['twelvedata', 'finnhub', 'alphavantage', 'polygon']) {
+    assert.equal(
+      sourceRouter.customProviderSupportsMarket(p, 'GLOBAL', btc),
+      true,
+      `Expected ${p} to support GLOBAL crypto`
+    );
+  }
+});
+

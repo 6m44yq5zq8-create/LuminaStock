@@ -26,8 +26,10 @@ export type CustomApiHistoryCapability = 'unknown' | 'full' | 'quote-only';
 
 export type MarketDataProviderId =
   | 'eastmoney'
-  | 'yahoo'
   | 'tencent'
+  | 'yahoo'
+  | 'binance'
+  | 'okx'
   | CustomStockApiProvider;
 
 export type LanguageCode =

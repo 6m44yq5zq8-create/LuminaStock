@@ -1,3 +1,9 @@
+import {
+  CRYPTO_CATALOG_MAP,
+  isCryptoAsset,
+  parseCryptoPair,
+  roundAdaptivePrice,
+} from '../shared/cryptoUtils';
 import type {
   AppSettings,
   CandlePoint,
@@ -13,6 +19,15 @@ import type {
   Timeframe,
 } from '../shared/types';
 import {
+  fetchBinanceBatchQuotes,
+  fetchBinanceChart,
+  fetchBinanceQuote,
+  fetchOkxBatchQuotes,
+  fetchOkxChart,
+  fetchOkxQuote,
+  searchCryptoAssets,
+} from './cryptoService';
+import {
   fetchCustomBatchQuotes,
   fetchCustomChart,
   fetchCustomQuote,
@@ -23,6 +38,7 @@ import {
 import { readCachedChart, writeCachedChart } from './historyCache';
 import { logWarn } from './logger';
 import {
+  type BuiltinProviderId,
   buildAutoChartPlan,
   buildAutoQuotePlan,
   buildAutoQuoteProfilePlan,
@@ -412,13 +428,40 @@ async function searchStocks(
   const hasCJK = /[\u4e00-\u9fff]/.test(trimmed);
 
   if (source === 'eastmoney') {
-    return timedProviderCall('eastmoney', () => searchEastmoney(trimmed));
+    const [emRes, cryptoRes] = await Promise.allSettled([
+      timedProviderCall('eastmoney', () => searchEastmoney(trimmed)),
+      searchCryptoAssets(trimmed),
+    ]);
+    const emList = emRes.status === 'fulfilled' ? emRes.value : [];
+    const cList = cryptoRes.status === 'fulfilled' ? cryptoRes.value : [];
+    const combined = [...emList, ...cList];
+    const seenIds = new Set<string>();
+    return combined
+      .filter((item) => {
+        if (seenIds.has(item.id)) return false;
+        seenIds.add(item.id);
+        return true;
+      })
+      .slice(0, 18);
   }
   if (source === 'yahoo') {
-    return timedProviderCall('yahoo', () => searchYahoo(trimmed));
+    const [yhRes, cryptoRes] = await Promise.allSettled([
+      timedProviderCall('yahoo', () => searchYahoo(trimmed)),
+      searchCryptoAssets(trimmed),
+    ]);
+    const yhList = yhRes.status === 'fulfilled' ? yhRes.value : [];
+    const cList = cryptoRes.status === 'fulfilled' ? cryptoRes.value : [];
+    const seenIds = new Set<string>();
+    return [...cList, ...yhList]
+      .filter((item) => {
+        if (seenIds.has(item.id)) return false;
+        seenIds.add(item.id);
+        return true;
+      })
+      .slice(0, 18);
   }
 
-  // Smart Auto Search: query healthy sources in parallel without stalling on cooldown providers
+  // Smart Auto Search: query healthy sources + crypto catalog/exchange in parallel
   const yahooCooled = isProviderInCooldown('yahoo');
   const emCooled = isProviderInCooldown('eastmoney');
   const searchProfile =
@@ -432,9 +475,10 @@ async function searchStocks(
         )
       : undefined;
 
-  const [emRes, yhRes, customRes] = await Promise.allSettled([
+  const [emRes, yhRes, cryptoRes, customRes] = await Promise.allSettled([
     emCooled ? Promise.resolve([]) : timedProviderCall('eastmoney', () => searchEastmoney(trimmed)),
     yahooCooled ? Promise.resolve([]) : timedProviderCall('yahoo', () => searchYahoo(trimmed)),
+    searchCryptoAssets(trimmed),
     searchProfile
       ? timedCustomProfileCall(searchProfile, () =>
           searchCustomStocks(trimmed, undefined, searchProfile.id)
@@ -444,10 +488,11 @@ async function searchStocks(
 
   let emList = emRes.status === 'fulfilled' ? emRes.value : [];
   let yhList = yhRes.status === 'fulfilled' ? yhRes.value : [];
+  const cryptoList = cryptoRes.status === 'fulfilled' ? cryptoRes.value : [];
   const customList = customRes.status === 'fulfilled' ? customRes.value : [];
 
   // Last-resort probe if cooled source left zero hits
-  if (emList.length === 0 && yhList.length === 0 && customList.length === 0) {
+  if (emList.length === 0 && yhList.length === 0 && cryptoList.length === 0 && customList.length === 0) {
     if (yahooCooled) {
       try {
         yhList = await timedProviderCall('yahoo', () => searchYahoo(trimmed));
@@ -466,10 +511,15 @@ async function searchStocks(
 
   const merged: StockIdentifier[] = [];
   const mapById = new Map<string, StockIdentifier>();
+  const isDirectCryptoQuery = Boolean(parseCryptoPair(trimmed));
 
-  // Prioritize Eastmoney first if Chinese characters or 6-digit A-share / 5-digit HK code
+  // Prioritize Eastmoney first for CJK / CN-HK digits, but promote direct crypto pairs or unambiguous CJK coin names (e.g. 比特币, 狗狗币)
   const orderedLists =
-    hasCJK || /^\d{5,6}$/.test(trimmed) ? [emList, yhList, customList] : [yhList, emList, customList];
+    isDirectCryptoQuery || (hasCJK && cryptoList.length > 0 && !/^\d{4,6}$/.test(trimmed))
+      ? [cryptoList, yhList, emList, customList]
+      : hasCJK || /^\d{5,6}$/.test(trimmed)
+      ? [emList, cryptoList, yhList, customList]
+      : [yhList, cryptoList, emList, customList];
 
   for (const list of orderedLists) {
     for (const item of list) {
@@ -478,9 +528,13 @@ async function searchStocks(
         mapById.set(item.id, item);
         merged.push(item);
       } else {
-        // Enrich missing secid or currency from secondary provider
+        // Enrich missing secid or preserve CRYPTO classification from crypto catalog
         if (!existing.eastmoneySecid && item.eastmoneySecid) {
           existing.eastmoneySecid = item.eastmoneySecid;
+        }
+        if (item.assetType === 'CRYPTO' && existing.assetType !== 'CRYPTO') {
+          existing.assetType = 'CRYPTO';
+          existing.exchange = 'CRYPTO';
         }
       }
     }
@@ -614,10 +668,7 @@ async function fetchYahooChartRaw(
 }
 
 export function roundCandlePrice(value: number): number {
-  const abs = Math.abs(value);
-  if (abs > 0 && abs < 0.01) return Number(value.toFixed(6));
-  if (abs > 0 && abs < 1) return Number(value.toFixed(5));
-  return Number(value.toFixed(4));
+  return roundAdaptivePrice(value, 4);
 }
 
 export function applyYahooForwardAdjustment(
@@ -672,6 +723,7 @@ function parseYahooResult(
   const closes: Array<number | null> = q.close || [];
   const volumes: Array<number | null> = q.volume || [];
   const adjCloses: Array<number | null> = result.indicators?.adjclose?.[0]?.adjclose || [];
+  const isCrypto = isCryptoAsset(stock) || String(meta.instrumentType || '').toUpperCase() === 'CRYPTOCURRENCY';
 
   const gmtoffset = typeof meta.gmtoffset === 'number' ? meta.gmtoffset : 0;
   const candles: CandlePoint[] = [];
@@ -692,7 +744,11 @@ function parseYahooResult(
     if (ts <= lastTime) continue;
     lastTime = ts;
 
-    const adj = applyYahooForwardAdjustment({ open, high, low, close }, adjCloses[i], isIntraday);
+    const adj = applyYahooForwardAdjustment(
+      { open, high, low, close },
+      adjCloses[i],
+      isIntraday || isCrypto
+    );
     if (adj.scaled) anyAdjScaled = true;
 
     candles.push({
@@ -701,7 +757,7 @@ function parseYahooResult(
       high: adj.high,
       low: adj.low,
       close: adj.close,
-      volume: Math.max(0, Math.round(volume)),
+      volume: volume <= 0 ? 0 : isCrypto && volume < 100 ? Number(volume.toFixed(4)) : Math.round(volume),
     });
   }
 
@@ -736,7 +792,8 @@ function parseYahooResult(
     ...stock,
     name: stock.name || meta.shortName || meta.longName || stock.symbol,
     currency: stock.currency || meta.currency || 'USD',
-    exchange: stock.exchange || meta.fullExchangeName || meta.exchangeName || stock.market,
+    exchange: isCrypto ? 'CRYPTO' : stock.exchange || meta.fullExchangeName || meta.exchangeName || stock.market,
+    assetType: isCrypto ? 'CRYPTO' : stock.assetType,
     price,
     prevClose: safePrevClose,
     open: toOptionalNum(meta.regularMarketOpen) ?? lastCandle?.open ?? price,
@@ -753,13 +810,19 @@ function parseYahooResult(
   };
 
   return {
-    stock: { ...stock, currency: quote.currency, name: quote.name },
+    stock: {
+      ...stock,
+      currency: quote.currency,
+      name: quote.name,
+      exchange: quote.exchange,
+      assetType: quote.assetType,
+    },
     quote,
     timeframe,
     candles,
     provider: 'yahoo',
     isIntraday,
-    adjustment: isIntraday ? 'raw' : anyAdjScaled ? 'qfq' : 'adjusted',
+    adjustment: isIntraday || isCrypto ? 'raw' : anyAdjScaled ? 'qfq' : 'adjusted',
   };
 }
 
@@ -1202,7 +1265,7 @@ function filterCompatibleCustomProfiles(
   const isIndex = stock.symbol.startsWith('^') || stock.assetType === 'INDEX';
   return profiles.filter(
     (p) =>
-      customProviderSupportsMarket(p.provider, stock.market) &&
+      customProviderSupportsMarket(p.provider, stock.market, stock) &&
       (!isIndex || p.provider === 'custom-http')
   );
 }
@@ -1278,6 +1341,9 @@ function mergeLiveQuoteIntoChart(
     !base.quote.currency ||
     liveQuote.currency.toUpperCase() === base.quote.currency.toUpperCase();
 
+  const isCrypto = isCryptoAsset(base.stock);
+  const maxGapRatio = isCrypto ? 0.5 : 0.15;
+
   const nextCandles = base.candles.map((c) => ({ ...c }));
   if (currencyCompatible && nextCandles.length > 0) {
     const last = nextCandles[nextCandles.length - 1];
@@ -1285,11 +1351,11 @@ function mergeLiveQuoteIntoChart(
     if (
       Math.abs(nowSec - last.time) <= 7 * 86400 &&
       last.close > 0 &&
-      Math.abs(liveQuote.price - last.close) / last.close < 0.15
+      Math.abs(liveQuote.price - last.close) / last.close < maxGapRatio
     ) {
-      last.close = Number(liveQuote.price.toFixed(4));
-      last.high = Number(Math.max(last.high, last.close).toFixed(4));
-      last.low = Number(Math.min(last.low, last.close).toFixed(4));
+      last.close = roundAdaptivePrice(liveQuote.price, 4);
+      last.high = roundAdaptivePrice(Math.max(last.high, last.close), 4);
+      last.low = roundAdaptivePrice(Math.min(last.low, last.close), 4);
     }
   }
 
@@ -1303,8 +1369,18 @@ function mergeLiveQuoteIntoChart(
   };
 }
 
+function isBuiltinProviderId(p: MarketDataProviderId): p is BuiltinProviderId {
+  return (
+    p === 'eastmoney' ||
+    p === 'tencent' ||
+    p === 'yahoo' ||
+    p === 'binance' ||
+    p === 'okx'
+  );
+}
+
 async function trySingleBuiltinChart(
-  provider: 'eastmoney' | 'tencent' | 'yahoo',
+  provider: BuiltinProviderId,
   stock: StockIdentifier,
   timeframe: Timeframe,
   enrichWithEastmoney: boolean
@@ -1314,6 +1390,12 @@ async function trySingleBuiltinChart(
   }
   if (provider === 'tencent') {
     return timedProviderCall('tencent', () => getTencentChart(stock, timeframe));
+  }
+  if (provider === 'binance') {
+    return timedProviderCall('binance', () => fetchBinanceChart(stock, timeframe));
+  }
+  if (provider === 'okx') {
+    return timedProviderCall('okx', () => fetchOkxChart(stock, timeframe));
   }
 
   const parsed = await timedProviderCall('yahoo', async () => {
@@ -1353,19 +1435,27 @@ async function fetchBuiltinChartData(
   stock: StockIdentifier,
   timeframe: Timeframe,
   source: Exclude<DataSourceMode, 'custom'> = 'auto',
-  preferredOrder?: Array<'eastmoney' | 'tencent' | 'yahoo'>
+  preferredOrder?: BuiltinProviderId[]
 ): Promise<StockChartResponse> {
-  let order: Array<'eastmoney' | 'tencent' | 'yahoo'>;
+  let order: BuiltinProviderId[];
+  const crypto = isCryptoAsset(stock);
   if (source === 'eastmoney') {
-    order = stock.eastmoneySecid ? ['eastmoney', 'tencent', 'yahoo'] : ['tencent', 'yahoo'];
+    if (crypto) {
+      order = ['binance', 'okx', 'yahoo'];
+    } else {
+      order = stock.eastmoneySecid ? ['eastmoney', 'tencent', 'yahoo'] : ['tencent', 'yahoo'];
+    }
   } else if (source === 'yahoo') {
-    order = stock.eastmoneySecid ? ['yahoo', 'eastmoney', 'tencent'] : ['yahoo', 'tencent'];
+    if (crypto) {
+      order = ['yahoo', 'binance', 'okx'];
+    } else {
+      order = stock.eastmoneySecid ? ['yahoo', 'eastmoney', 'tencent'] : ['yahoo', 'tencent'];
+    }
   } else if (preferredOrder && preferredOrder.length > 0) {
     order = preferredOrder;
   } else {
     order = buildAutoChartPlan(stock, null, Date.now(), timeframe).chartCandidates.filter(
-      (p): p is 'eastmoney' | 'tencent' | 'yahoo' =>
-        p === 'eastmoney' || p === 'tencent' || p === 'yahoo'
+      isBuiltinProviderId
     );
   }
 
@@ -1388,7 +1478,7 @@ function getProviderCacheBucket(
   provider: MarketDataProviderId,
   customProfileId?: string
 ): string {
-  if (provider === 'eastmoney' || provider === 'tencent' || provider === 'yahoo') {
+  if (isBuiltinProviderId(provider)) {
     return `builtin-${provider}`;
   }
   return customProfileId ? `custom-${provider}-${customProfileId}` : `custom-${provider}`;
@@ -1425,13 +1515,17 @@ export async function getChartData(
   const autoPlan =
     source === 'auto' ? buildAutoChartPlan(stock, usableProfiles, Date.now(), timeframe) : null;
   const builtinAutoOrder = buildAutoChartPlan(stock, null, Date.now(), timeframe).chartCandidates.filter(
-    (p): p is 'eastmoney' | 'tencent' | 'yahoo' =>
-      p === 'eastmoney' || p === 'tencent' || p === 'yahoo'
+    isBuiltinProviderId
   );
 
   const primaryCacheTargets: Array<{ bucket: string; expectedProvider?: MarketDataProviderId }> = [];
   if (source === 'eastmoney') {
-    primaryCacheTargets.push({ bucket: 'builtin-eastmoney', expectedProvider: 'eastmoney' });
+    if (isCryptoAsset(stock)) {
+      const bp = builtinAutoOrder[0] || 'binance';
+      primaryCacheTargets.push({ bucket: getProviderCacheBucket(bp), expectedProvider: bp });
+    } else {
+      primaryCacheTargets.push({ bucket: 'builtin-eastmoney', expectedProvider: 'eastmoney' });
+    }
   } else if (source === 'yahoo') {
     primaryCacheTargets.push({ bucket: 'builtin-yahoo', expectedProvider: 'yahoo' });
   } else if (source === 'custom') {
@@ -1458,12 +1552,7 @@ export async function getChartData(
       }
     } else {
       const bp =
-        (autoPlan?.chartCandidates.find(
-          (c): c is 'eastmoney' | 'tencent' | 'yahoo' =>
-            c === 'eastmoney' || c === 'tencent' || c === 'yahoo'
-        ) ??
-          builtinAutoOrder[0]) ||
-        'yahoo';
+        (autoPlan?.chartCandidates.find(isBuiltinProviderId) ?? builtinAutoOrder[0]) || 'yahoo';
       primaryCacheTargets.push({ bucket: getProviderCacheBucket(bp), expectedProvider: bp });
     }
   }
@@ -1722,13 +1811,19 @@ export async function getQuote(
   const usableProfiles = getOrderedUsableCustomProfiles();
 
   const tryBuiltinProvider = async (
-    p: 'eastmoney' | 'tencent' | 'yahoo'
+    p: BuiltinProviderId
   ): Promise<StockQuote> => {
     if (p === 'eastmoney') {
       return timedProviderCall('eastmoney', () => getEastmoneyQuote(stock));
     }
     if (p === 'tencent') {
       return timedProviderCall('tencent', () => getTencentQuote(stock));
+    }
+    if (p === 'binance') {
+      return timedProviderCall('binance', () => fetchBinanceQuote(stock));
+    }
+    if (p === 'okx') {
+      return timedProviderCall('okx', () => fetchOkxQuote(stock));
     }
     return timedProviderCall('yahoo', async () => {
       const result = await fetchYahooChartRaw(stock.yahooSymbol, '5d', '1d');
@@ -1772,7 +1867,7 @@ export async function getQuote(
     for (const p of fallbackPlan) {
       if (p === 'eastmoney' && !stock.eastmoneySecid) continue;
       if (p === 'tencent' && !formatTencentSymbol(stock)) continue;
-      if (p === 'eastmoney' || p === 'tencent' || p === 'yahoo') {
+      if (isBuiltinProviderId(p)) {
         try {
           return await tryBuiltinProvider(p);
         } catch (err) {
@@ -1786,6 +1881,15 @@ export async function getQuote(
   }
 
   if (source === 'eastmoney') {
+    if (isCryptoAsset(stock)) {
+      for (const p of ['binance', 'okx', 'yahoo'] as const) {
+        try {
+          return await tryBuiltinProvider(p);
+        } catch {
+          // fallback below
+        }
+      }
+    }
     if (stock.eastmoneySecid) {
       try {
         return await tryBuiltinProvider('eastmoney');
@@ -1807,6 +1911,15 @@ export async function getQuote(
     try {
       return await tryBuiltinProvider('yahoo');
     } catch (err) {
+      if (isCryptoAsset(stock)) {
+        for (const p of ['binance', 'okx'] as const) {
+          try {
+            return await tryBuiltinProvider(p);
+          } catch {
+            // continue
+          }
+        }
+      }
       if (stock.eastmoneySecid) {
         try {
           return await tryBuiltinProvider('eastmoney');
@@ -1969,6 +2082,33 @@ export async function getBatchQuotes(
     }
   }
 
+  // 1.6 Fast native batch crypto quotes via Binance -> OKX failover (before Yahoo)
+  if (source !== 'yahoo') {
+    const cryptoMissing = remaining.filter((s) => !quotes[s.id] && isCryptoAsset(s));
+    if (cryptoMissing.length > 0 && !isProviderInCooldown('binance')) {
+      try {
+        const bnQuotes = await timedProviderCall('binance', () =>
+          fetchBinanceBatchQuotes(cryptoMissing)
+        );
+        Object.assign(quotes, bnQuotes);
+      } catch {
+        // fail over to OKX below
+      }
+    }
+
+    const cryptoStillMissing = remaining.filter((s) => !quotes[s.id] && isCryptoAsset(s));
+    if (cryptoStillMissing.length > 0 && !isProviderInCooldown('okx')) {
+      try {
+        const okxQuotes = await timedProviderCall('okx', () =>
+          fetchOkxBatchQuotes(cryptoStillMissing)
+        );
+        Object.assign(quotes, okxQuotes);
+      } catch {
+        // fail over to Yahoo below
+      }
+    }
+  }
+
   const stillAfterTc = remaining.filter((s) => !quotes[s.id]);
   const triedCustomProfileIds = new Set<string>();
 
@@ -2067,6 +2207,26 @@ export async function getBatchQuotes(
           }
         })
       );
+    }
+
+    // Last-resort Binance/OKX rescue when explicit Yahoo failed for crypto assets
+    if (source === 'yahoo') {
+      const yahooMissedCrypto = stillRemaining.filter((s) => !quotes[s.id] && isCryptoAsset(s));
+      if (yahooMissedCrypto.length > 0) {
+        try {
+          Object.assign(quotes, await fetchBinanceBatchQuotes(yahooMissedCrypto));
+        } catch {
+          // try OKX below
+        }
+        const afterBn = yahooMissedCrypto.filter((s) => !quotes[s.id]);
+        if (afterBn.length > 0) {
+          try {
+            Object.assign(quotes, await fetchOkxBatchQuotes(afterBn));
+          } catch {
+            // ignore
+          }
+        }
+      }
     }
   }
 
@@ -2205,6 +2365,7 @@ export async function getStockNews(
 ): Promise<StockNewsItem[]> {
   const isCNStock = stock.market === 'SH' || stock.market === 'SZ' || stock.market === 'BJ';
   const preferChinese = lang === 'zh-CN' || lang === 'zh-TW';
+  const isCrypto = isCryptoAsset(stock);
 
   // For CN A-shares or Chinese-locale CN/HK stocks, try Eastmoney news first
   if (isCNStock || (preferChinese && stock.market === 'HK')) {
@@ -2216,8 +2377,17 @@ export async function getStockNews(
     }
   }
 
-  // Try Yahoo News by clean ticker (without exchange suffix for non-US stocks) or company name
+  // Try Yahoo News by clean ticker (without exchange suffix for non-US stocks) or company/coin name
   const candidates: string[] = [];
+  if (isCrypto) {
+    const parsedCrypto = parseCryptoPair(stock.symbol || stock.yahooSymbol || '', {
+      allowBareCatalog: true,
+    });
+    const baseCoin = parsedCrypto?.base || stock.symbol.split('-')[0];
+    const entry = CRYPTO_CATALOG_MAP.get(baseCoin);
+    if (entry?.name) candidates.push(entry.name.replace(/\s+USD$/, ''));
+    if (baseCoin) candidates.push(baseCoin);
+  }
   if (stock.market === 'US' && !stock.symbol.startsWith('^')) {
     candidates.push(stock.symbol);
   }
@@ -2241,10 +2411,15 @@ export async function getStockNews(
     }
   }
 
-  // Last resort for Chinese UI on global stocks: Eastmoney news by symbol
+  // Last resort for Chinese UI on global / crypto stocks: Eastmoney news by localized coin name or base ticker
   if (preferChinese) {
+    const parsedCrypto = isCrypto
+      ? parseCryptoPair(stock.symbol || stock.yahooSymbol || '', { allowBareCatalog: true })
+      : null;
+    const cryptoZh = parsedCrypto ? CRYPTO_CATALOG_MAP.get(parsedCrypto.base)?.zhName : undefined;
+    const emKeyword = cryptoZh || parsedCrypto?.base || baseTicker || stock.name;
     try {
-      return await fetchEastmoneyNews(baseTicker || stock.name);
+      return await fetchEastmoneyNews(emKeyword);
     } catch {
       return [];
     }
@@ -2266,6 +2441,11 @@ export async function getFxRatesToUSD(): Promise<Record<string, number>> {
 
   const fallback: Record<string, number> = {
     USD: 1,
+    USDT: 1,
+    USDC: 1,
+    FDUSD: 1,
+    BUSD: 1,
+    DAI: 1,
     CNY: 7.15,
     HKD: 7.8,
     EUR: 0.92,
@@ -2306,6 +2486,11 @@ export async function getFxRatesToUSD(): Promise<Record<string, number>> {
 
   rates.GBp = rates.GBP * 100;
   rates.RMB = rates.CNY;
+  rates.USDT = 1;
+  rates.USDC = 1;
+  rates.FDUSD = 1;
+  rates.BUSD = 1;
+  rates.DAI = 1;
   cachedFx = { ts: Date.now(), rates };
   return rates;
 }

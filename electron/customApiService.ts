@@ -1,5 +1,10 @@
 import crypto from 'node:crypto';
 import {
+  isCryptoAsset,
+  parseCryptoPair,
+  roundAdaptivePrice,
+} from '../shared/cryptoUtils';
+import {
   MAX_CUSTOM_API_PROFILES,
   type CandlePoint,
   type CustomApiAuthMode,
@@ -268,13 +273,14 @@ function finalizeCandles(points: CandlePoint[]): CandlePoint[] {
     const open = Number.isFinite(p.open) && p.open > 0 ? p.open : p.close;
     const high = Number.isFinite(p.high) ? Math.max(p.high, open, p.close) : Math.max(open, p.close);
     const low = Number.isFinite(p.low) && p.low > 0 ? Math.min(p.low, open, p.close) : Math.min(open, p.close);
+    const rawVol = Number.isFinite(p.volume) ? p.volume : 0;
     deduped.push({
       time: Math.floor(p.time),
-      open: Number(open.toFixed(4)),
-      high: Number(high.toFixed(4)),
-      low: Number(low.toFixed(4)),
-      close: Number(p.close.toFixed(4)),
-      volume: Math.max(0, Math.round(Number.isFinite(p.volume) ? p.volume : 0)),
+      open: roundAdaptivePrice(open, 4),
+      high: roundAdaptivePrice(high, 4),
+      low: roundAdaptivePrice(low, 4),
+      close: roundAdaptivePrice(p.close, 4),
+      volume: rawVol <= 0 ? 0 : rawVol < 100 ? Number(rawVol.toFixed(4)) : Math.round(rawVol),
     });
   }
   return deduped;
@@ -292,7 +298,8 @@ export function buildQuoteFromCandles(
   const price = explicitQuote?.price ?? last?.close ?? 0;
   const prevClose = explicitQuote?.prevClose ?? prev?.close ?? last?.open ?? price;
   const change =
-    explicitQuote?.change ?? (price > 0 && prevClose > 0 ? Number((price - prevClose).toFixed(4)) : 0);
+    explicitQuote?.change ??
+    (price > 0 && prevClose > 0 ? roundAdaptivePrice(price - prevClose, 4) : 0);
   const changePercent =
     explicitQuote?.changePercent ??
     (prevClose > 0 ? Number(((change / prevClose) * 100).toFixed(2)) : 0);
@@ -478,6 +485,10 @@ export function timeframeToSpec(timeframe: Timeframe): {
 }
 
 export function formatTwelveDataSymbol(stock: StockIdentifier): string {
+  if (isCryptoAsset(stock)) {
+    const parsed = parseCryptoPair(stock.symbol || stock.yahooSymbol || '', { allowBareCatalog: true });
+    if (parsed) return `${parsed.base}/${parsed.currency}`;
+  }
   if (stock.market === 'US') return stock.symbol.replace('-', '.');
   if (stock.market === 'HK') return `${stock.symbol.replace(/^0+/, '').padStart(4, '0')}:HKEX`;
   if (stock.market === 'SH') return `${stock.symbol}:SSE`;
@@ -487,12 +498,23 @@ export function formatTwelveDataSymbol(stock: StockIdentifier): string {
 }
 
 export function formatFinnhubSymbol(stock: StockIdentifier): string {
+  if (isCryptoAsset(stock)) {
+    const parsed = parseCryptoPair(stock.symbol || stock.yahooSymbol || '', { allowBareCatalog: true });
+    if (parsed) {
+      const quote = parsed.currency === 'USD' ? 'USDT' : parsed.currency;
+      return `BINANCE:${parsed.base}${quote}`;
+    }
+  }
   if (stock.market === 'US') return stock.symbol;
   if (stock.market === 'HK') return `${stock.symbol.replace(/^0+/, '').padStart(4, '0')}.HK`;
   return stock.yahooSymbol || stock.symbol;
 }
 
 export function formatAlphaVantageSymbol(stock: StockIdentifier): string {
+  if (isCryptoAsset(stock)) {
+    const parsed = parseCryptoPair(stock.symbol || stock.yahooSymbol || '', { allowBareCatalog: true });
+    if (parsed) return `${parsed.base}-${parsed.currency}`;
+  }
   if (stock.market === 'US') return stock.symbol;
   if (stock.market === 'SH') return `${stock.symbol}.SHH`;
   if (stock.market === 'SZ') return `${stock.symbol}.SZH`;
@@ -500,6 +522,10 @@ export function formatAlphaVantageSymbol(stock: StockIdentifier): string {
 }
 
 export function formatPolygonSymbol(stock: StockIdentifier): string {
+  if (isCryptoAsset(stock)) {
+    const parsed = parseCryptoPair(stock.symbol || stock.yahooSymbol || '', { allowBareCatalog: true });
+    if (parsed) return `X:${parsed.base}${parsed.currency}`;
+  }
   if (stock.market === 'US') return stock.symbol;
   if (stock.market === 'GLOBAL' && stock.symbol.startsWith('^')) {
     return `I:${stock.symbol.slice(1)}`;
@@ -512,6 +538,21 @@ function normalizeGenericSearchEntry(raw: any): StockIdentifier | null {
   const sym = String(raw.symbol || raw.code || raw.ticker || '').trim();
   if (!sym) return null;
   const name = String(raw.name || raw.instrument_name || raw.description || raw.shortname || sym).trim();
+  const typeRaw = String(raw.type || raw.assetType || raw.instrument_type || '').toUpperCase();
+  const cryptoHint = typeRaw.includes('CRYPTO') || typeRaw.includes('DIGITAL');
+  const parsedCrypto = parseCryptoPair(sym, { allowBareCatalog: cryptoHint });
+  if (parsedCrypto) {
+    return {
+      id: `GLOBAL:${parsedCrypto.canonicalSymbol}`,
+      symbol: parsedCrypto.canonicalSymbol,
+      yahooSymbol: parsedCrypto.canonicalSymbol,
+      name,
+      market: 'GLOBAL',
+      exchange: 'CRYPTO',
+      currency: parsedCrypto.currency,
+      assetType: 'CRYPTO',
+    };
+  }
   const marketRaw = String(raw.market || raw.country || '').toUpperCase();
   let market: MarketCode = 'US';
   if (['SH', 'SZ', 'BJ', 'HK', 'US', 'UK', 'EU', 'JP', 'KR', 'TW', 'GLOBAL'].includes(marketRaw)) {
@@ -740,7 +781,7 @@ export function parseGenericCustomQuoteJson(
     toOptNum(src.prevClose ?? src.pc ?? src.previous_close ?? src['08. previous close']) ?? price;
   const change =
     toOptNum(src.change ?? src.d ?? src['09. change']) ??
-    Number((price - prevClose).toFixed(4));
+    roundAdaptivePrice(price - prevClose, 4);
   const changePercent =
     toOptNum(src.changePercent ?? src.dp ?? src.percent_change ?? src['10. change percent']) ??
     (prevClose > 0 ? Number(((change / prevClose) * 100).toFixed(2)) : 0);
@@ -955,7 +996,8 @@ async function fetchFinnhubChart(
   const to = Math.floor(Date.now() / 1000);
   const from = to - spec.lookbackDays * 86400;
 
-  const candleUrl = `${base}/stock/candle?symbol=${encodeURIComponent(
+  const candlePath = isCryptoAsset(stock) ? 'crypto/candle' : 'stock/candle';
+  const candleUrl = `${base}/${candlePath}?symbol=${encodeURIComponent(
     sym
   )}&resolution=${encodeURIComponent(spec.finnhubResolution)}&from=${from}&to=${to}&token=${encodeURIComponent(
     apiKey

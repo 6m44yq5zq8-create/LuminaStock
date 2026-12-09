@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Bell, CheckCircle2, Moon, Plus, Repeat, RotateCcw, Trash2, X } from 'lucide-react';
+import { getAdaptivePriceDecimals } from '../../shared/cryptoUtils';
 import type {
   PriceAlert,
   PriceAlertCondition,
@@ -56,7 +57,7 @@ export const AlertsModal: React.FC<AlertsModalProps> = ({
       if (isPercentAlertCondition(condition)) {
         setTargetInput('5');
       } else if (currentQuote?.price) {
-        const decimals = currentQuote.price < 1 ? 4 : 2;
+        const decimals = getAdaptivePriceDecimals(currentQuote.price);
         const suggested =
           condition === 'above'
             ? (currentQuote.price * 1.03).toFixed(decimals)
@@ -73,7 +74,7 @@ export const AlertsModal: React.FC<AlertsModalProps> = ({
         setTargetInput('5');
       }
     } else if (currentQuote?.price) {
-      const decimals = currentQuote.price < 1 ? 4 : 2;
+      const decimals = getAdaptivePriceDecimals(currentQuote.price);
       setTargetInput(
         (nextCond === 'above' ? currentQuote.price * 1.03 : currentQuote.price * 0.97).toFixed(
           decimals
@@ -231,7 +232,7 @@ export const AlertsModal: React.FC<AlertsModalProps> = ({
             <input
               type="number"
               step="any"
-              min="0.0001"
+              min="0.00000001"
               max={isPctMode ? 200 : undefined}
               value={targetInput}
               onChange={(e) => setTargetInput(e.target.value)}

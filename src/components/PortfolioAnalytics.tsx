@@ -46,7 +46,14 @@ import { MARKET_INDICES } from '../../electron/catalog';
 import type { FullTranslationDict } from '../i18n/extra';
 import { api } from '../services/api';
 import { getThemeAccent } from '../theme/themes';
-import { formatPlainPrice, formatPrice, formatSigned, getTrendPalette } from '../utils/format';
+import { isCryptoAsset } from '../../shared/cryptoUtils';
+import {
+  formatPlainPrice,
+  formatPrice,
+  formatQuantity,
+  formatSigned,
+  getTrendPalette,
+} from '../utils/format';
 import {
   computeCorrelationMatrix,
   computeEquityCurveAndRisk,
@@ -68,6 +75,19 @@ const BENCHMARKS: Array<{ stock: StockIdentifier; label: string }> = [
   { stock: MARKET_INDICES[6], label: 'SSE Comp' },
   { stock: MARKET_INDICES[5], label: 'Hang Seng' },
   { stock: MARKET_INDICES[4], label: 'Nikkei 225' },
+  {
+    stock: {
+      id: 'GLOBAL:BTC-USD',
+      symbol: 'BTC-USD',
+      yahooSymbol: 'BTC-USD',
+      name: 'Bitcoin USD',
+      market: 'GLOBAL',
+      exchange: 'CRYPTO',
+      currency: 'USD',
+      assetType: 'CRYPTO',
+    },
+    label: 'Bitcoin',
+  },
 ];
 
 interface PortfolioAnalyticsProps {
@@ -348,11 +368,21 @@ export const PortfolioAnalytics: React.FC<PortfolioAnalyticsProps> = ({
     return () => chart.remove();
   }, [equity.portfolioSeries, equity.benchmarkSeries, accentColor, isLight]);
 
+  const localizedMarketSlices = summary.byMarket.map((sl) => ({
+    ...sl,
+    label:
+      sl.key === 'CRYPTO'
+        ? t.assetFilterCrypto
+        : sl.key === 'COMMODITY'
+        ? t.assetFilterCommodities
+        : sl.label,
+  }));
+
   const activeSlices =
     allocTab === 'holding'
       ? summary.byHolding
       : allocTab === 'market'
-      ? summary.byMarket
+      ? localizedMarketSlices
       : summary.byCurrency;
 
   const handleEqualWeight = () => {
@@ -1185,7 +1215,9 @@ export const PortfolioAnalytics: React.FC<PortfolioAnalyticsProps> = ({
                               {r.accountName}
                             </span>
                           </td>
-                          <td className="py-2 px-2 text-right font-num">{r.position.shares}</td>
+                          <td className="py-2 px-2 text-right font-num">
+                            {formatQuantity(r.position.shares, isCryptoAsset(r.stock))}
+                          </td>
                           <td className="py-2 px-2 text-right font-num text-[var(--text-secondary)]">
                             {privacyMode ? '••••' : formatPlainPrice(r.position.avgCost)}
                           </td>
@@ -1228,7 +1260,8 @@ export const PortfolioAnalytics: React.FC<PortfolioAnalyticsProps> = ({
                                 }}
                               >
                                 {rb.action === 'buy' ? t.actionBuy : t.actionSell}{' '}
-                                {rb.deltaShares > 0 ? `+${rb.deltaShares}` : rb.deltaShares}
+                                {rb.deltaShares > 0 ? '+' : rb.deltaShares < 0 ? '-' : ''}
+                                {formatQuantity(Math.abs(rb.deltaShares), isCryptoAsset(r.stock))}
                               </span>
                             )}
                           </td>
