@@ -5,7 +5,7 @@
   <p>桌面端行情工具：无需注册、无需 API Key，自选股、K 线、量化指标、持仓分析都在本地运行。</p>
   <p>
     <a href="https://github.com/6m44yq5zq8-create/LuminaStock/releases/latest">
-      <img src="https://img.shields.io/badge/Version-v1.4.2-0A84FF.svg" alt="LuminaStock v1.4.2" />
+      <img src="https://img.shields.io/badge/Version-v1.4.3-0A84FF.svg" alt="LuminaStock v1.4.3" />
     </a>
     <a href="https://github.com/6m44yq5zq8-create/LuminaStock/releases/latest">
       <img src="https://img.shields.io/github/v/release/6m44yq5zq8-create/LuminaStock?display_name=tag&sort=semver" alt="GitHub Release" />
@@ -39,13 +39,13 @@
 
 ## About
 
-LuminaStock pulls quotes straight from public sources (Eastmoney, Tencent, Yahoo Finance) on your own machine, so it works right after install. Charts, indicators, backtests and portfolio analysis are all calculated locally. You can optionally plug in your own market data API or an AI model, but nothing requires it.
+LuminaStock pulls quotes straight from public sources (Eastmoney, Tencent, Yahoo Finance, Binance, OKX) on your own machine, so it works right after install. Charts, indicators, backtests and portfolio analysis are all calculated locally. You can optionally plug in your own market data API or an AI model, but nothing requires it.
 
-Markets covered: US, UK, Europe, Japan, Korea, Taiwan, Hong Kong, mainland China (SSE / SZSE / BSE), plus crypto (BTC-USD, ETH-USD, SOL-USD) and commodity futures (GC=F, SI=F, CL=F).
+Markets covered: US, UK, Europe, Japan, Korea, Taiwan, Hong Kong, mainland China (SSE / SZSE / BSE), plus 24/7 crypto spot markets (BTC-USD, ETH-USD, SOL-USD, DOGE-USD, PEPE-USD, etc.) and commodity futures (GC=F, SI=F, CL=F).
 
 ### What's new
 
-v1.4.2 optimizes UI wording and hints (shorter onboarding walkthrough, natural Chinese portfolio/search labels, concise local encryption notes). v1.4.1 updates the README in plainer language, titles the AI settings section "AI Assistant" with the API key / Ollama hint underneath, renames the automatic data source mode to Smart Select (`智能选择（含自定义API）`), and simplifies the tray minimize labels. Full history is in [CHANGELOG.md](CHANGELOG.md).
+v1.4.3 adds full cryptocurrency support: zero-key Binance and OKX spot data feeds (with automatic `Binance -> OKX -> Yahoo` failover), Chinese/English coin alias search, stablecoin FX parity (`USDT`/`USDC`/`FDUSD`/`BUSD`/`DAI`), up to 8–10 decimal precision for sub-dollar tokens (`PEPE`, `SHIB`, `DOGE`), 24/7 UTC session status, 365-day quant annualization, fractional crypto holdings & rebalancing, a `Bitcoin` benchmark, and heatmap filters. v1.4.2 optimizes UI wording and hints. Full history is in [CHANGELOG.md](CHANGELOG.md).
 
 In v1.4.0:
 
@@ -176,8 +176,8 @@ npm run dist:linux   # Linux AppImage + DEB (run on Linux) -> release/LuminaStoc
 ### Releasing
 Pushing a `v*` tag runs [`.github/workflows/release.yml`](.github/workflows/release.yml). It syncs `package.json`, builds Windows, macOS (arm64 and x64) and Linux (x64 and arm64) packages, publishes the update manifests (`latest.yml`, `latest-mac.yml`, `latest-linux.yml`, `latest-linux-arm64.yml`) and generates `SHA256SUMS.txt`:
 ```bash
-git tag v1.4.2
-git push origin v1.4.2
+git tag v1.4.3
+git push origin v1.4.3
 ```
 
 ---
