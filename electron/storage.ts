@@ -25,6 +25,7 @@ import {
   type WindowBoundsState,
 } from '../shared/types';
 import { normalizeDrawingsMap } from '../shared/drawingUtils';
+import { normalizeIntradayDepth } from '../shared/timeframeUtils';
 import { POPULAR_STOCKS } from './catalog';
 
 const USER_DATA_FILES = [
@@ -248,6 +249,7 @@ export function getDefaultSettings(): AppSettings {
     historyCacheTtlHours: 24,
     historyCacheIntradayMin: 5,
     historyCacheMaxMb: 100,
+    intradayDepth: 'standard',
   };
 }
 
@@ -346,7 +348,9 @@ export function readSettings(): AppSettings {
   if (parsed && parsed.theme && LEGACY_THEME_MAP[parsed.theme]) {
     parsed.theme = LEGACY_THEME_MAP[parsed.theme];
   }
-  return { ...defaults, ...(parsed || {}) };
+  const merged = { ...defaults, ...(parsed || {}) };
+  merged.intradayDepth = normalizeIntradayDepth(merged.intradayDepth);
+  return merged;
 }
 
 export function writeSettings(settings: AppSettings): void {

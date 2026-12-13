@@ -9,6 +9,7 @@ import type {
   CandlePoint,
   CustomStockApiConfigSummary,
   DataSourceMode,
+  IntradayDepth,
   LanguageCode,
   MarketCode,
   MarketDataProviderId,
@@ -18,6 +19,7 @@ import type {
   StockQuote,
   Timeframe,
 } from '../shared/types';
+import { normalizeIntradayDepth } from '../shared/timeframeUtils';
 import {
   fetchBinanceBatchQuotes,
   fetchBinanceChart,
@@ -52,7 +54,7 @@ import {
   recordProviderFailure,
   recordProviderSuccess,
 } from './sourceRouter';
-import { readCustomApiCollection } from './storage';
+import { readCustomApiCollection, readSettings } from './storage';
 
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -611,20 +613,32 @@ async function getEastmoneyQuote(
   };
 }
 
-export function getYahooRangeAndInterval(timeframe: Timeframe): {
+export function getYahooRangeAndInterval(
+  timeframe: Timeframe,
+  intradayDepth: IntradayDepth = 'standard'
+): {
   range: string;
   interval: string;
   isIntraday: boolean;
 } {
+  const depth = normalizeIntradayDepth(intradayDepth);
   switch (timeframe) {
     case '1D':
       return { range: '1d', interval: '2m', isIntraday: true };
     case '5D':
       return { range: '5d', interval: '15m', isIntraday: true };
     case '15m':
-      return { range: '5d', interval: '15m', isIntraday: true };
+      return {
+        range: depth === 'max' ? '60d' : depth === 'extended' ? '1mo' : '5d',
+        interval: '15m',
+        isIntraday: true,
+      };
     case '1H':
-      return { range: '1mo', interval: '60m', isIntraday: true };
+      return {
+        range: depth === 'max' ? '1y' : depth === 'extended' ? '3mo' : '1mo',
+        interval: '60m',
+        isIntraday: true,
+      };
     case 'DAY':
       return { range: '5y', interval: '1d', isIntraday: false };
     case 'WEEK':
@@ -832,11 +846,15 @@ function parseYahooResult(
   };
 }
 
-export function getEastmoneyKlineParams(timeframe: Timeframe): {
+export function getEastmoneyKlineParams(
+  timeframe: Timeframe,
+  intradayDepth: IntradayDepth = 'standard'
+): {
   klt: string;
   lmt: number;
   isIntraday: boolean;
 } {
+  const depth = normalizeIntradayDepth(intradayDepth);
   let klt = '101'; // daily
   let lmt = 120;
   let isIntraday = false;
@@ -844,12 +862,12 @@ export function getEastmoneyKlineParams(timeframe: Timeframe): {
   switch (timeframe) {
     case '15m':
       klt = '15';
-      lmt = 180;
+      lmt = depth === 'max' ? 800 : depth === 'extended' ? 480 : 180;
       isIntraday = true;
       break;
     case '1H':
       klt = '60';
-      lmt = 180;
+      lmt = depth === 'max' ? 800 : depth === 'extended' ? 400 : 180;
       isIntraday = true;
       break;
     case 'DAY':
@@ -901,7 +919,8 @@ export function getEastmoneyKlineParams(timeframe: Timeframe): {
 
 async function getEastmoneyChart(
   stock: StockIdentifier,
-  timeframe: Timeframe
+  timeframe: Timeframe,
+  intradayDepth: IntradayDepth = 'standard'
 ): Promise<StockChartResponse> {
   if (!stock.eastmoneySecid) {
     throw new Error(`No Eastmoney secid for ${stock.id}`);
@@ -959,7 +978,7 @@ async function getEastmoneyChart(
   }
 
   // Historical K-line via HTTPS
-  const { klt, lmt, isIntraday } = getEastmoneyKlineParams(timeframe);
+  const { klt, lmt, isIntraday } = getEastmoneyKlineParams(timeframe, intradayDepth);
 
   const [res, quote] = await Promise.all([
     fetchEastmoneyJson<any>(
@@ -1427,23 +1446,24 @@ async function trySingleBuiltinChart(
   provider: BuiltinProviderId,
   stock: StockIdentifier,
   timeframe: Timeframe,
-  enrichWithEastmoney: boolean
+  enrichWithEastmoney: boolean,
+  intradayDepth: IntradayDepth = 'standard'
 ): Promise<StockChartResponse> {
   if (provider === 'eastmoney') {
-    return timedProviderCall('eastmoney', () => getEastmoneyChart(stock, timeframe));
+    return timedProviderCall('eastmoney', () => getEastmoneyChart(stock, timeframe, intradayDepth));
   }
   if (provider === 'tencent') {
     return timedProviderCall('tencent', () => getTencentChart(stock, timeframe));
   }
   if (provider === 'binance') {
-    return timedProviderCall('binance', () => fetchBinanceChart(stock, timeframe));
+    return timedProviderCall('binance', () => fetchBinanceChart(stock, timeframe, intradayDepth));
   }
   if (provider === 'okx') {
-    return timedProviderCall('okx', () => fetchOkxChart(stock, timeframe));
+    return timedProviderCall('okx', () => fetchOkxChart(stock, timeframe, intradayDepth));
   }
 
   const parsed = await timedProviderCall('yahoo', async () => {
-    const { range, interval, isIntraday } = getYahooRangeAndInterval(timeframe);
+    const { range, interval, isIntraday } = getYahooRangeAndInterval(timeframe, intradayDepth);
     const result = await fetchYahooChartRaw(stock.yahooSymbol, range, interval);
     return parseYahooResult(stock, result, timeframe, isIntraday);
   });
@@ -1479,7 +1499,8 @@ async function fetchBuiltinChartData(
   stock: StockIdentifier,
   timeframe: Timeframe,
   source: Exclude<DataSourceMode, 'custom'> = 'auto',
-  preferredOrder?: BuiltinProviderId[]
+  preferredOrder?: BuiltinProviderId[],
+  intradayDepth: IntradayDepth = 'standard'
 ): Promise<StockChartResponse> {
   let order: BuiltinProviderId[];
   const crypto = isCryptoAsset(stock);
@@ -1508,7 +1529,13 @@ async function fetchBuiltinChartData(
     if (provider === 'eastmoney' && !stock.eastmoneySecid) continue;
     if (provider === 'tencent' && !formatTencentSymbol(stock)) continue;
     try {
-      return await trySingleBuiltinChart(provider, stock, timeframe, source === 'auto');
+      return await trySingleBuiltinChart(
+        provider,
+        stock,
+        timeframe,
+        source === 'auto',
+        intradayDepth
+      );
     } catch (err) {
       lastErr = err;
     }
@@ -1535,10 +1562,17 @@ export async function getChartData(
   forceRefresh = false,
   cacheSettings?: Pick<
     AppSettings,
-    'historyCacheEnabled' | 'historyCacheTtlHours' | 'historyCacheIntradayMin' | 'historyCacheMaxMb'
+    | 'historyCacheEnabled'
+    | 'historyCacheTtlHours'
+    | 'historyCacheIntradayMin'
+    | 'historyCacheMaxMb'
+    | 'intradayDepth'
   >
 ): Promise<StockChartResponse> {
   const cacheActive = cacheSettings?.historyCacheEnabled === true;
+  const intradayDepth: IntradayDepth = normalizeIntradayDepth(
+    cacheSettings?.intradayDepth ?? readSettings().intradayDepth
+  );
   const usableProfiles = getOrderedUsableCustomProfiles();
   const orderedCustomProfiles = orderProfilesByHealth(usableProfiles);
   const customAllowFallback =
@@ -1609,6 +1643,7 @@ export async function getChartData(
         stockId: stock.id,
         timeframe,
         sourceBucket: target.bucket,
+        intradayDepth,
         expectedProvider: target.expectedProvider,
         settings: cacheSettings,
         allowStale,
@@ -1624,6 +1659,7 @@ export async function getChartData(
           stockId: stock.id,
           timeframe,
           sourceBucket: bBucket,
+          intradayDepth,
           expectedProvider: bp,
           settings: cacheSettings,
           allowStale: true,
@@ -1635,6 +1671,7 @@ export async function getChartData(
         stockId: stock.id,
         timeframe,
         sourceBucket: 'builtin',
+        intradayDepth,
         settings: cacheSettings,
         allowStale: true,
       });
@@ -1692,6 +1729,7 @@ export async function getChartData(
       stockId: stock.id,
       timeframe,
       sourceBucket: getProviderCacheBucket(baseProv, bucketProfileId),
+      intradayDepth,
       response: chart,
       settings: cacheSettings,
     });
@@ -1705,7 +1743,7 @@ export async function getChartData(
       for (const prof of customTargetProfiles) {
         try {
           const res = await timedCustomProfileCall(prof, () =>
-            fetchCustomChart(stock, timeframe, undefined, prof.id)
+            fetchCustomChart(stock, timeframe, undefined, prof.id, intradayDepth)
           );
           saveBaseChartToCache(res);
           return res;
@@ -1726,7 +1764,8 @@ export async function getChartData(
           stock,
           timeframe,
           'auto',
-          builtinAutoOrder
+          builtinAutoOrder,
+          intradayDepth
         );
         saveBaseChartToCache(builtinChart);
         return mergeLiveQuoteIntoChart(builtinChart, capturedLiveQuote);
@@ -1734,7 +1773,7 @@ export async function getChartData(
 
       if (orderedCustomProfiles.length === 0) {
         try {
-          const res = await fetchCustomChart(stock, timeframe);
+          const res = await fetchCustomChart(stock, timeframe, undefined, undefined, intradayDepth);
           saveBaseChartToCache(res);
           return res;
         } catch (err) {
@@ -1747,7 +1786,13 @@ export async function getChartData(
           ? lastErr
           : new Error(`Failed to fetch chart data for ${stock.symbol}`);
       }
-      const fallbackChart = await fetchBuiltinChartData(stock, timeframe, 'auto', builtinAutoOrder);
+      const fallbackChart = await fetchBuiltinChartData(
+        stock,
+        timeframe,
+        'auto',
+        builtinAutoOrder,
+        intradayDepth
+      );
       saveBaseChartToCache(fallbackChart);
       return fallbackChart;
     }
@@ -1763,7 +1808,13 @@ export async function getChartData(
           if (step.provider === 'eastmoney' && !stock.eastmoneySecid) continue;
           if (step.provider === 'tencent' && !formatTencentSymbol(stock)) continue;
           try {
-            baseChart = await trySingleBuiltinChart(step.provider, stock, timeframe, true);
+            baseChart = await trySingleBuiltinChart(
+              step.provider,
+              stock,
+              timeframe,
+              true,
+              intradayDepth
+            );
             break;
           } catch (err) {
             lastErr = err;
@@ -1771,7 +1822,7 @@ export async function getChartData(
         } else {
           try {
             baseChart = await timedCustomProfileCall(step.profile, () =>
-              fetchCustomChart(stock, timeframe, undefined, step.profile.id)
+              fetchCustomChart(stock, timeframe, undefined, step.profile.id, intradayDepth)
             );
             break;
           } catch (err) {
@@ -1816,7 +1867,13 @@ export async function getChartData(
       return baseChart;
     }
 
-    const explicitChart = await fetchBuiltinChartData(stock, timeframe, source);
+    const explicitChart = await fetchBuiltinChartData(
+      stock,
+      timeframe,
+      source,
+      undefined,
+      intradayDepth
+    );
     saveBaseChartToCache(explicitChart);
     return explicitChart;
   };

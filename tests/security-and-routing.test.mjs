@@ -1182,4 +1182,311 @@ test('v1.4.4 storage/drawings: backward compatible with legacy v1.4.3 horizontal
   }
 });
 
+test('intradayDepth provider mappings: Yahoo, Eastmoney, Binance, OKX, and Custom API respect presets and API limits', () => {
+  // Yahoo: default omitted === 'standard'
+  assert.deepEqual(stockService.getYahooRangeAndInterval('15m'), {
+    range: '5d',
+    interval: '15m',
+    isIntraday: true,
+  });
+  assert.deepEqual(stockService.getYahooRangeAndInterval('15m', 'standard'), {
+    range: '5d',
+    interval: '15m',
+    isIntraday: true,
+  });
+  assert.deepEqual(stockService.getYahooRangeAndInterval('15m', 'extended'), {
+    range: '1mo',
+    interval: '15m',
+    isIntraday: true,
+  });
+  assert.deepEqual(stockService.getYahooRangeAndInterval('15m', 'max'), {
+    range: '60d',
+    interval: '15m',
+    isIntraday: true,
+  });
+  assert.deepEqual(stockService.getYahooRangeAndInterval('1H', 'standard'), {
+    range: '1mo',
+    interval: '60m',
+    isIntraday: true,
+  });
+  assert.deepEqual(stockService.getYahooRangeAndInterval('1H', 'extended'), {
+    range: '3mo',
+    interval: '60m',
+    isIntraday: true,
+  });
+  assert.deepEqual(stockService.getYahooRangeAndInterval('1H', 'max'), {
+    range: '1y',
+    interval: '60m',
+    isIntraday: true,
+  });
+
+  // Eastmoney
+  assert.deepEqual(stockService.getEastmoneyKlineParams('15m', 'standard'), {
+    klt: '15',
+    lmt: 180,
+    isIntraday: true,
+  });
+  assert.deepEqual(stockService.getEastmoneyKlineParams('15m', 'extended'), {
+    klt: '15',
+    lmt: 480,
+    isIntraday: true,
+  });
+  assert.deepEqual(stockService.getEastmoneyKlineParams('15m', 'max'), {
+    klt: '15',
+    lmt: 800,
+    isIntraday: true,
+  });
+  assert.deepEqual(stockService.getEastmoneyKlineParams('1H', 'standard'), {
+    klt: '60',
+    lmt: 180,
+    isIntraday: true,
+  });
+  assert.deepEqual(stockService.getEastmoneyKlineParams('1H', 'extended'), {
+    klt: '60',
+    lmt: 400,
+    isIntraday: true,
+  });
+  assert.deepEqual(stockService.getEastmoneyKlineParams('1H', 'max'), {
+    klt: '60',
+    lmt: 800,
+    isIntraday: true,
+  });
+
+  // Binance (strictly <= 1000 per request)
+  for (const depth of ['standard', 'extended', 'max']) {
+    for (const tf of ['15m', '1H']) {
+      const spec = cryptoService.mapTimeframeToBinance(tf, depth);
+      assert.ok(spec.limit <= 1000, `Binance limit exceeded for ${tf}/${depth}: ${spec.limit}`);
+    }
+  }
+  assert.equal(cryptoService.mapTimeframeToBinance('15m', 'standard').limit, 288);
+  assert.equal(cryptoService.mapTimeframeToBinance('15m', 'extended').limit, 1000);
+  const bn15Max = cryptoService.mapTimeframeToBinance('15m', 'max');
+  assert.equal(bn15Max.limit, 1000);
+  assert.equal(bn15Max.targetBars, 2000);
+  assert.equal(cryptoService.mapTimeframeToBinance('1H', 'standard').limit, 336);
+  assert.equal(cryptoService.mapTimeframeToBinance('1H', 'extended').limit, 720);
+  assert.equal(cryptoService.mapTimeframeToBinance('1H', 'max').limit, 1000);
+
+  // OKX (strictly <= 300 per primary request + paginated extras)
+  for (const depth of ['standard', 'extended', 'max']) {
+    for (const tf of ['15m', '1H']) {
+      const spec = cryptoService.mapTimeframeToOkx(tf, depth);
+      assert.ok(spec.limit <= 300, `OKX primary limit exceeded for ${tf}/${depth}: ${spec.limit}`);
+    }
+  }
+  assert.deepEqual(cryptoService.mapTimeframeToOkx('15m', 'standard'), {
+    bar: '15m',
+    limit: 288,
+    isIntraday: true,
+  });
+  assert.deepEqual(cryptoService.mapTimeframeToOkx('15m', 'extended'), {
+    bar: '15m',
+    limit: 300,
+    isIntraday: true,
+    needsHistoryExtra: 700,
+  });
+  assert.deepEqual(cryptoService.mapTimeframeToOkx('15m', 'max'), {
+    bar: '15m',
+    limit: 300,
+    isIntraday: true,
+    needsHistoryExtra: 1700,
+  });
+  assert.deepEqual(cryptoService.mapTimeframeToOkx('1H', 'standard'), {
+    bar: '1H',
+    limit: 300,
+    isIntraday: true,
+  });
+  assert.deepEqual(cryptoService.mapTimeframeToOkx('1H', 'extended'), {
+    bar: '1H',
+    limit: 300,
+    isIntraday: true,
+    needsHistoryExtra: 420,
+  });
+  assert.deepEqual(cryptoService.mapTimeframeToOkx('1H', 'max'), {
+    bar: '1H',
+    limit: 300,
+    isIntraday: true,
+    needsHistoryExtra: 700,
+  });
+
+  // Custom API specs
+  const c15Std = customApiService.timeframeToSpec('15m', 'standard');
+  const c15Ext = customApiService.timeframeToSpec('15m', 'extended');
+  const c15Max = customApiService.timeframeToSpec('15m', 'max');
+  assert.equal(c15Std.tdOutputSize, 180);
+  assert.equal(c15Std.lookbackDays, 8);
+  assert.equal(c15Ext.tdOutputSize, 900);
+  assert.equal(c15Ext.lookbackDays, 32);
+  assert.equal(c15Max.tdOutputSize, 1800);
+  assert.equal(c15Max.lookbackDays, 62);
+
+  const c1hStd = customApiService.timeframeToSpec('1H', 'standard');
+  const c1hExt = customApiService.timeframeToSpec('1H', 'extended');
+  const c1hMax = customApiService.timeframeToSpec('1H', 'max');
+  assert.equal(c1hStd.tdOutputSize, 180);
+  assert.equal(c1hStd.lookbackDays, 32);
+  assert.equal(c1hExt.tdOutputSize, 720);
+  assert.equal(c1hExt.lookbackDays, 92);
+  assert.equal(c1hMax.tdOutputSize, 2000);
+  assert.equal(c1hMax.lookbackDays, 365);
+});
+
+test('intradayDepth cache isolation & settings persistence: prevents stale shallow hits while preserving DAY cache', () => {
+  const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lumina-depth-cache-'));
+  const storeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lumina-depth-settings-'));
+  try {
+    // Bucket naming contract
+    assert.equal(historyCache.resolveHistoryCacheBucket('builtin-yahoo', '15m', 'standard'), 'builtin-yahoo');
+    assert.equal(historyCache.resolveHistoryCacheBucket('builtin-yahoo', '15m', 'extended'), 'builtin-yahoo--depth-extended');
+    assert.equal(historyCache.resolveHistoryCacheBucket('builtin-yahoo', '1H', 'max'), 'builtin-yahoo--depth-max');
+    assert.equal(historyCache.resolveHistoryCacheBucket('builtin-yahoo', 'DAY', 'max'), 'builtin-yahoo');
+
+    const aapl = {
+      id: 'US:AAPL',
+      symbol: 'AAPL',
+      yahooSymbol: 'AAPL',
+      name: 'Apple Inc.',
+      market: 'US',
+      exchange: 'NASDAQ',
+      currency: 'USD',
+    };
+    const mkBars = (count, baseTs = 1730000000) =>
+      Array.from({ length: count }, (_, i) => ({
+        time: baseTs + i * 900,
+        open: 220 + i * 0.1,
+        high: 221 + i * 0.1,
+        low: 219 + i * 0.1,
+        close: 220.5 + i * 0.1,
+        volume: 10000,
+      }));
+    const mkResp = (tf, count) => ({
+      stock: aapl,
+      quote: { ...aapl, price: 225, prevClose: 220, open: 221, high: 226, low: 219, change: 5, changePercent: 2.27, volume: 1000000, timestamp: Date.now(), provider: 'yahoo' },
+      timeframe: tf,
+      provider: 'yahoo',
+      isIntraday: tf === '15m' || tf === '1H',
+      candles: mkBars(count),
+    });
+
+    // Write shallow 15m standard cache
+    historyCache.writeCachedChart({
+      stockId: aapl.id,
+      timeframe: '15m',
+      sourceBucket: 'builtin-yahoo',
+      intradayDepth: 'standard',
+      response: mkResp('15m', 120),
+      baseDir,
+    });
+    assert.equal(
+      historyCache.readCachedChart({
+        stockId: aapl.id,
+        timeframe: '15m',
+        sourceBucket: 'builtin-yahoo',
+        intradayDepth: 'standard',
+        baseDir,
+      })?.response.candles.length,
+      120
+    );
+    // Larger depths MUST NOT hit the shallow 5d cache
+    assert.equal(
+      historyCache.readCachedChart({
+        stockId: aapl.id,
+        timeframe: '15m',
+        sourceBucket: 'builtin-yahoo',
+        intradayDepth: 'extended',
+        baseDir,
+      }),
+      null
+    );
+    assert.equal(
+      historyCache.readCachedChart({
+        stockId: aapl.id,
+        timeframe: '15m',
+        sourceBucket: 'builtin-yahoo',
+        intradayDepth: 'max',
+        baseDir,
+      }),
+      null
+    );
+
+    // Write extended and max 15m caches and confirm strict per-depth retrieval
+    historyCache.writeCachedChart({
+      stockId: aapl.id,
+      timeframe: '15m',
+      sourceBucket: 'builtin-yahoo',
+      intradayDepth: 'extended',
+      response: mkResp('15m', 650),
+      baseDir,
+    });
+    historyCache.writeCachedChart({
+      stockId: aapl.id,
+      timeframe: '15m',
+      sourceBucket: 'builtin-yahoo',
+      intradayDepth: 'max',
+      response: mkResp('15m', 1400),
+      baseDir,
+    });
+    assert.equal(
+      historyCache.readCachedChart({ stockId: aapl.id, timeframe: '15m', sourceBucket: 'builtin-yahoo', intradayDepth: 'standard', baseDir })?.response.candles.length,
+      120
+    );
+    assert.equal(
+      historyCache.readCachedChart({ stockId: aapl.id, timeframe: '15m', sourceBucket: 'builtin-yahoo', intradayDepth: 'extended', baseDir })?.response.candles.length,
+      650
+    );
+    assert.equal(
+      historyCache.readCachedChart({ stockId: aapl.id, timeframe: '15m', sourceBucket: 'builtin-yahoo', intradayDepth: 'max', baseDir })?.response.candles.length,
+      1400
+    );
+
+    // Same isolation check for 1H
+    historyCache.writeCachedChart({
+      stockId: aapl.id,
+      timeframe: '1H',
+      sourceBucket: 'builtin-yahoo',
+      intradayDepth: 'standard',
+      response: mkResp('1H', 160),
+      baseDir,
+    });
+    assert.equal(
+      historyCache.readCachedChart({ stockId: aapl.id, timeframe: '1H', sourceBucket: 'builtin-yahoo', intradayDepth: 'max', baseDir }),
+      null
+    );
+
+    // Non-intraday DAY cache remains shared across intradayDepth settings
+    historyCache.writeCachedChart({
+      stockId: aapl.id,
+      timeframe: 'DAY',
+      sourceBucket: 'builtin-yahoo',
+      intradayDepth: 'standard',
+      response: mkResp('DAY', 1200),
+      baseDir,
+    });
+    assert.equal(
+      historyCache.readCachedChart({ stockId: aapl.id, timeframe: 'DAY', sourceBucket: 'builtin-yahoo', intradayDepth: 'max', baseDir })?.response.candles.length,
+      1200
+    );
+
+    // Settings persistence & corruption fallback
+    storage.changeStorageDirectory(storeDir);
+    assert.equal(storage.readSettings().intradayDepth, 'standard');
+    const cur = storage.readSettings();
+    storage.writeSettings({ ...cur, intradayDepth: 'extended' });
+    assert.equal(storage.readSettings().intradayDepth, 'extended');
+    storage.writeSettings({ ...cur, intradayDepth: 'max' });
+    assert.equal(storage.readSettings().intradayDepth, 'max');
+    fs.writeFileSync(
+      path.join(storage.getActiveStoreDir(), 'settings.json'),
+      JSON.stringify({ ...cur, intradayDepth: 'invalid-value' }),
+      'utf-8'
+    );
+    assert.equal(storage.readSettings().intradayDepth, 'standard');
+  } finally {
+    storage.resetStorageDirectory();
+    fs.rmSync(baseDir, { recursive: true, force: true });
+    fs.rmSync(storeDir, { recursive: true, force: true });
+  }
+});
+
 

@@ -4,11 +4,16 @@ import type {
   AppSettings,
   CachedCandlesBatchItem,
   HistoryCacheStats,
+  IntradayDepth,
   MarketDataProviderId,
   PriceAdjustmentType,
   StockChartResponse,
   Timeframe,
 } from '../shared/types';
+import {
+  isDepthScopedIntradayTimeframe,
+  normalizeIntradayDepth,
+} from '../shared/timeframeUtils';
 import { getActiveStoreDir } from './storage';
 
 const CACHE_DIR_NAME = 'market-cache';
@@ -25,6 +30,7 @@ interface StoredChartCacheEntry {
   schemaVersion?: number;
   provider?: MarketDataProviderId;
   adjustment?: PriceAdjustmentType;
+  intradayDepth?: IntradayDepth;
   timezoneBasis?: 'exchange' | 'utc';
   savedAt: number;
   response: StockChartResponse;
@@ -32,6 +38,18 @@ interface StoredChartCacheEntry {
 
 export function isIntradayTimeframe(tf: Timeframe): boolean {
   return tf === '1D' || tf === '5D' || tf === '15m' || tf === '1H';
+}
+
+export function resolveHistoryCacheBucket(
+  sourceBucket: string,
+  timeframe: Timeframe,
+  intradayDepth?: IntradayDepth
+): string {
+  const depth = normalizeIntradayDepth(intradayDepth);
+  if (isDepthScopedIntradayTimeframe(timeframe) && depth !== 'standard') {
+    return `${sourceBucket}--depth-${depth}`;
+  }
+  return sourceBucket;
 }
 
 export function getHistoryCacheDir(baseDir?: string): string {
@@ -102,10 +120,11 @@ export function readCachedChart(opts: {
   stockId: string;
   timeframe: Timeframe;
   sourceBucket: string;
+  intradayDepth?: IntradayDepth;
   expectedProvider?: MarketDataProviderId;
   settings?: Pick<
     AppSettings,
-    'historyCacheEnabled' | 'historyCacheTtlHours' | 'historyCacheIntradayMin'
+    'historyCacheEnabled' | 'historyCacheTtlHours' | 'historyCacheIntradayMin' | 'intradayDepth'
   >;
   allowStale?: boolean;
   nowMs?: number;
@@ -113,9 +132,11 @@ export function readCachedChart(opts: {
 }): { response: StockChartResponse; cachedAt: number; stale: boolean } | null {
   if (opts.settings?.historyCacheEnabled === false) return null;
 
+  const depth = normalizeIntradayDepth(opts.intradayDepth ?? opts.settings?.intradayDepth);
+  const effectiveBucket = resolveHistoryCacheBucket(opts.sourceBucket, opts.timeframe, depth);
   const cacheDir = getHistoryCacheDir(opts.baseDir);
   const filePath = getCacheFilePath(
-    opts.sourceBucket,
+    effectiveBucket,
     opts.stockId,
     opts.timeframe,
     opts.baseDir
@@ -125,6 +146,14 @@ export function readCachedChart(opts: {
   try {
     const entry = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as Partial<StoredChartCacheEntry>;
     if (!entry || typeof entry.savedAt !== 'number' || !entry.response?.candles?.length) {
+      return null;
+    }
+
+    if (
+      isDepthScopedIntradayTimeframe(opts.timeframe) &&
+      entry.intradayDepth &&
+      entry.intradayDepth !== depth
+    ) {
       return null;
     }
 
@@ -198,17 +227,20 @@ export function writeCachedChart(opts: {
   stockId: string;
   timeframe: Timeframe;
   sourceBucket: string;
+  intradayDepth?: IntradayDepth;
   response: StockChartResponse;
-  settings?: Pick<AppSettings, 'historyCacheEnabled' | 'historyCacheMaxMb'>;
+  settings?: Pick<AppSettings, 'historyCacheEnabled' | 'historyCacheMaxMb' | 'intradayDepth'>;
   nowMs?: number;
   baseDir?: string;
 }): void {
   if (opts.settings?.historyCacheEnabled === false) return;
   if (!opts.response?.candles || opts.response.candles.length === 0) return;
 
+  const depth = normalizeIntradayDepth(opts.intradayDepth ?? opts.settings?.intradayDepth);
+  const effectiveBucket = resolveHistoryCacheBucket(opts.sourceBucket, opts.timeframe, depth);
   const cacheDir = getHistoryCacheDir(opts.baseDir);
   const filePath = getCacheFilePath(
-    opts.sourceBucket,
+    effectiveBucket,
     opts.stockId,
     opts.timeframe,
     opts.baseDir
@@ -237,6 +269,7 @@ export function writeCachedChart(opts: {
       schemaVersion: 2,
       provider: historyProvider,
       adjustment: resolvedAdjustment,
+      intradayDepth: isDepthScopedIntradayTimeframe(opts.timeframe) ? depth : undefined,
       timezoneBasis: 'exchange',
       savedAt: opts.nowMs ?? Date.now(),
       response: cleanResponse,

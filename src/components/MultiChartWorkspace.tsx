@@ -8,6 +8,8 @@ import {
   type IChartApi,
   type ISeriesApi,
   type LogicalRange,
+  type TickMarkType,
+  type Time,
   type UTCTimestamp,
 } from 'lightweight-charts';
 import { Maximize2, RefreshCw } from 'lucide-react';
@@ -17,13 +19,19 @@ import type {
   ColorScheme,
   DataSourceMode,
   GlassTheme,
+  IntradayDepth,
   ResolvedAppearance,
   SplitPaneConfig,
   StockIdentifier,
   StockQuote,
   Timeframe,
 } from '../../shared/types';
-import { SPLIT_PANE_PERIODS, computeInitialLogicalRange } from '../../shared/timeframeUtils';
+import {
+  SPLIT_PANE_PERIODS,
+  computeInitialLogicalRange,
+  formatMultiDayIntradayTickMark,
+  isMultiDayIntradayTimeframe,
+} from '../../shared/timeframeUtils';
 import type { FullTranslationDict } from '../i18n/extra';
 import { getThemeAccent } from '../theme/themes';
 import { formatPlainPrice, formatSigned, getTrendPalette } from '../utils/format';
@@ -47,6 +55,7 @@ interface SingleSplitPaneProps {
   config: SplitPaneConfig;
   isActive: boolean;
   dataSource: DataSourceMode;
+  intradayDepth?: IntradayDepth;
   refreshIntervalSec?: number;
   liveQuote?: StockQuote;
   colorScheme: ColorScheme;
@@ -65,6 +74,7 @@ const SplitChartPane: React.FC<SingleSplitPaneProps> = ({
   config,
   isActive,
   dataSource,
+  intradayDepth = 'standard',
   refreshIntervalSec = 30,
   liveQuote,
   colorScheme,
@@ -163,11 +173,18 @@ const SplitChartPane: React.FC<SingleSplitPaneProps> = ({
         }
       }
     },
-    [config.stock, config.timeframe, dataSource]
+    [
+      config.stock,
+      config.timeframe,
+      dataSource,
+      config.timeframe === '15m' || config.timeframe === '1H' ? intradayDepth : 'standard',
+    ]
   );
 
   useEffect(() => {
-    const fetchKey = `${config.stock.id}:${config.timeframe}:${dataSource}`;
+    const effectiveDepth =
+      config.timeframe === '15m' || config.timeframe === '1H' ? intradayDepth : 'standard';
+    const fetchKey = `${config.stock.id}:${config.timeframe}:${dataSource}:${effectiveDepth}`;
     const isContextSwitch = lastFetchKeyRef.current !== fetchKey;
     if (isContextSwitch) {
       lastFetchKeyRef.current = fetchKey;
@@ -233,6 +250,13 @@ const SplitChartPane: React.FC<SingleSplitPaneProps> = ({
         timeVisible: isIntraday,
         secondsVisible: false,
         rightOffset: 4,
+        tickMarkFormatter:
+          isIntraday && isMultiDayIntradayTimeframe(config.timeframe)
+            ? (time: Time, tickMarkType: TickMarkType) =>
+                typeof time === 'number'
+                  ? formatMultiDayIntradayTickMark(time, tickMarkType)
+                  : null
+            : undefined,
       },
     });
     chartRef.current = chart;
@@ -509,6 +533,7 @@ interface MultiChartWorkspaceProps {
   panes: SplitPaneConfig[];
   activePaneIdx: number;
   dataSource: DataSourceMode;
+  intradayDepth?: IntradayDepth;
   refreshIntervalSec?: number;
   liveQuotes?: Record<string, StockQuote>;
   colorScheme: ColorScheme;
@@ -529,6 +554,7 @@ export const MultiChartWorkspace: React.FC<MultiChartWorkspaceProps> = ({
   panes,
   activePaneIdx,
   dataSource,
+  intradayDepth = 'standard',
   refreshIntervalSec = 30,
   liveQuotes = {},
   colorScheme,
@@ -584,6 +610,7 @@ export const MultiChartWorkspace: React.FC<MultiChartWorkspaceProps> = ({
             config={pane}
             isActive={idx === activePaneIdx}
             dataSource={dataSource}
+            intradayDepth={intradayDepth}
             refreshIntervalSec={refreshIntervalSec}
             liveQuote={liveQuotes[pane.stock.id]}
             colorScheme={colorScheme}

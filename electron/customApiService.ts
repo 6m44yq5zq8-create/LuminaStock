@@ -14,12 +14,17 @@ import {
   type CustomStockApiConfigSummary,
   type CustomStockApiProvider,
   type CustomStockApiTestResult,
+  type IntradayDepth,
   type MarketCode,
   type StockChartResponse,
   type StockIdentifier,
   type StockQuote,
   type Timeframe,
 } from '../shared/types';
+import {
+  isDepthScopedIntradayTimeframe,
+  normalizeIntradayDepth,
+} from '../shared/timeframeUtils';
 import { POPULAR_STOCKS } from './catalog';
 import {
   classifyProviderError,
@@ -328,7 +333,10 @@ export function buildQuoteFromCandles(
   };
 }
 
-export function timeframeToSpec(timeframe: Timeframe): {
+export function timeframeToSpec(
+  timeframe: Timeframe,
+  intradayDepth: IntradayDepth = 'standard'
+): {
   isIntraday: boolean;
   tdInterval: string;
   tdOutputSize: number;
@@ -340,6 +348,7 @@ export function timeframeToSpec(timeframe: Timeframe): {
   polygonSpan: 'minute' | 'hour' | 'day' | 'week' | 'month';
   genericInterval: string;
 } {
+  const depth = normalizeIntradayDepth(intradayDepth);
   switch (timeframe) {
     case '1D':
       return {
@@ -371,9 +380,9 @@ export function timeframeToSpec(timeframe: Timeframe): {
       return {
         isIntraday: true,
         tdInterval: '15min',
-        tdOutputSize: 180,
+        tdOutputSize: depth === 'max' ? 1800 : depth === 'extended' ? 900 : 180,
         finnhubResolution: '15',
-        lookbackDays: 8,
+        lookbackDays: depth === 'max' ? 62 : depth === 'extended' ? 32 : 8,
         avFunction: 'TIME_SERIES_INTRADAY',
         avInterval: '15min',
         polygonMult: 15,
@@ -384,9 +393,9 @@ export function timeframeToSpec(timeframe: Timeframe): {
       return {
         isIntraday: true,
         tdInterval: '1h',
-        tdOutputSize: 180,
+        tdOutputSize: depth === 'max' ? 2000 : depth === 'extended' ? 720 : 180,
         finnhubResolution: '60',
-        lookbackDays: 32,
+        lookbackDays: depth === 'max' ? 365 : depth === 'extended' ? 92 : 32,
         avFunction: 'TIME_SERIES_INTRADAY',
         avInterval: '60min',
         polygonMult: 1,
@@ -949,12 +958,13 @@ function baseOrigin(cfg: ResolvedCustomApiRuntime, fallbackBase: string): string
 async function fetchTwelveDataChart(
   stock: StockIdentifier,
   timeframe: Timeframe,
-  cfg: ResolvedCustomApiRuntime
+  cfg: ResolvedCustomApiRuntime,
+  intradayDepth: IntradayDepth = 'standard'
 ): Promise<StockChartResponse> {
   const apiKey = requireKey(cfg);
   const base = baseOrigin(cfg, 'https://api.twelvedata.com');
   const sym = formatTwelveDataSymbol(stock);
-  const spec = timeframeToSpec(timeframe);
+  const spec = timeframeToSpec(timeframe, intradayDepth);
 
   const seriesUrl = `${base}/time_series?symbol=${encodeURIComponent(
     sym
@@ -1023,12 +1033,13 @@ async function fetchTwelveDataChart(
 async function fetchFinnhubChart(
   stock: StockIdentifier,
   timeframe: Timeframe,
-  cfg: ResolvedCustomApiRuntime
+  cfg: ResolvedCustomApiRuntime,
+  intradayDepth: IntradayDepth = 'standard'
 ): Promise<StockChartResponse> {
   const apiKey = requireKey(cfg);
   const base = baseOrigin(cfg, 'https://finnhub.io/api/v1');
   const sym = formatFinnhubSymbol(stock);
-  const spec = timeframeToSpec(timeframe);
+  const spec = timeframeToSpec(timeframe, intradayDepth);
   const to = Math.floor(Date.now() / 1000);
   const from = to - spec.lookbackDays * 86400;
 
@@ -1131,12 +1142,13 @@ async function fetchFinnhubChart(
 async function fetchAlphaVantageChart(
   stock: StockIdentifier,
   timeframe: Timeframe,
-  cfg: ResolvedCustomApiRuntime
+  cfg: ResolvedCustomApiRuntime,
+  intradayDepth: IntradayDepth = 'standard'
 ): Promise<StockChartResponse> {
   const apiKey = requireKey(cfg);
   const base = baseOrigin(cfg, 'https://www.alphavantage.co');
   const sym = formatAlphaVantageSymbol(stock);
-  const spec = timeframeToSpec(timeframe);
+  const spec = timeframeToSpec(timeframe, intradayDepth);
 
   const runQuery = async (fn: string, outputsize: string, interval?: string) => {
     const params = new URLSearchParams({
@@ -1154,7 +1166,8 @@ async function fetchAlphaVantageChart(
     timeframe === 'WEEK' ||
     timeframe === 'MONTH' ||
     timeframe === '1Y' ||
-    timeframe === 'MAX';
+    timeframe === 'MAX' ||
+    (isDepthScopedIntradayTimeframe(timeframe) && normalizeIntradayDepth(intradayDepth) !== 'standard');
   let data = await runQuery(
     spec.avFunction,
     wantsFull ? 'full' : 'compact',
@@ -1218,12 +1231,13 @@ async function fetchAlphaVantageChart(
 async function fetchPolygonChart(
   stock: StockIdentifier,
   timeframe: Timeframe,
-  cfg: ResolvedCustomApiRuntime
+  cfg: ResolvedCustomApiRuntime,
+  intradayDepth: IntradayDepth = 'standard'
 ): Promise<StockChartResponse> {
   const apiKey = requireKey(cfg);
   const base = baseOrigin(cfg, 'https://api.polygon.io');
   const sym = formatPolygonSymbol(stock);
-  const spec = timeframeToSpec(timeframe);
+  const spec = timeframeToSpec(timeframe, intradayDepth);
 
   const toDate = new Date().toISOString().slice(0, 10);
   const fromDate = new Date(Date.now() - spec.lookbackDays * 86400_000).toISOString().slice(0, 10);
@@ -1255,9 +1269,11 @@ async function fetchPolygonChart(
 async function fetchGenericHttpChart(
   stock: StockIdentifier,
   timeframe: Timeframe,
-  cfg: ResolvedCustomApiRuntime
+  cfg: ResolvedCustomApiRuntime,
+  intradayDepth: IntradayDepth = 'standard'
 ): Promise<StockChartResponse> {
-  const spec = timeframeToSpec(timeframe);
+  const depth = normalizeIntradayDepth(intradayDepth);
+  const spec = timeframeToSpec(timeframe, depth);
   const tmpl = cfg.chartUrlTemplate || cfg.baseUrl;
   if (!tmpl) {
     if (cfg.quoteUrlTemplate) {
@@ -1277,6 +1293,8 @@ async function fetchGenericHttpChart(
     throw new Error('Custom Chart URL Template is required.');
   }
 
+  const nowSec = Math.floor(Date.now() / 1000);
+  const fromSec = nowSec - spec.lookbackDays * 86400;
   const vars = {
     symbol: stock.symbol,
     yahooSymbol: stock.yahooSymbol || stock.symbol,
@@ -1284,6 +1302,13 @@ async function fetchGenericHttpChart(
     market: stock.market,
     timeframe,
     interval: spec.genericInterval,
+    depth,
+    days: String(spec.lookbackDays),
+    lookbackDays: String(spec.lookbackDays),
+    limit: String(spec.tdOutputSize),
+    outputsize: String(spec.tdOutputSize),
+    from: String(fromSec),
+    to: String(nowSec),
     apiKey: cfg.apiKey,
   };
 
@@ -1337,7 +1362,8 @@ export async function fetchCustomChart(
   stock: StockIdentifier,
   timeframe: Timeframe,
   override?: CustomStockApiConfigInput,
-  profileId?: string
+  profileId?: string,
+  intradayDepth: IntradayDepth = 'standard'
 ): Promise<StockChartResponse> {
   const cfg = resolveRuntimeConfig(override, profileId);
 
@@ -1365,15 +1391,15 @@ export async function fetchCustomChart(
 
   switch (cfg.provider) {
     case 'twelvedata':
-      return fetchTwelveDataChart(stock, timeframe, cfg);
+      return fetchTwelveDataChart(stock, timeframe, cfg, intradayDepth);
     case 'finnhub':
-      return fetchFinnhubChart(stock, timeframe, cfg);
+      return fetchFinnhubChart(stock, timeframe, cfg, intradayDepth);
     case 'alphavantage':
-      return fetchAlphaVantageChart(stock, timeframe, cfg);
+      return fetchAlphaVantageChart(stock, timeframe, cfg, intradayDepth);
     case 'polygon':
-      return fetchPolygonChart(stock, timeframe, cfg);
+      return fetchPolygonChart(stock, timeframe, cfg, intradayDepth);
     case 'custom-http':
-      return fetchGenericHttpChart(stock, timeframe, cfg);
+      return fetchGenericHttpChart(stock, timeframe, cfg, intradayDepth);
   }
 }
 

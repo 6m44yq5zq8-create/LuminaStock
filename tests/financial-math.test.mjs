@@ -904,4 +904,43 @@ test('v1.4.4 drawingUtils: range measurement statistics, micro-cap precision, an
   );
 });
 
+test('intradayDepth helpers: depth normalization, multi-day MM/DD tick mark formatting, and initial window for deep 15m/1H', () => {
+  assert.equal(timeframeUtils.normalizeIntradayDepth(undefined), 'standard');
+  assert.equal(timeframeUtils.normalizeIntradayDepth('bogus'), 'standard');
+  assert.equal(timeframeUtils.normalizeIntradayDepth('standard'), 'standard');
+  assert.equal(timeframeUtils.normalizeIntradayDepth('extended'), 'extended');
+  assert.equal(timeframeUtils.normalizeIntradayDepth('max'), 'max');
+
+  assert.equal(timeframeUtils.isDepthScopedIntradayTimeframe('15m'), true);
+  assert.equal(timeframeUtils.isDepthScopedIntradayTimeframe('1H'), true);
+  assert.equal(timeframeUtils.isDepthScopedIntradayTimeframe('1D'), false);
+  assert.equal(timeframeUtils.isDepthScopedIntradayTimeframe('5D'), false);
+  assert.equal(timeframeUtils.isDepthScopedIntradayTimeframe('DAY'), false);
+
+  assert.equal(timeframeUtils.isMultiDayIntradayTimeframe('5D'), true);
+  assert.equal(timeframeUtils.isMultiDayIntradayTimeframe('15m'), true);
+  assert.equal(timeframeUtils.isMultiDayIntradayTimeframe('1H'), true);
+  assert.equal(timeframeUtils.isMultiDayIntradayTimeframe('1D'), false);
+  assert.equal(timeframeUtils.isMultiDayIntradayTimeframe('DAY'), false);
+
+  // Deterministic UTC timestamp: 2026-03-09 14:30 UTC
+  const ts = Math.floor(Date.UTC(2026, 2, 9, 14, 30) / 1000);
+  assert.equal(timeframeUtils.formatMultiDayIntradayTickMark(ts, 0), '2026/03'); // Year
+  assert.equal(timeframeUtils.formatMultiDayIntradayTickMark(ts, 1), '03/09'); // Month
+  assert.equal(timeframeUtils.formatMultiDayIntradayTickMark(ts, 2), '03/09'); // DayOfMonth
+  assert.equal(timeframeUtils.formatMultiDayIntradayTickMark(ts, 3), '14:30'); // Time
+  assert.equal(timeframeUtils.formatMultiDayIntradayTickMark(ts, 4), '14:30'); // TimeWithSeconds
+
+  // Deep extended/max 15m & 1H series should initialize to latest readable bars
+  assert.deepEqual(timeframeUtils.computeInitialLogicalRange(800, '15m'), {
+    from: 660,
+    to: 804,
+  });
+  assert.deepEqual(timeframeUtils.computeInitialLogicalRange(600, '1H'), {
+    from: 480,
+    to: 604,
+  });
+  assert.equal(timeframeUtils.computeInitialLogicalRange(100, '15m'), null);
+});
+
 

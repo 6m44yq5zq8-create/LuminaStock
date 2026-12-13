@@ -46,6 +46,7 @@ import {
   type DataSourceHealthEntry,
   type DataSourceMode,
   type HistoryCacheStats,
+  type IntradayDepth,
   type LanguageCode,
   type PortfolioCurrency,
   type ResolvedAppearance,
@@ -53,6 +54,7 @@ import {
   type DiagnosticLogInfo,
   type UpdateStatus,
 } from '../../shared/types';
+import { normalizeIntradayDepth } from '../../shared/timeframeUtils';
 import { LANGUAGES } from '../i18n/translations';
 import type { FullTranslationDict } from '../i18n/extra';
 import { api } from '../services/api';
@@ -624,6 +626,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const cacheEnabled = settings.historyCacheEnabled !== false;
   const dailyTtlHours = settings.historyCacheTtlHours ?? 24;
   const intradayTtlMin = settings.historyCacheIntradayMin ?? 5;
+  const intradayDepth = normalizeIntradayDepth(settings.intradayDepth);
   const currentAdapterMeta = CUSTOM_ADAPTERS.find((a) => a.id === provider) ?? CUSTOM_ADAPTERS[0];
 
   return (
@@ -1386,6 +1389,53 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </GlassPill>
               ))}
             </div>
+          </div>
+        </div>
+
+        <div className="pt-3 border-t border-[var(--glass-border)] flex flex-col gap-2">
+          <div className="flex flex-col gap-0.5">
+            <span className="text-[11px] font-semibold text-[var(--text-primary)]">
+              {t.intradayDepthTitle}
+            </span>
+            <p className="text-[10.5px] text-[var(--text-muted)] m-0 leading-relaxed">
+              {t.intradayDepthDesc}
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            {(
+              [
+                {
+                  id: 'standard',
+                  label: t.intradayDepthStandard,
+                  desc: t.intradayDepthStandardDesc,
+                },
+                {
+                  id: 'extended',
+                  label: t.intradayDepthExtended,
+                  desc: t.intradayDepthExtendedDesc,
+                },
+                {
+                  id: 'max',
+                  label: t.intradayDepthMax,
+                  desc: t.intradayDepthMaxDesc,
+                },
+              ] as Array<{ id: IntradayDepth; label: string; desc: string }>
+            ).map((opt) => (
+              <GlassPill
+                key={opt.id}
+                active={intradayDepth === opt.id}
+                onClick={() => onUpdate({ intradayDepth: opt.id })}
+                className="flex-col items-start gap-0.5 px-3 py-2 rounded-xl text-left"
+              >
+                <div className="w-full flex items-center justify-between gap-1.5">
+                  <span className="text-[11.5px] font-medium truncate">{opt.label}</span>
+                  {intradayDepth === opt.id && (
+                    <Check className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                  )}
+                </div>
+                <span className="font-num text-[10px] text-[var(--text-muted)]">{opt.desc}</span>
+              </GlassPill>
+            ))}
           </div>
         </div>
       </section>

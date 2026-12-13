@@ -63,6 +63,14 @@ export interface MarketApiTranslations {
   historyCacheClearedToast: string;
   cacheBadge: string;
   cacheStaleBadge: string;
+  intradayDepthTitle: string;
+  intradayDepthDesc: string;
+  intradayDepthStandard: string;
+  intradayDepthStandardDesc: string;
+  intradayDepthExtended: string;
+  intradayDepthExtendedDesc: string;
+  intradayDepthMax: string;
+  intradayDepthMaxDesc: string;
 }
 
 export const MARKET_API_TRANSLATIONS: Record<LanguageCode, MarketApiTranslations> = {
@@ -128,6 +136,14 @@ export const MARKET_API_TRANSLATIONS: Record<LanguageCode, MarketApiTranslations
     historyCacheClearedToast: 'Historical data cache cleared',
     cacheBadge: 'CACHE',
     cacheStaleBadge: 'OFFLINE CACHE',
+    intradayDepthTitle: 'Intraday K-Line History Depth',
+    intradayDepthDesc: 'Controls lookback range for 15m and 1H charts. Longer ranges use more API quota and cap at each source’s limit.',
+    intradayDepthStandard: 'Standard (Default)',
+    intradayDepthStandardDesc: '15m ~5d · 1H ~30d',
+    intradayDepthExtended: 'Extended',
+    intradayDepthExtendedDesc: '15m ~30d · 1H ~90d',
+    intradayDepthMax: 'Maximum',
+    intradayDepthMaxDesc: '15m ~60d · 1H ~180–365d',
   },
   'zh-CN': {
     providerCustom: '自定义股票 API（自有 Key / 接口）',
@@ -191,6 +207,14 @@ export const MARKET_API_TRANSLATIONS: Record<LanguageCode, MarketApiTranslations
     historyCacheClearedToast: '已清空本地历史数据缓存',
     cacheBadge: '本地缓存',
     cacheStaleBadge: '离线缓存',
+    intradayDepthTitle: '分钟 K 线回溯深度',
+    intradayDepthDesc: '控制 15 分、60 分 K 线的拉取天数；范围越大占用 API 额度越多，超出数据源上限时自动按上限返回。',
+    intradayDepthStandard: '标准（默认）',
+    intradayDepthStandardDesc: '15分 ~5天 · 1小时 ~30天',
+    intradayDepthExtended: '扩展',
+    intradayDepthExtendedDesc: '15分 ~30天 · 1小时 ~90天',
+    intradayDepthMax: '最大',
+    intradayDepthMaxDesc: '15分 ~60天 · 1小时 ~180–365天',
   },
   'zh-TW': {
     providerCustom: '自訂股票 API（自有 Key / 介面）',
@@ -254,6 +278,14 @@ export const MARKET_API_TRANSLATIONS: Record<LanguageCode, MarketApiTranslations
     historyCacheClearedToast: '已清除本機歷史資料快取',
     cacheBadge: '本機快取',
     cacheStaleBadge: '離線快取',
+    intradayDepthTitle: '分鐘 K 線回溯深度',
+    intradayDepthDesc: '控制 15 分、60 分 K 線的抓取天數；範圍越大耗用 API 額度越多，超出資料源上限時自動依上限回傳。',
+    intradayDepthStandard: '標準（預設）',
+    intradayDepthStandardDesc: '15分 ~5天 · 1小時 ~30天',
+    intradayDepthExtended: '擴充',
+    intradayDepthExtendedDesc: '15分 ~30天 · 1小時 ~90天',
+    intradayDepthMax: '最大',
+    intradayDepthMaxDesc: '15分 ~60天 · 1小時 ~180–365天',
   },
   ja: {
     providerCustom: 'カスタム株式 API（独自キー / エンドポイント）',
@@ -317,6 +349,14 @@ export const MARKET_API_TRANSLATIONS: Record<LanguageCode, MarketApiTranslations
     historyCacheClearedToast: '履歴キャッシュを削除しました',
     cacheBadge: 'キャッシュ',
     cacheStaleBadge: 'オフラインキャッシュ',
+    intradayDepthTitle: '分足・時間足の取得期間',
+    intradayDepthDesc: '15分足・1時間足の取得日数を指定します。長いほど API 消費が増え、各データソースの上限で自動制限されます。',
+    intradayDepthStandard: '標準（既定）',
+    intradayDepthStandardDesc: '15分 ~5日 · 1時間 ~30日',
+    intradayDepthExtended: '拡張',
+    intradayDepthExtendedDesc: '15分 ~30日 · 1時間 ~90日',
+    intradayDepthMax: '最大',
+    intradayDepthMaxDesc: '15分 ~60日 · 1時間 ~180–365日',
   },
   ko: {
     providerCustom: '사용자 정의 주식 API (자체 키 / 엔드포인트)',
@@ -380,6 +420,14 @@ export const MARKET_API_TRANSLATIONS: Record<LanguageCode, MarketApiTranslations
     historyCacheClearedToast: '과거 데이터 캐시가 삭제되었습니다',
     cacheBadge: '캐시',
     cacheStaleBadge: '오프라인 캐시',
+    intradayDepthTitle: '분봉·시간봉 조회 기간',
+    intradayDepthDesc: '15분봉·1시간봉의 조회 일수를 설정합니다. 기간이 길수록 API 호출량이 늘어나며 각 데이터 소스의 최대치로 제한됩니다.',
+    intradayDepthStandard: '표준 (기본)',
+    intradayDepthStandardDesc: '15분 ~5일 · 1시간 ~30일',
+    intradayDepthExtended: '확장',
+    intradayDepthExtendedDesc: '15분 ~30일 · 1시간 ~90일',
+    intradayDepthMax: '최대',
+    intradayDepthMaxDesc: '15분 ~60일 · 1시간 ~180–365일',
   },
   de: {
     providerCustom: 'Eigene Aktien-API (API-Key / Endpunkt)',
@@ -443,6 +491,14 @@ export const MARKET_API_TRANSLATIONS: Record<LanguageCode, MarketApiTranslations
     historyCacheClearedToast: 'Verlaufs-Cache geleert',
     cacheBadge: 'CACHE',
     cacheStaleBadge: 'OFFLINE-CACHE',
+    intradayDepthTitle: 'Intraday-Historientiefe',
+    intradayDepthDesc: 'Legt den Zeitraum für 15m- und 1H-Charts fest. Längere Zeiträume verbrauchen mehr API-Kontingent und werden je Quelle begrenzt.',
+    intradayDepthStandard: 'Standard',
+    intradayDepthStandardDesc: '15m ~5T · 1H ~30T',
+    intradayDepthExtended: 'Erweitert',
+    intradayDepthExtendedDesc: '15m ~30T · 1H ~90T',
+    intradayDepthMax: 'Maximum',
+    intradayDepthMaxDesc: '15m ~60T · 1H ~180–365T',
   },
   fr: {
     providerCustom: 'API Bourse personnalisée (Clé / Endpoint)',
@@ -506,6 +562,14 @@ export const MARKET_API_TRANSLATIONS: Record<LanguageCode, MarketApiTranslations
     historyCacheClearedToast: 'Cache d’historique vidé',
     cacheBadge: 'CACHE',
     cacheStaleBadge: 'CACHE HORS-LIGNE',
+    intradayDepthTitle: 'Profondeur d’historique intraday',
+    intradayDepthDesc: 'Définit la durée chargée pour les graphiques 15m et 1H. Une plage plus longue consomme plus de quota API et suit la limite de chaque source.',
+    intradayDepthStandard: 'Standard (défaut)',
+    intradayDepthStandardDesc: '15m ~5j · 1H ~30j',
+    intradayDepthExtended: 'Étendu',
+    intradayDepthExtendedDesc: '15m ~30j · 1H ~90j',
+    intradayDepthMax: 'Maximum',
+    intradayDepthMaxDesc: '15m ~60j · 1H ~180–365j',
   },
   es: {
     providerCustom: 'API de Bolsa Personalizada (Clave / Endpoint)',
@@ -569,6 +633,14 @@ export const MARKET_API_TRANSLATIONS: Record<LanguageCode, MarketApiTranslations
     historyCacheClearedToast: 'Caché histórico borrado',
     cacheBadge: 'CACHÉ',
     cacheStaleBadge: 'CACHÉ OFFLINE',
+    intradayDepthTitle: 'Profundidad de historial intradía',
+    intradayDepthDesc: 'Define cuántos días cargar en gráficos de 15m y 1H. Un rango mayor usa más cuota de API y respeta el límite de cada proveedor.',
+    intradayDepthStandard: 'Estándar (predet.)',
+    intradayDepthStandardDesc: '15m ~5d · 1H ~30d',
+    intradayDepthExtended: 'Ampliado',
+    intradayDepthExtendedDesc: '15m ~30d · 1H ~90d',
+    intradayDepthMax: 'Máximo',
+    intradayDepthMaxDesc: '15m ~60d · 1H ~180–365d',
   },
   pt: {
     providerCustom: 'API de Ações Personalizada (Chave / Endpoint)',
@@ -632,6 +704,14 @@ export const MARKET_API_TRANSLATIONS: Record<LanguageCode, MarketApiTranslations
     historyCacheClearedToast: 'Cache histórico limpo',
     cacheBadge: 'CACHE',
     cacheStaleBadge: 'CACHE OFFLINE',
+    intradayDepthTitle: 'Profundidade do histórico intradiário',
+    intradayDepthDesc: 'Define o período carregado em gráficos de 15m e 1H. Períodos maiores consomem mais cota de API e respeitam o limite de cada fonte.',
+    intradayDepthStandard: 'Padrão',
+    intradayDepthStandardDesc: '15m ~5d · 1H ~30d',
+    intradayDepthExtended: 'Estendido',
+    intradayDepthExtendedDesc: '15m ~30d · 1H ~90d',
+    intradayDepthMax: 'Máximo',
+    intradayDepthMaxDesc: '15m ~60d · 1H ~180–365d',
   },
   ru: {
     providerCustom: 'Свой API акций (Ключ / Эндпоинт)',
@@ -695,5 +775,13 @@ export const MARKET_API_TRANSLATIONS: Record<LanguageCode, MarketApiTranslations
     historyCacheClearedToast: 'Кэш истории очищен',
     cacheBadge: 'КЭШ',
     cacheStaleBadge: 'ОФЛАЙН-КЭШ',
+    intradayDepthTitle: 'Глубина минутной истории',
+    intradayDepthDesc: 'Задаёт период загрузки для графиков 15м и 1Ч. Больший период расходует больше лимита API и ограничивается возможностями источника.',
+    intradayDepthStandard: 'Стандарт (по умолч.)',
+    intradayDepthStandardDesc: '15м ~5д · 1Ч ~30д',
+    intradayDepthExtended: 'Расширенная',
+    intradayDepthExtendedDesc: '15м ~30д · 1Ч ~90д',
+    intradayDepthMax: 'Максимум',
+    intradayDepthMaxDesc: '15м ~60д · 1Ч ~180–365д',
   },
 };
