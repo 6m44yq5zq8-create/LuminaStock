@@ -19,6 +19,8 @@ const format = require(path.join(UTIL_DIR, 'format.cjs'));
 const portfolioReport = require(path.join(UTIL_DIR, 'portfolioReport.cjs'));
 const marketHours = require(path.join(UTIL_DIR, 'marketHours.cjs'));
 const cryptoUtils = require(path.join(UTIL_DIR, 'cryptoUtils.cjs'));
+const timeframeUtils = require(path.join(UTIL_DIR, 'timeframeUtils.cjs'));
+const drawingUtils = require(path.join(UTIL_DIR, 'drawingUtils.cjs'));
 
 function makeCandles(closes, opts = {}) {
   const start = opts.startSec ?? 1700000000;
@@ -779,4 +781,127 @@ test('crypto CSV parsing, CRYPTO/COMMODITY allocation buckets, and fractional re
   assert.equal(btcRebal.action, 'buy');
   assert.ok(!Number.isInteger(btcRebal.deltaShares) && btcRebal.deltaShares > 0);
 });
+
+test('v1.4.4 timeframeUtils: period normalization, initial logical range, and viewport-only presets', () => {
+  assert.deepEqual(timeframeUtils.normalizeChartPeriod('DAY'), { period: 'DAY' });
+  assert.deepEqual(timeframeUtils.normalizeChartPeriod('WEEK'), { period: 'WEEK' });
+  assert.deepEqual(timeframeUtils.normalizeChartPeriod('MONTH'), { period: 'MONTH' });
+  assert.deepEqual(timeframeUtils.normalizeChartPeriod('15m'), { period: '15m' });
+  assert.deepEqual(timeframeUtils.normalizeChartPeriod('3M'), {
+    period: 'DAY',
+    legacyViewport: '3M',
+  });
+  assert.deepEqual(timeframeUtils.normalizeChartPeriod('1Y'), {
+    period: 'DAY',
+    legacyViewport: '1Y',
+  });
+  assert.deepEqual(timeframeUtils.normalizeChartPeriod('5Y'), {
+    period: 'WEEK',
+    legacyViewport: 'ALL',
+  });
+  assert.deepEqual(timeframeUtils.normalizeChartPeriod('MAX'), {
+    period: 'MONTH',
+    legacyViewport: 'ALL',
+  });
+  assert.deepEqual(timeframeUtils.normalizeChartPeriod(undefined), { period: 'DAY' });
+
+  assert.deepEqual(timeframeUtils.computeInitialLogicalRange(1200, 'DAY'), {
+    from: 1090,
+    to: 1204,
+  });
+  assert.deepEqual(timeframeUtils.computeInitialLogicalRange(520, 'WEEK'), {
+    from: 416,
+    to: 524,
+  });
+  assert.deepEqual(timeframeUtils.computeInitialLogicalRange(200, 'MONTH'), {
+    from: 116,
+    to: 204,
+  });
+  assert.equal(timeframeUtils.computeInitialLogicalRange(80, 'DAY'), null);
+  assert.equal(timeframeUtils.computeInitialLogicalRange(240, '1D'), null);
+
+  const dailyCandles = Array.from({ length: 600 }, (_, i) => ({
+    time: 1650000000 + i * 86400,
+  }));
+  const r3m = timeframeUtils.computeViewportLogicalRangeForPreset(dailyCandles, '3M');
+  const r1y = timeframeUtils.computeViewportLogicalRangeForPreset(dailyCandles, '1Y');
+  const rAll = timeframeUtils.computeViewportLogicalRangeForPreset(dailyCandles, 'ALL');
+  assert.ok(r3m && r1y);
+  assert.equal(rAll, null);
+  assert.ok(r3m.to - r3m.from < r1y.to - r1y.from);
+  assert.ok(r3m.to - r3m.from >= 85 && r3m.to - r3m.from <= 110);
+  assert.ok(r1y.to - r1y.from >= 360 && r1y.to - r1y.from <= 380);
+});
+
+test('v1.4.4 drawingUtils: range measurement statistics, micro-cap precision, and logical coordinate mapping', () => {
+  const sampleBars = [
+    { time: 1700000000, open: 100, high: 104, low: 98, close: 102, volume: 1000 },
+    { time: 1700086400, open: 102, high: 112, low: 101, close: 110, volume: 2000 },
+    { time: 1700172800, open: 110, high: 111, low: 95, close: 105, volume: 1500 },
+    { time: 1700259200, open: 105, high: 120, low: 104, close: 118, volume: 2500 },
+  ];
+
+  const statsFwd = drawingUtils.computeRangeMeasureStats(
+    sampleBars,
+    sampleBars[1].time,
+    sampleBars[3].time
+  );
+  const statsRev = drawingUtils.computeRangeMeasureStats(
+    sampleBars,
+    sampleBars[3].time,
+    sampleBars[1].time
+  );
+  assert.ok(statsFwd && statsRev);
+  assert.deepEqual(statsFwd, statsRev);
+  assert.equal(statsFwd.barCount, 3);
+  assert.equal(statsFwd.startPrice, 102);
+  assert.equal(statsFwd.endPrice, 118);
+  assert.equal(statsFwd.priceChange, 16);
+  assert.equal(statsFwd.changePercent, 15.69);
+  assert.equal(statsFwd.highPrice, 120);
+  assert.equal(statsFwd.lowPrice, 95);
+  assert.equal(statsFwd.amplitudePercent, 26.32);
+  assert.equal(statsFwd.totalVolume, 6000);
+
+  const singleBar = drawingUtils.computeRangeMeasureStats(
+    sampleBars,
+    sampleBars[0].time,
+    sampleBars[0].time
+  );
+  assert.equal(singleBar?.barCount, 1);
+
+  // Micro-cap PEPE crypto precision
+  const pepeBars = [
+    { time: 1730000000, open: 0.00001000, high: 0.00001080, low: 0.00000950, close: 0.00001050, volume: 12.25 },
+    { time: 1730086400, open: 0.00001050, high: 0.00001250, low: 0.00001020, close: 0.00001234, volume: 25.5 },
+  ];
+  const pepeStats = drawingUtils.computeRangeMeasureStats(
+    pepeBars,
+    pepeBars[0].time,
+    pepeBars[1].time
+  );
+  assert.ok(pepeStats);
+  assert.equal(pepeStats.priceChange, 0.00000234);
+  assert.equal(pepeStats.changePercent, 23.4);
+  assert.equal(pepeStats.highPrice, 0.0000125);
+  assert.equal(pepeStats.lowPrice, 0.0000095);
+  assert.equal(pepeStats.amplitudePercent, 31.58);
+  assert.equal(pepeStats.totalVolume, 37.75);
+
+  // Logical coordinate interpolation & extrapolation
+  assert.equal(drawingUtils.findLogicalIndexForTime(sampleBars, sampleBars[2].time), 2);
+  assert.equal(
+    drawingUtils.findLogicalIndexForTime(sampleBars, sampleBars[1].time + 43200),
+    1.5
+  );
+  assert.equal(
+    drawingUtils.findLogicalIndexForTime(sampleBars, sampleBars[0].time - 86400),
+    -1
+  );
+  assert.equal(
+    drawingUtils.findLogicalIndexForTime(sampleBars, sampleBars[3].time + 86400),
+    4
+  );
+});
+
 

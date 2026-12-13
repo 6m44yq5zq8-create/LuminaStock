@@ -34,6 +34,8 @@ const utilEntries = [
   'src/utils/marketHours.ts',
   'shared/alertUtils.ts',
   'shared/cryptoUtils.ts',
+  'shared/timeframeUtils.ts',
+  'shared/drawingUtils.ts',
 ];
 
 const electronEntries = [

@@ -214,7 +214,7 @@ export const QuantPanel: React.FC<QuantPanelProps> = ({
         name: stock.name,
         market: stock.market,
         currency: quote.currency || stock.currency || 'USD',
-        timeframe: timeframe || '3M',
+        timeframe: timeframe || 'DAY',
         price: quote.price,
         changePercent: quote.changePercent,
         overallScore: report.score,
@@ -276,7 +276,7 @@ export const QuantPanel: React.FC<QuantPanelProps> = ({
     const t0 = performance.now();
     try {
       const targetTf: Timeframe =
-        timeframe && !['1D', '5D', '15m', '1H'].includes(timeframe) ? timeframe : '1Y';
+        timeframe && !['1D', '5D', '15m', '1H'].includes(timeframe) ? timeframe : 'DAY';
       const batch = await api.readCachedCandlesBatch(
         favorites.map((f) => f.id),
         targetTf
@@ -1243,7 +1243,7 @@ export const QuantPanel: React.FC<QuantPanelProps> = ({
                               {r.stock.symbol}
                             </span>
                             <span className="text-[9.5px] text-[var(--text-muted)]">
-                              {r.timeframe}
+                              {t.timeframes[r.timeframe] || r.timeframe}
                             </span>
                           </div>
                           <span className="text-[10px] text-[var(--text-muted)] truncate">

@@ -78,6 +78,7 @@ export function mapTimeframeToBinance(tf: Timeframe): {
   interval: string;
   limit: number;
   isIntraday: boolean;
+  targetBars?: number;
 } {
   switch (tf) {
     case '1D':
@@ -88,6 +89,12 @@ export function mapTimeframeToBinance(tf: Timeframe): {
       return { interval: '15m', limit: 288, isIntraday: true };
     case '1H':
       return { interval: '1h', limit: 336, isIntraday: true };
+    case 'DAY':
+      return { interval: '1d', limit: 1000, isIntraday: false, targetBars: 1825 };
+    case 'WEEK':
+      return { interval: '1w', limit: 520, isIntraday: false };
+    case 'MONTH':
+      return { interval: '1M', limit: 300, isIntraday: false };
     case '1M':
       return { interval: '1d', limit: 35, isIntraday: false };
     case '3M':
@@ -120,6 +127,12 @@ export function mapTimeframeToOkx(tf: Timeframe): {
       return { bar: '15m', limit: 288, isIntraday: true };
     case '1H':
       return { bar: '1H', limit: 300, isIntraday: true };
+    case 'DAY':
+      return { bar: '1Dutc', limit: 300, isIntraday: false, needsHistoryExtra: 800 };
+    case 'WEEK':
+      return { bar: '1Wutc', limit: 300, isIntraday: false, needsHistoryExtra: 220 };
+    case 'MONTH':
+      return { bar: '1Mutc', limit: 200, isIntraday: false };
     case '1M':
       return { bar: '1Dutc', limit: 35, isIntraday: false };
     case '3M':
@@ -443,7 +456,32 @@ export async function fetchBinanceChart(
   if (klineRes.status !== 'fulfilled') {
     throw klineRes.reason;
   }
-  const candles = parseBinanceKlines(klineRes.value, spec.isIntraday);
+  let rawKlines: any[] = Array.isArray(klineRes.value) ? klineRes.value : [];
+  if (
+    spec.targetBars &&
+    spec.targetBars > spec.limit &&
+    rawKlines.length >= spec.limit - 5
+  ) {
+    const oldestOpenTimeMs = Number(rawKlines[0]?.[0]);
+    if (Number.isFinite(oldestOpenTimeMs) && oldestOpenTimeMs > 0) {
+      try {
+        const extraLimit = Math.min(1000, spec.targetBars - rawKlines.length);
+        const olderRows = await fetchBinanceJson<any[]>(
+          `/api/v3/klines?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(
+            spec.interval
+          )}&endTime=${oldestOpenTimeMs - 1}&limit=${extraLimit}`,
+          5000
+        );
+        if (Array.isArray(olderRows) && olderRows.length > 0) {
+          rawKlines = [...olderRows, ...rawKlines];
+        }
+      } catch {
+        // Retain primary 1000 bars if second historical page fails
+      }
+    }
+  }
+
+  const candles = parseBinanceKlines(rawKlines, spec.isIntraday);
   if (candles.length === 0) {
     throw new Error(`No Binance klines for ${sym}`);
   }
@@ -560,21 +598,32 @@ export async function fetchOkxChart(
   }
 
   let rawRows: any[] = Array.isArray(cPayload?.data) ? cPayload.data : [];
-  if (spec.needsHistoryExtra && rawRows.length >= 250) {
-    const oldestTs = Number(rawRows[rawRows.length - 1]?.[0]);
-    if (Number.isFinite(oldestTs) && oldestTs > 0) {
+  if (spec.needsHistoryExtra && spec.needsHistoryExtra > 0 && rawRows.length >= 250) {
+    let remaining = spec.needsHistoryExtra;
+    let pages = 0;
+    let cursorTs = Number(rawRows[rawRows.length - 1]?.[0]);
+
+    while (remaining > 0 && pages < 8 && Number.isFinite(cursorTs) && cursorTs > 0) {
+      const batch = Math.min(100, remaining);
       try {
         const extraPayload = await cryptoFetchJson<any>(
           `${OKX_HOST}/api/v5/market/history-candles?instId=${encodeURIComponent(
             instId
-          )}&bar=${encodeURIComponent(spec.bar)}&after=${oldestTs}&limit=${spec.needsHistoryExtra}`,
-          5000
+          )}&bar=${encodeURIComponent(spec.bar)}&after=${cursorTs}&limit=${batch}`,
+          3500
         );
-        if (Array.isArray(extraPayload?.data) && extraPayload.data.length > 0) {
-          rawRows = [...rawRows, ...extraPayload.data];
-        }
+        if (extraPayload?.code && extraPayload.code !== '0') break;
+        const pageRows: any[] = Array.isArray(extraPayload?.data) ? extraPayload.data : [];
+        if (pageRows.length === 0) break;
+        rawRows = [...rawRows, ...pageRows];
+        const nextCursor = Number(pageRows[pageRows.length - 1]?.[0]);
+        if (!Number.isFinite(nextCursor) || nextCursor >= cursorTs) break;
+        cursorTs = nextCursor;
+        remaining -= pageRows.length;
+        pages += 1;
+        if (pageRows.length < batch) break;
       } catch {
-        // Retain primary 300 candles if pagination call fails
+        break;
       }
     }
   }

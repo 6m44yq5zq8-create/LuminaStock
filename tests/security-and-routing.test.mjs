@@ -1038,3 +1038,148 @@ test('sourceRouter & customApiService: crypto failover binance -> okx -> yahoo a
   }
 });
 
+test('v1.4.4 kline periods: Yahoo, Eastmoney, Tencent, Binance, OKX, and Custom API support DAY/WEEK/MONTH deep history', () => {
+  // Yahoo
+  assert.deepEqual(stockService.getYahooRangeAndInterval('DAY'), {
+    range: '5y',
+    interval: '1d',
+    isIntraday: false,
+  });
+  assert.deepEqual(stockService.getYahooRangeAndInterval('WEEK'), {
+    range: '10y',
+    interval: '1wk',
+    isIntraday: false,
+  });
+  assert.deepEqual(stockService.getYahooRangeAndInterval('MONTH'), {
+    range: 'max',
+    interval: '1mo',
+    isIntraday: false,
+  });
+  // Legacy preservation
+  assert.deepEqual(stockService.getYahooRangeAndInterval('3M'), {
+    range: '3mo',
+    interval: '1d',
+    isIntraday: false,
+  });
+
+  // Eastmoney & Tencent
+  assert.deepEqual(stockService.getEastmoneyKlineParams('DAY'), {
+    klt: '101',
+    lmt: 1250,
+    isIntraday: false,
+  });
+  assert.deepEqual(stockService.getEastmoneyKlineParams('WEEK'), {
+    klt: '102',
+    lmt: 520,
+    isIntraday: false,
+  });
+  assert.deepEqual(stockService.getEastmoneyKlineParams('MONTH'), {
+    klt: '103',
+    lmt: 600,
+    isIntraday: false,
+  });
+  assert.deepEqual(stockService.getTencentKlineParams('DAY'), { unit: 'day', lmt: 1250 });
+  assert.deepEqual(stockService.getTencentKlineParams('WEEK'), { unit: 'week', lmt: 520 });
+  assert.deepEqual(stockService.getTencentKlineParams('MONTH'), { unit: 'month', lmt: 400 });
+
+  // Binance & OKX
+  const bnDay = cryptoService.mapTimeframeToBinance('DAY');
+  assert.equal(bnDay.interval, '1d');
+  assert.equal(bnDay.isIntraday, false);
+  assert.ok((bnDay.targetBars ?? 0) >= 1500);
+  assert.equal(cryptoService.mapTimeframeToBinance('WEEK').interval, '1w');
+  assert.equal(cryptoService.mapTimeframeToBinance('MONTH').interval, '1M');
+
+  const okxDay = cryptoService.mapTimeframeToOkx('DAY');
+  assert.equal(okxDay.bar, '1Dutc');
+  assert.ok((okxDay.needsHistoryExtra ?? 0) >= 600);
+  assert.equal(cryptoService.mapTimeframeToOkx('WEEK').bar, '1Wutc');
+  assert.equal(cryptoService.mapTimeframeToOkx('MONTH').bar, '1Mutc');
+
+  // Custom API
+  const tdDay = customApiService.timeframeToSpec('DAY');
+  assert.equal(tdDay.tdInterval, '1day');
+  assert.ok(tdDay.tdOutputSize >= 1000);
+  assert.equal(customApiService.timeframeToSpec('WEEK').tdInterval, '1week');
+  assert.equal(customApiService.timeframeToSpec('MONTH').tdInterval, '1month');
+});
+
+test('v1.4.4 storage/drawings: backward compatible with legacy v1.4.3 horizontal drawings.json and persists trendlines', () => {
+  const isolatedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lumina-drawings-v144-'));
+  try {
+    storage.changeStorageDirectory(isolatedDir);
+    const activeDir = storage.getActiveStoreDir();
+    const drawingsPath = path.join(activeDir, 'drawings.json');
+    fs.mkdirSync(activeDir, { recursive: true });
+
+    // Seed mixed v1.4.3 legacy horizontal lines (no `type` field), new trendline, and malformed items
+    fs.writeFileSync(
+      drawingsPath,
+      JSON.stringify({
+        'US:AAPL': [
+          {
+            id: 'legacy_ln_1',
+            stockId: 'US:AAPL',
+            price: 195.5,
+            color: '#8b5cf6',
+            label: 'Support',
+            createdAt: 1700000000000,
+          },
+          {
+            id: 'tl_1',
+            stockId: 'US:AAPL',
+            type: 'trendline',
+            start: { time: 1700000000, price: 182.25 },
+            end: { time: 1702592000, price: 204.8 },
+            color: '#0ea5e9',
+            createdAt: 1700000005000,
+          },
+          {
+            id: 'corrupted_ln',
+            stockId: 'US:AAPL',
+            price: -10,
+          },
+          {
+            id: 'corrupted_tl',
+            stockId: 'US:AAPL',
+            type: 'trendline',
+            start: { time: 1700000000, price: 0 },
+            end: { time: 1702592000, price: 200 },
+          },
+        ],
+        'GLOBAL:PEPE-USD': [
+          {
+            id: 'tl_pepe',
+            stockId: 'GLOBAL:PEPE-USD',
+            type: 'trendline',
+            start: { time: 1730000000, price: 0.0000105 },
+            end: { time: 1731000000, price: 0.0000189 },
+            color: '#0ea5e9',
+            createdAt: 1731000001000,
+          },
+        ],
+      }),
+      'utf-8'
+    );
+
+    const loaded = storage.readDrawings();
+    assert.equal(loaded['US:AAPL']?.length, 2);
+    assert.equal(loaded['US:AAPL'][0].id, 'legacy_ln_1');
+    assert.equal(loaded['US:AAPL'][0].price, 195.5);
+    assert.equal(loaded['US:AAPL'][0].label, 'Support');
+    assert.equal(loaded['US:AAPL'][1].type, 'trendline');
+    assert.deepEqual(loaded['US:AAPL'][1].start, { time: 1700000000, price: 182.25 });
+
+    // Re-write and confirm PEPE micro-cap precision survives round-trip
+    storage.writeDrawings(loaded);
+    const reloaded = storage.readDrawings();
+    assert.equal(reloaded['GLOBAL:PEPE-USD']?.length, 1);
+    assert.equal(reloaded['GLOBAL:PEPE-USD'][0].start.price, 0.0000105);
+    assert.equal(reloaded['GLOBAL:PEPE-USD'][0].end.price, 0.0000189);
+  } finally {
+    storage.resetStorageDirectory();
+    fs.rmSync(isolatedDir, { recursive: true, force: true });
+  }
+});
+
+

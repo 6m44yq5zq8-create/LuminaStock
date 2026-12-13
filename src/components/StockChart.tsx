@@ -12,6 +12,7 @@ import {
   type IPriceLine,
   type ISeriesApi,
   type ISeriesMarkersPluginApi,
+  type Logical,
   type LogicalRange,
   type SeriesMarker,
   type SeriesType,
@@ -27,6 +28,7 @@ import {
   FastForward,
   GitCompare,
   History,
+  Layers,
   Maximize2,
   Minimize2,
   Newspaper,
@@ -34,16 +36,20 @@ import {
   PenLine,
   Play,
   RotateCcw,
+  Ruler,
   Search,
   SkipBack,
   StepForward,
   Trash2,
+  TrendingUp,
   X,
 } from 'lucide-react';
 import type {
   AccentPreset,
   CandlePoint,
+  ChartDrawing,
   ChartStyle,
+  ChartViewportPreset,
   ColorScheme,
   CompareSeriesData,
   CustomPriceLine,
@@ -59,9 +65,24 @@ import type {
   StockQuote,
   SubIndicator,
   Timeframe,
+  TrendlineDrawing,
+  TrendlinePoint,
   WorkspaceViewMode,
 } from '../../shared/types';
 import { getAdaptivePriceDecimals, getChartPriceFormat } from '../../shared/cryptoUtils';
+import {
+  computeRangeMeasureStats,
+  findLogicalIndexForTime,
+  isHorizontalDrawing,
+  isTrendlineDrawing,
+} from '../../shared/drawingUtils';
+import {
+  CHART_PERIODS,
+  VIEWPORT_PRESETS,
+  computeInitialLogicalRange,
+  computeViewportLogicalRangeForPreset,
+  isHistoricalKlinePeriod,
+} from '../../shared/timeframeUtils';
 import {
   formatAlertConditionSummary,
   getAlertThresholdValue,
@@ -86,27 +107,19 @@ import {
   type SeriesTrendColors,
 } from '../utils/chartSeries';
 import type { BacktestTrade, CustomFormulaOverlay } from '../utils/customScript';
-import { formatCompactNumber, formatPlainPrice, formatSigned, getTrendPalette } from '../utils/format';
+import {
+  formatCompactNumber,
+  formatPlainPrice,
+  formatSigned,
+  formatSignedPrice,
+  getTrendPalette,
+} from '../utils/format';
 import { api } from '../services/api';
 import { AnchoredPopover } from './AnchoredPopover';
 import { ChartStyleIcon } from './ChartStyleIcon';
 import { ChartStyleMenuBody } from './ChartStylePicker';
 import { GlassCard, GlassPill } from './LiquidGlass';
 import { useSlidingIndicator } from '../hooks/useSlidingIndicator';
-
-const TIMEFRAMES: Timeframe[] = [
-  '1D',
-  '5D',
-  '15m',
-  '1H',
-  '1M',
-  '3M',
-  '6M',
-  'YTD',
-  '1Y',
-  '5Y',
-  'MAX',
-];
 
 const OVERLAYS: OverlayIndicator[] = ['MA', 'EMA', 'BOLL', 'VWAP'];
 const SUB_INDICATORS: SubIndicator[] = ['VOL', 'MACD', 'RSI', 'KDJ'];
@@ -140,9 +153,11 @@ interface StockChartProps {
   onToggleQuant: () => void;
   showPivots: boolean;
   pivots?: PivotLevels;
-  customLines: CustomPriceLine[];
+  drawings: ChartDrawing[];
   onAddCustomLine: (price: number) => void;
-  onClearCustomLines: () => void;
+  onAddTrendline: (start: TrendlinePoint, end: TrendlinePoint) => void;
+  onDeleteDrawing: (id: string) => void;
+  onClearDrawings: () => void;
   onSwitchViewMode: (mode: WorkspaceViewMode) => void;
   onRetry: () => void;
   onExportPng: (dataUrl: string) => void;
@@ -198,9 +213,11 @@ export const StockChart: React.FC<StockChartProps> = ({
   onToggleQuant,
   showPivots,
   pivots,
-  customLines,
+  drawings,
   onAddCustomLine,
-  onClearCustomLines,
+  onAddTrendline,
+  onDeleteDrawing,
+  onClearDrawings,
   onSwitchViewMode,
   onRetry,
   onExportPng,
@@ -254,15 +271,65 @@ export const StockChart: React.FC<StockChartProps> = ({
   const [activeSubs, setActiveSubs] = useState<SubIndicator[]>(['VOL']);
   const [scaleMode, setScaleMode] = useState<'normal' | 'log' | 'percent'>('normal');
   const [hoveredCandle, setHoveredCandle] = useState<CandlePoint | null>(null);
-  const [drawMode, setDrawMode] = useState(false);
-  const drawModeRef = useRef(false);
-  useEffect(() => {
-    drawModeRef.current = drawMode;
-  }, [drawMode]);
+
+  type DrawingToolMode = 'none' | 'horizontal' | 'trendline' | 'measure';
+  const [drawingTool, setDrawingTool] = useState<DrawingToolMode>('none');
+  const [pendingTrendStart, setPendingTrendStart] = useState<TrendlinePoint | null>(null);
+  const [hoverTrendPoint, setHoverTrendPoint] = useState<TrendlinePoint | null>(null);
+  const [measureDraft, setMeasureDraft] = useState<{
+    startTime: number;
+    endTime: number;
+  } | null>(null);
+  const [pendingMeasureStart, setPendingMeasureStart] = useState<number | null>(null);
+  const [selectedDrawingId, setSelectedDrawingId] = useState<string | null>(null);
+  const [drawingsMenuOpen, setDrawingsMenuOpen] = useState(false);
+  const drawingsMenuRef = useRef<HTMLDivElement>(null);
+  const [, setOverlayVersion] = useState(0);
+
+  const scheduleOverlaySyncRef = useRef<() => void>(() => {});
+  const overlayRafRef = useRef<number | null>(null);
+  scheduleOverlaySyncRef.current = () => {
+    if (overlayRafRef.current !== null) return;
+    overlayRafRef.current = requestAnimationFrame(() => {
+      overlayRafRef.current = null;
+      setOverlayVersion((v) => v + 1);
+    });
+  };
+  useEffect(
+    () => () => {
+      if (overlayRafRef.current !== null) {
+        cancelAnimationFrame(overlayRafRef.current);
+      }
+    },
+    []
+  );
+
+  const drawingToolRef = useRef<DrawingToolMode>('none');
+  drawingToolRef.current = drawingTool;
+  const pendingTrendStartRef = useRef<TrendlinePoint | null>(null);
+  pendingTrendStartRef.current = pendingTrendStart;
+  const pendingMeasureStartRef = useRef<number | null>(null);
+  pendingMeasureStartRef.current = pendingMeasureStart;
   const onAddCustomLineRef = useRef(onAddCustomLine);
-  useEffect(() => {
-    onAddCustomLineRef.current = onAddCustomLine;
-  }, [onAddCustomLine]);
+  onAddCustomLineRef.current = onAddCustomLine;
+  const onAddTrendlineRef = useRef(onAddTrendline);
+  onAddTrendlineRef.current = onAddTrendline;
+  const measureDragRef = useRef<{
+    active: boolean;
+    startX: number;
+    startY: number;
+    startTime: number;
+    moved: boolean;
+  } | null>(null);
+
+  const horizontalLines = useMemo<CustomPriceLine[]>(
+    () => drawings.filter(isHorizontalDrawing),
+    [drawings]
+  );
+  const trendlines = useMemo<TrendlineDrawing[]>(
+    () => drawings.filter(isTrendlineDrawing),
+    [drawings]
+  );
 
   // Historical K-Line Bar Replay & Paper-Trading State
   const [replayActive, setReplayActive] = useState(false);
@@ -299,7 +366,12 @@ export const StockChart: React.FC<StockChartProps> = ({
 
   const startReplay = () => {
     if (candles.length < 12) return;
-    setDrawMode(false);
+    setDrawingTool('none');
+    setPendingTrendStart(null);
+    setHoverTrendPoint(null);
+    setPendingMeasureStart(null);
+    setMeasureDraft(null);
+    setSelectedDrawingId(null);
     if (compareSeries.length > 0) onClearCompare();
     const startIdx = Math.max(8, candles.length - Math.min(55, Math.floor(candles.length * 0.5)));
     setReplayIdx(startIdx);
@@ -356,15 +428,69 @@ export const StockChart: React.FC<StockChartProps> = ({
   }, [compareMenuOpen]);
 
   useEffect(() => {
-    if (!drawMode) return;
-    const onEsc = (e: KeyboardEvent) => {
+    setDrawingTool('none');
+    setPendingTrendStart(null);
+    setHoverTrendPoint(null);
+    setPendingMeasureStart(null);
+    setMeasureDraft(null);
+    setSelectedDrawingId(null);
+    setDrawingsMenuOpen(false);
+  }, [stock.id, timeframe, replayActive, hasCompare]);
+
+  useEffect(() => {
+    if (selectedDrawingId && !drawings.some((d) => d.id === selectedDrawingId)) {
+      setSelectedDrawingId(null);
+    }
+  }, [drawings, selectedDrawingId]);
+
+  useEffect(() => {
+    chartRef.current?.applyOptions({
+      handleScroll: {
+        mouseWheel: true,
+        pressedMouseMove: drawingTool !== 'measure',
+        horzTouchDrag: true,
+        vertTouchDrag: false,
+      },
+    });
+  }, [drawingTool]);
+
+  useEffect(() => {
+    const active =
+      drawingTool !== 'none' ||
+      pendingTrendStart !== null ||
+      pendingMeasureStart !== null ||
+      measureDraft !== null ||
+      selectedDrawingId !== null;
+    if (!active) return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setDrawMode(false);
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setDrawingTool('none');
+        setPendingTrendStart(null);
+        setHoverTrendPoint(null);
+        setPendingMeasureStart(null);
+        setMeasureDraft(null);
+        setSelectedDrawingId(null);
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedDrawingId) {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        e.preventDefault();
+        onDeleteDrawing(selectedDrawingId);
+        setSelectedDrawingId(null);
       }
     };
-    window.addEventListener('keydown', onEsc);
-    return () => window.removeEventListener('keydown', onEsc);
-  }, [drawMode]);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [
+    drawingTool,
+    pendingTrendStart,
+    pendingMeasureStart,
+    measureDraft,
+    selectedDrawingId,
+    onDeleteDrawing,
+  ]);
 
   useEffect(() => {
     const trimmed = compareQuery.trim();
@@ -469,7 +595,7 @@ export const StockChart: React.FC<StockChartProps> = ({
     activeAlerts: PriceAlert[];
     showPivots: boolean;
     pivots?: PivotLevels;
-    customLines: CustomPriceLine[];
+    horizontalLines: CustomPriceLine[];
     tPrevClose: string;
     tSimEntryLine: string;
     tCostBasisLine: string;
@@ -496,7 +622,7 @@ export const StockChart: React.FC<StockChartProps> = ({
     activeAlerts,
     showPivots,
     pivots,
-    customLines,
+    horizontalLines,
     tPrevClose: t.prevClose,
     tSimEntryLine: t.simEntryLine,
     tCostBasisLine: t.costBasisLine,
@@ -525,7 +651,7 @@ export const StockChart: React.FC<StockChartProps> = ({
     activeAlerts,
     showPivots,
     pivots,
-    customLines,
+    horizontalLines,
     tPrevClose: t.prevClose,
     tSimEntryLine: t.simEntryLine,
     tCostBasisLine: t.costBasisLine,
@@ -705,7 +831,7 @@ export const StockChart: React.FC<StockChartProps> = ({
       }
 
       // User's Custom Drawn Horizontal Reference Lines (persisted in drawings.json)
-      for (const line of snap.customLines) {
+      for (const line of snap.horizontalLines) {
         lines.push(
           ms.createPriceLine({
             price: line.price,
@@ -1322,34 +1448,108 @@ export const StockChart: React.FC<StockChartProps> = ({
         chart.timeScale().fitContent();
       }
     } else {
-      chart.timeScale().fitContent();
+      const initRange = computeInitialLogicalRange(snap.visibleCandles.length, timeframe);
+      if (initRange) {
+        const logicalRange = initRange as LogicalRange;
+        chart.timeScale().setVisibleLogicalRange(logicalRange);
+        savedLogicalRangeRef.current = logicalRange;
+      } else {
+        chart.timeScale().fitContent();
+      }
     }
     justCreatedRef.current = true;
+    scheduleOverlaySyncRef.current();
+
+    const ro =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => {
+            scheduleOverlaySyncRef.current();
+          })
+        : null;
+    ro?.observe(el);
 
     chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
       if (range) savedLogicalRangeRef.current = range;
+      scheduleOverlaySyncRef.current();
     });
+
+    const resolveChartPoint = (
+      x: number,
+      y: number,
+      explicitTime?: Time
+    ): TrendlinePoint | null => {
+      if (!seriesBundleRef.current) return null;
+      const pSize = chart.paneSize(0);
+      if (y < 0 || y > pSize.height) return null;
+      const rawPrice = seriesBundleRef.current.mainSeries.coordinateToPrice(y);
+      if (rawPrice === null || !Number.isFinite(rawPrice) || rawPrice <= 0) return null;
+      const candlesList = latestDataRef.current.visibleCandles;
+      let resolvedTime: number | null =
+        typeof explicitTime === 'number' && Number.isFinite(explicitTime) ? explicitTime : null;
+      if (resolvedTime === null && candlesList.length > 0) {
+        const logical = chart.timeScale().coordinateToLogical(x);
+        if (logical !== null && Number.isFinite(logical)) {
+          const idx = Math.max(0, Math.min(candlesList.length - 1, Math.round(logical)));
+          resolvedTime = candlesList[idx]?.time ?? null;
+        }
+      }
+      if (resolvedTime === null) return null;
+      return {
+        time: resolvedTime,
+        price: Number(rawPrice.toFixed(getAdaptivePriceDecimals(rawPrice))),
+      };
+    };
 
     chart.subscribeCrosshairMove((param) => {
       if (!param.time || typeof param.time !== 'number') {
         setHoveredCandle(null);
-        return;
+      } else {
+        const found = candleMapRef.current.get(param.time);
+        setHoveredCandle(found ?? null);
       }
-      const found = candleMapRef.current.get(param.time);
-      setHoveredCandle(found ?? null);
+      if (drawingToolRef.current === 'trendline' && pendingTrendStartRef.current && param.point) {
+        const pt = resolveChartPoint(param.point.x, param.point.y, param.time);
+        setHoverTrendPoint(pt);
+      } else if (!param.point) {
+        setHoverTrendPoint(null);
+      }
     });
 
-    // Click-to-place custom horizontal price reference line when Draw Mode is active
+    // Click-to-place custom horizontal level or two-point trendline inside pane 0
     chart.subscribeClick((param) => {
-      if (!drawModeRef.current || !param.point || !seriesBundleRef.current) return;
-      const price = seriesBundleRef.current.mainSeries.coordinateToPrice(param.point.y);
-      if (price !== null && Number.isFinite(price) && price > 0) {
-        onAddCustomLineRef.current(Number(price.toFixed(getAdaptivePriceDecimals(price))));
-        setDrawMode(false);
+      if (!param.point || !seriesBundleRef.current) return;
+      const mode = drawingToolRef.current;
+      if (mode === 'none') {
+        setSelectedDrawingId(null);
+        return;
+      }
+      if (mode === 'horizontal') {
+        const pSize = chart.paneSize(0);
+        if (param.point.y < 0 || param.point.y > pSize.height) return;
+        const price = seriesBundleRef.current.mainSeries.coordinateToPrice(param.point.y);
+        if (price !== null && Number.isFinite(price) && price > 0) {
+          onAddCustomLineRef.current(Number(price.toFixed(getAdaptivePriceDecimals(price))));
+          setDrawingTool('none');
+        }
+        return;
+      }
+      if (mode === 'trendline') {
+        const pt = resolveChartPoint(param.point.x, param.point.y, param.time);
+        if (!pt) return;
+        if (!pendingTrendStartRef.current) {
+          setPendingTrendStart(pt);
+          setHoverTrendPoint(pt);
+        } else {
+          onAddTrendlineRef.current(pendingTrendStartRef.current, pt);
+          setPendingTrendStart(null);
+          setHoverTrendPoint(null);
+          setDrawingTool('none');
+        }
       }
     });
 
     return () => {
+      ro?.disconnect();
       const range = chart.timeScale().getVisibleLogicalRange();
       if (range) savedLogicalRangeRef.current = range;
       if (markersPluginRef.current) {
@@ -1411,6 +1611,7 @@ export const StockChart: React.FC<StockChartProps> = ({
         // Ignore invalid range across context transitions
       }
     }
+    scheduleOverlaySyncRef.current();
   }, [
     hasCandles,
     visibleCandles,
@@ -1446,7 +1647,7 @@ export const StockChart: React.FC<StockChartProps> = ({
     showPivots,
     pivots,
     palette,
-    customLines,
+    horizontalLines,
     t.prevClose,
     t.simEntryLine,
     t.costBasisLine,
@@ -1479,9 +1680,220 @@ export const StockChart: React.FC<StockChartProps> = ({
   const handleResetZoom = () => {
     setResetSpinning(true);
     setTimeout(() => setResetSpinning(false), 430);
-    savedLogicalRangeRef.current = null;
-    chartRef.current?.timeScale().fitContent();
+    const chart = chartRef.current;
+    if (!chart) return;
+    const initRange = computeInitialLogicalRange(visibleCandles.length, timeframe);
+    if (initRange) {
+      const logicalRange = initRange as LogicalRange;
+      savedLogicalRangeRef.current = logicalRange;
+      chart.timeScale().setVisibleLogicalRange(logicalRange);
+    } else {
+      savedLogicalRangeRef.current = null;
+      chart.timeScale().fitContent();
+    }
+    scheduleOverlaySyncRef.current();
   };
+
+  const handleApplyViewportPreset = (preset: ChartViewportPreset) => {
+    const chart = chartRef.current;
+    if (!chart || visibleCandles.length === 0) return;
+    const range = computeViewportLogicalRangeForPreset(visibleCandles, preset);
+    if (range) {
+      const logicalRange = range as LogicalRange;
+      savedLogicalRangeRef.current = logicalRange;
+      chart.timeScale().setVisibleLogicalRange(logicalRange);
+    } else {
+      savedLogicalRangeRef.current = null;
+      chart.timeScale().fitContent();
+    }
+    scheduleOverlaySyncRef.current();
+  };
+
+  const resolveCandleTimeAtClientX = (clientX: number): number | null => {
+    const chart = chartRef.current;
+    const el = containerRef.current;
+    if (!chart || !el || visibleCandles.length === 0) return null;
+    const rect = el.getBoundingClientRect();
+    const x = clientX - rect.left;
+    const rawTime = chart.timeScale().coordinateToTime(x);
+    if (typeof rawTime === 'number' && Number.isFinite(rawTime)) {
+      return rawTime;
+    }
+    const logical = chart.timeScale().coordinateToLogical(x);
+    if (logical === null || !Number.isFinite(logical)) return null;
+    const idx = Math.max(0, Math.min(visibleCandles.length - 1, Math.round(logical)));
+    return visibleCandles[idx]?.time ?? null;
+  };
+
+  const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (drawingTool !== 'measure' || e.button !== 0 || visibleCandles.length === 0) return;
+    const el = containerRef.current;
+    const chart = chartRef.current;
+    if (!el || !chart) return;
+    const rect = el.getBoundingClientRect();
+    const relY = e.clientY - rect.top;
+    if (relY < 0 || relY > chart.paneSize(0).height) return;
+    const tBar = resolveCandleTimeAtClientX(e.clientX);
+    if (tBar === null) return;
+    measureDragRef.current = {
+      active: true,
+      startX: e.clientX,
+      startY: e.clientY,
+      startTime: tBar,
+      moved: false,
+    };
+  };
+
+  const handleViewportPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (drawingTool !== 'measure' || visibleCandles.length === 0) return;
+    const tBar = resolveCandleTimeAtClientX(e.clientX);
+    if (tBar === null) return;
+    const drag = measureDragRef.current;
+    if (drag?.active) {
+      if (!drag.moved && Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) >= 10) {
+        drag.moved = true;
+      }
+      if (drag.moved) {
+        setPendingMeasureStart(drag.startTime);
+        setMeasureDraft({ startTime: drag.startTime, endTime: tBar });
+      }
+      return;
+    }
+    if (pendingMeasureStart !== null) {
+      setMeasureDraft({ startTime: pendingMeasureStart, endTime: tBar });
+    }
+  };
+
+  const handleViewportPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    scheduleOverlaySyncRef.current();
+    if (drawingTool !== 'measure') return;
+    const drag = measureDragRef.current;
+    measureDragRef.current = null;
+    if (!drag?.active) return;
+
+    const endTime = resolveCandleTimeAtClientX(e.clientX) ?? drag.startTime;
+    if (drag.moved) {
+      setMeasureDraft({ startTime: drag.startTime, endTime });
+      setPendingMeasureStart(null);
+      setDrawingTool('none');
+      return;
+    }
+
+    if (pendingMeasureStart === null) {
+      setPendingMeasureStart(drag.startTime);
+      setMeasureDraft({ startTime: drag.startTime, endTime: drag.startTime });
+    } else {
+      setMeasureDraft({ startTime: pendingMeasureStart, endTime });
+      setPendingMeasureStart(null);
+      setDrawingTool('none');
+    }
+  };
+
+  const overlayMetrics = (() => {
+    const chart = chartRef.current;
+    const bundle = seriesBundleRef.current;
+    if (!chart || !bundle || hasCompare || visibleCandles.length === 0) {
+      return null;
+    }
+    let paneW = 0;
+    let paneH = 0;
+    try {
+      const ps = chart.paneSize(0);
+      paneW = ps.width;
+      paneH = ps.height;
+    } catch {
+      return null;
+    }
+    if (paneW <= 0 || paneH <= 0) return null;
+
+    const projectPt = (pt: TrendlinePoint): { x: number; y: number } | null => {
+      const idx = findLogicalIndexForTime(visibleCandles, pt.time);
+      if (idx === null) return null;
+      const x = chart.timeScale().logicalToCoordinate(idx as Logical);
+      const y = bundle.mainSeries.priceToCoordinate(pt.price);
+      if (x === null || y === null || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+      return { x, y };
+    };
+
+    const projectTimeX = (time: number): number | null => {
+      const idx = findLogicalIndexForTime(visibleCandles, time);
+      if (idx === null) return null;
+      const x = chart.timeScale().logicalToCoordinate(idx as Logical);
+      return x !== null && Number.isFinite(x) ? x : null;
+    };
+
+    const projectedLines = trendlines
+      .map((tl) => {
+        const p1 = projectPt(tl.start);
+        const p2 = projectPt(tl.end);
+        if (!p1 || !p2) return null;
+        return { drawing: tl, p1, p2 };
+      })
+      .filter(
+        (
+          item
+        ): item is {
+          drawing: TrendlineDrawing;
+          p1: { x: number; y: number };
+          p2: { x: number; y: number };
+        } => item !== null
+      );
+
+    let previewLine: { p1: { x: number; y: number }; p2: { x: number; y: number } } | null = null;
+    if (drawingTool === 'trendline' && pendingTrendStart) {
+      const p1 = projectPt(pendingTrendStart);
+      const p2 = projectPt(hoverTrendPoint ?? pendingTrendStart);
+      if (p1 && p2) previewLine = { p1, p2 };
+    }
+
+    let measureBox: {
+      stats: NonNullable<ReturnType<typeof computeRangeMeasureStats>>;
+      xLeft: number;
+      xRight: number;
+      yTop: number;
+      yBottom: number;
+      cardLeft: number;
+      cardTop: number;
+    } | null = null;
+    if (measureDraft) {
+      const stats = computeRangeMeasureStats(
+        visibleCandles,
+        measureDraft.startTime,
+        measureDraft.endTime
+      );
+      if (stats) {
+        const xA = projectTimeX(stats.startTime);
+        const xB = projectTimeX(stats.endTime);
+        const yHigh = bundle.mainSeries.priceToCoordinate(stats.highPrice);
+        const yLow = bundle.mainSeries.priceToCoordinate(stats.lowPrice);
+        if (xA !== null && xB !== null && yHigh !== null && yLow !== null) {
+          const xLeft = Math.min(xA, xB);
+          const xRight = Math.max(xA, xB);
+          const yTop = Math.min(yHigh, yLow);
+          const yBottom = Math.max(yHigh, yLow);
+          const cardW = 248;
+          const cardH = 166;
+          const preferRight = xRight + 12 + cardW <= paneW - 8;
+          const cardLeft = preferRight
+            ? Math.max(8, xRight + 12)
+            : Math.max(8, Math.min(paneW - cardW - 8, xLeft - cardW - 12));
+          const cardTop = Math.max(8, Math.min(paneH - cardH - 8, yTop));
+          measureBox = { stats, xLeft, xRight, yTop, yBottom, cardLeft, cardTop };
+        }
+      }
+    }
+
+    const selectedLine = projectedLines.find((l) => l.drawing.id === selectedDrawingId) ?? null;
+
+    return {
+      paneW,
+      paneH,
+      projectedLines,
+      previewLine,
+      measureBox,
+      selectedLine,
+    };
+  })();
 
   const handleSnapshot = () => {
     if (!chartRef.current) return;
@@ -1537,7 +1949,7 @@ export const StockChart: React.FC<StockChartProps> = ({
               data-animate={tfIndicator.animate ? 'true' : 'false'}
               style={tfIndicator.indicatorStyle}
             />
-            {TIMEFRAMES.map((tf) => {
+            {CHART_PERIODS.map((tf) => {
               const active = timeframe === tf;
               return (
                 <button
@@ -1559,6 +1971,21 @@ export const StockChart: React.FC<StockChartProps> = ({
             })}
           </div>
         </div>
+
+        {isHistoricalKlinePeriod(timeframe) && !replayActive && visibleCandles.length > 0 && (
+          <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full glass-tile shrink-0">
+            {VIEWPORT_PRESETS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => handleApplyViewportPreset(preset)}
+                className="px-2 py-0.5 rounded-full text-[10.5px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--glass-subtle)] transition-colors cursor-pointer active:scale-95 whitespace-nowrap"
+              >
+                {preset === 'ALL' ? t.viewportAll : preset}
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* Right Controls: Style, Replay, Compare, News, Scale, Export, Expand */}
         <div className="flex items-center gap-1.5 flex-wrap">
@@ -1624,32 +2051,190 @@ export const StockChart: React.FC<StockChartProps> = ({
             {showToolLabels && <span>{t.replay}</span>}
           </GlassPill>
 
-          {/* Draw Custom Price Level */}
+          {/* Drawing Tools: Horizontal Level, Trendline, Range Measure */}
           <GlassPill
             size="xs"
-            active={drawMode}
-            onClick={() => setDrawMode((d) => !d)}
+            active={drawingTool === 'horizontal'}
+            disabled={hasCompare || replayActive || !hasCandles}
+            onClick={() => {
+              setStyleMenuOpen(false);
+              setCompareMenuOpen(false);
+              setDrawingsMenuOpen(false);
+              setPendingTrendStart(null);
+              setHoverTrendPoint(null);
+              setPendingMeasureStart(null);
+              setSelectedDrawingId(null);
+              setDrawingTool((m) => (m === 'horizontal' ? 'none' : 'horizontal'));
+            }}
             title={t.drawLineHint}
             className="group"
           >
             <PenLine
               className={`w-3.5 h-3.5 transition-transform duration-200 ${
-                drawMode ? '-rotate-12 scale-105 text-[var(--accent)]' : 'group-hover:-rotate-12'
+                drawingTool === 'horizontal'
+                  ? '-rotate-12 scale-105 text-[var(--accent)]'
+                  : 'group-hover:-rotate-12'
               }`}
             />
             {showToolLabels && <span>{t.drawLine}</span>}
           </GlassPill>
 
-          {customLines.length > 0 && (
-            <GlassPill
-              size="xs"
-              onClick={onClearCustomLines}
-              title={t.clearLines}
-              className="group animate-fade-scale hover:text-red-500"
-            >
-              <Trash2 className="w-3 h-3 transition-transform duration-150 group-hover:scale-110" />
-              <span className="font-num text-[10px]">{customLines.length}</span>
-            </GlassPill>
+          <GlassPill
+            size="xs"
+            active={drawingTool === 'trendline'}
+            disabled={hasCompare || replayActive || !hasCandles}
+            onClick={() => {
+              setStyleMenuOpen(false);
+              setCompareMenuOpen(false);
+              setDrawingsMenuOpen(false);
+              setPendingTrendStart(null);
+              setHoverTrendPoint(null);
+              setPendingMeasureStart(null);
+              setSelectedDrawingId(null);
+              setDrawingTool((m) => (m === 'trendline' ? 'none' : 'trendline'));
+            }}
+            title={t.drawTrendlineHintStart}
+            className="group"
+          >
+            <TrendingUp
+              className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                drawingTool === 'trendline'
+                  ? 'scale-105 text-[var(--accent)]'
+                  : 'group-hover:scale-110'
+              }`}
+            />
+            {showToolLabels && <span>{t.drawTrendline}</span>}
+          </GlassPill>
+
+          <GlassPill
+            size="xs"
+            active={drawingTool === 'measure' || measureDraft !== null}
+            disabled={hasCompare || replayActive || !hasCandles}
+            onClick={() => {
+              setStyleMenuOpen(false);
+              setCompareMenuOpen(false);
+              setDrawingsMenuOpen(false);
+              setPendingTrendStart(null);
+              setHoverTrendPoint(null);
+              setSelectedDrawingId(null);
+              if (drawingTool === 'measure') {
+                setPendingMeasureStart(null);
+                setDrawingTool('none');
+              } else {
+                setPendingMeasureStart(null);
+                setMeasureDraft(null);
+                setDrawingTool('measure');
+              }
+            }}
+            title={t.rangeMeasureHintStart}
+            className="group"
+          >
+            <Ruler
+              className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                drawingTool === 'measure' || measureDraft !== null
+                  ? '-rotate-12 scale-105 text-[var(--accent)]'
+                  : 'group-hover:-rotate-12'
+              }`}
+            />
+            {showToolLabels && <span>{t.rangeMeasure}</span>}
+          </GlassPill>
+
+          {drawings.length > 0 && !hasCompare && (
+            <div className="relative inline-flex shrink-0" ref={drawingsMenuRef}>
+              <GlassPill
+                size="xs"
+                active={drawingsMenuOpen}
+                onClick={() => {
+                  setStyleMenuOpen(false);
+                  setCompareMenuOpen(false);
+                  setDrawingsMenuOpen((o) => !o);
+                }}
+                title={t.drawingsListTitle}
+                className="group animate-fade-scale"
+              >
+                <Layers className="w-3.5 h-3.5 transition-transform duration-150 group-hover:scale-110" />
+                <span className="font-num text-[10px]">{drawings.length}</span>
+              </GlassPill>
+
+              <AnchoredPopover
+                open={drawingsMenuOpen}
+                anchorRef={drawingsMenuRef}
+                onClose={() => setDrawingsMenuOpen(false)}
+                menuId="chart-drawings"
+                width={260}
+                align="auto"
+                maxHeight={320}
+                className="rounded-[18px] p-2.5 liquid-popover flex flex-col gap-2"
+              >
+                <div className="flex items-center justify-between px-1">
+                  <span className="text-[11px] font-semibold text-[var(--text-primary)]">
+                    {t.drawingsListTitle} ({drawings.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClearDrawings();
+                      setSelectedDrawingId(null);
+                      setDrawingsMenuOpen(false);
+                    }}
+                    className="inline-flex items-center gap-1 text-[10.5px] text-red-500 hover:underline cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>{t.clearLines}</span>
+                  </button>
+                </div>
+
+                <div className="max-h-[220px] overflow-y-auto flex flex-col gap-1">
+                  {drawings.map((d) => {
+                    const isTl = isTrendlineDrawing(d);
+                    const isSel = selectedDrawingId === d.id;
+                    return (
+                      <div
+                        key={d.id}
+                        className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl text-[11px] transition-colors ${
+                          isSel ? 'liquid-pill-active' : 'glass-tile'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isTl) setSelectedDrawingId(d.id);
+                          }}
+                          className={`flex items-center gap-1.5 min-w-0 flex-1 text-left ${
+                            isTl ? 'cursor-pointer' : 'cursor-default'
+                          }`}
+                        >
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: d.color || (isTl ? '#0ea5e9' : '#8b5cf6') }}
+                          />
+                          <span className="text-[10px] text-[var(--text-muted)] shrink-0">
+                            {isTl ? t.drawingTrendlineItem : t.drawingHorizontalItem}
+                          </span>
+                          <span className="font-num font-medium text-[var(--text-primary)] truncate">
+                            {isTl
+                              ? `${formatPlainPrice(d.start.price)} → ${formatPlainPrice(d.end.price)}`
+                              : formatPlainPrice(d.price)}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onDeleteDrawing(d.id);
+                            if (selectedDrawingId === d.id) setSelectedDrawingId(null);
+                          }}
+                          title={t.deleteDrawing}
+                          aria-label={t.deleteDrawing}
+                          className="p-1 rounded-full text-[var(--text-muted)] hover:text-red-500 hover:bg-[var(--glass-subtle)] cursor-pointer shrink-0"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </AnchoredPopover>
+            </div>
           )}
 
           {/* Split-Screen Workspace Trigger */}
@@ -1967,17 +2552,36 @@ export const StockChart: React.FC<StockChartProps> = ({
 
       {/* Main Chart Viewport */}
       <div
+        onPointerDown={handleViewportPointerDown}
+        onPointerMove={handleViewportPointerMove}
+        onPointerUp={handleViewportPointerUp}
         className={`relative flex-1 w-full rounded-[16px] overflow-hidden ${
           compactVertical ? 'min-h-[150px]' : 'min-h-[210px]'
-        } ${drawMode ? 'cursor-crosshair ring-1 ring-[var(--accent)]' : ''}`}
+        } ${drawingTool !== 'none' ? 'cursor-crosshair ring-1 ring-[var(--accent)]' : ''}`}
       >
-        {drawMode && (
-          <div className="pointer-events-auto absolute top-2 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-2 pl-3 pr-1.5 py-1 rounded-full liquid-popover text-[11px] font-medium text-[var(--accent)] animate-bar-up">
-            <span>{t.drawLineHint}</span>
+        {drawingTool !== 'none' && (
+          <div className="pointer-events-auto absolute top-2 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-2 pl-3 pr-1.5 py-1 rounded-full liquid-popover text-[11px] font-medium text-[var(--accent)] animate-bar-up max-w-[92%] truncate">
+            <span className="truncate">
+              {drawingTool === 'horizontal'
+                ? t.drawLineHint
+                : drawingTool === 'trendline'
+                ? pendingTrendStart
+                  ? t.drawTrendlineHintEnd
+                  : t.drawTrendlineHintStart
+                : pendingMeasureStart !== null
+                ? t.rangeMeasureHintEnd
+                : t.rangeMeasureHintStart}
+            </span>
             <button
               type="button"
-              onClick={() => setDrawMode(false)}
-              className="p-0.5 rounded-full hover:bg-[var(--glass-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              onClick={() => {
+                setDrawingTool('none');
+                setPendingTrendStart(null);
+                setHoverTrendPoint(null);
+                setPendingMeasureStart(null);
+                measureDragRef.current = null;
+              }}
+              className="p-0.5 rounded-full hover:bg-[var(--glass-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
               aria-label={t.close}
             >
               <X className="w-3 h-3" />
@@ -2031,6 +2635,239 @@ export const StockChart: React.FC<StockChartProps> = ({
         )}
 
         <div ref={containerRef} className={`w-full h-full ${chartSettling ? 'animate-chart-settle' : ''}`} />
+
+        {overlayMetrics && (
+          <svg
+            width={overlayMetrics.paneW}
+            height={overlayMetrics.paneH}
+            viewBox={`0 0 ${overlayMetrics.paneW} ${overlayMetrics.paneH}`}
+            className="pointer-events-none absolute top-0 left-0 z-10 overflow-hidden"
+          >
+            {overlayMetrics.measureBox && (() => {
+              const { stats, xLeft, xRight, yTop, yBottom } = overlayMetrics.measureBox;
+              const boxColor = stats.priceChange >= 0 ? palette.up : palette.down;
+              const spanW = Math.max(2, xRight - xLeft);
+              const spanH = Math.max(2, yBottom - yTop);
+              return (
+                <g>
+                  <rect
+                    x={xLeft}
+                    y={0}
+                    width={spanW}
+                    height={overlayMetrics.paneH}
+                    fill={boxColor}
+                    fillOpacity={0.07}
+                  />
+                  <line
+                    x1={xLeft}
+                    y1={0}
+                    x2={xLeft}
+                    y2={overlayMetrics.paneH}
+                    stroke={boxColor}
+                    strokeWidth={1}
+                    strokeDasharray="3 3"
+                    strokeOpacity={0.7}
+                  />
+                  <line
+                    x1={xRight}
+                    y1={0}
+                    x2={xRight}
+                    y2={overlayMetrics.paneH}
+                    stroke={boxColor}
+                    strokeWidth={1}
+                    strokeDasharray="3 3"
+                    strokeOpacity={0.7}
+                  />
+                  <rect
+                    x={xLeft}
+                    y={yTop}
+                    width={spanW}
+                    height={spanH}
+                    fill={boxColor}
+                    fillOpacity={0.14}
+                    stroke={boxColor}
+                    strokeWidth={1.25}
+                    strokeDasharray="4 3"
+                  />
+                </g>
+              );
+            })()}
+
+            {overlayMetrics.projectedLines.map(({ drawing, p1, p2 }) => {
+              const isSel = selectedDrawingId === drawing.id;
+              const strokeColor = isSel ? accentColor : drawing.color || '#0ea5e9';
+              return (
+                <g key={drawing.id}>
+                  <line
+                    x1={p1.x}
+                    y1={p1.y}
+                    x2={p2.x}
+                    y2={p2.y}
+                    stroke="transparent"
+                    strokeWidth={14}
+                    className={drawingTool === 'none' ? 'pointer-events-auto cursor-pointer' : ''}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (drawingTool === 'none') {
+                        setSelectedDrawingId((cur) => (cur === drawing.id ? null : drawing.id));
+                      }
+                    }}
+                  />
+                  <line
+                    x1={p1.x}
+                    y1={p1.y}
+                    x2={p2.x}
+                    y2={p2.y}
+                    stroke={strokeColor}
+                    strokeWidth={isSel ? 2.5 : 1.75}
+                    strokeLinecap="round"
+                  />
+                  <circle
+                    cx={p1.x}
+                    cy={p1.y}
+                    r={isSel ? 4 : 2.5}
+                    fill={strokeColor}
+                    stroke="#ffffff"
+                    strokeWidth={isSel ? 1.25 : 0.75}
+                  />
+                  <circle
+                    cx={p2.x}
+                    cy={p2.y}
+                    r={isSel ? 4 : 2.5}
+                    fill={strokeColor}
+                    stroke="#ffffff"
+                    strokeWidth={isSel ? 1.25 : 0.75}
+                  />
+                </g>
+              );
+            })}
+
+            {overlayMetrics.previewLine && (
+              <g>
+                <line
+                  x1={overlayMetrics.previewLine.p1.x}
+                  y1={overlayMetrics.previewLine.p1.y}
+                  x2={overlayMetrics.previewLine.p2.x}
+                  y2={overlayMetrics.previewLine.p2.y}
+                  stroke={accentColor}
+                  strokeWidth={1.75}
+                  strokeDasharray="5 4"
+                  strokeLinecap="round"
+                />
+                <circle
+                  cx={overlayMetrics.previewLine.p1.x}
+                  cy={overlayMetrics.previewLine.p1.y}
+                  r={3.5}
+                  fill={accentColor}
+                  stroke="#ffffff"
+                  strokeWidth={1}
+                />
+              </g>
+            )}
+          </svg>
+        )}
+
+        {overlayMetrics?.selectedLine && drawingTool === 'none' && (() => {
+          const { drawing, p1, p2 } = overlayMetrics.selectedLine;
+          const midX = Math.max(8, Math.min(overlayMetrics.paneW - 190, (p1.x + p2.x) / 2 - 80));
+          const midY = Math.max(8, Math.min(overlayMetrics.paneH - 36, (p1.y + p2.y) / 2 - 28));
+          return (
+            <div
+              style={{ left: midX, top: midY }}
+              className="pointer-events-auto absolute z-20 inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-full liquid-popover text-[10.5px] animate-fade-scale"
+            >
+              <span className="font-num font-medium text-[var(--text-primary)]">
+                {formatPlainPrice(drawing.start.price)} → {formatPlainPrice(drawing.end.price)}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteDrawing(drawing.id);
+                  setSelectedDrawingId(null);
+                }}
+                title={t.deleteDrawing}
+                aria-label={t.deleteDrawing}
+                className="p-0.5 rounded-full text-red-500 hover:bg-[var(--glass-subtle)] cursor-pointer"
+              >
+                <Trash2 className="w-3 h-3" />
+              </button>
+            </div>
+          );
+        })()}
+
+        {overlayMetrics?.measureBox && (() => {
+          const { stats, cardLeft, cardTop } = overlayMetrics.measureBox;
+          const deltaColor = stats.priceChange >= 0 ? palette.up : palette.down;
+          return (
+            <div
+              style={{ left: cardLeft, top: cardTop }}
+              onPointerDown={(e) => e.stopPropagation()}
+              className="pointer-events-auto absolute z-20 w-[248px] rounded-[14px] p-2.5 liquid-popover text-[11px] flex flex-col gap-1.5 animate-fade-scale shadow-lg"
+            >
+              <div className="flex items-center justify-between gap-2 pb-1 border-b border-[var(--glass-border)]">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <Ruler className="w-3 h-3 text-[var(--accent)] shrink-0" />
+                  <span className="font-semibold text-[var(--text-primary)] truncate">
+                    {t.rangeMeasureTitle}
+                  </span>
+                  <span className="font-num text-[10px] text-[var(--text-muted)] shrink-0">
+                    {stats.barCount} {t.rangeBarsCount}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMeasureDraft(null);
+                    setPendingMeasureStart(null);
+                    setDrawingTool('none');
+                  }}
+                  className="p-0.5 rounded-full hover:bg-[var(--glass-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
+                  aria-label={t.close}
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] text-[var(--text-muted)]">{t.rangePeriod}</span>
+                <span className="font-num text-[10px] text-[var(--text-secondary)]">
+                  {formatCandleTime(stats.startTime, isIntraday)} →{' '}
+                  {formatCandleTime(stats.endTime, isIntraday)}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] text-[var(--text-muted)]">{t.rangeChange}</span>
+                <span className="font-num font-semibold" style={{ color: deltaColor }}>
+                  {formatSignedPrice(stats.priceChange)} ({formatSigned(stats.changePercent, '%')})
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] text-[var(--text-muted)]">{t.rangeHighLow}</span>
+                <span className="font-num text-[var(--text-primary)]">
+                  <span style={{ color: palette.up }}>{formatPlainPrice(stats.highPrice)}</span>
+                  <span className="mx-1 text-[var(--text-muted)]">/</span>
+                  <span style={{ color: palette.down }}>{formatPlainPrice(stats.lowPrice)}</span>
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] text-[var(--text-muted)]">{t.rangeAmplitude}</span>
+                <span className="font-num text-[var(--text-primary)]">
+                  {stats.amplitudePercent.toFixed(2)}%
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] text-[var(--text-muted)]">{t.rangeTotalVolume}</span>
+                <span className="font-num text-[var(--text-primary)]">
+                  {formatCompactNumber(stats.totalVolume, language)}
+                </span>
+              </div>
+            </div>
+          );
+        })()}
 
         {snapshotFlash && (
           <div className="pointer-events-none absolute inset-0 z-30 bg-white dark:bg-sky-100 rounded-[16px] animate-camera-flash" />

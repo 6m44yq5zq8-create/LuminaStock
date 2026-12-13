@@ -248,7 +248,18 @@ export function writeCachedChart(opts: {
   }
 }
 
-const DAILY_TIMEFRAME_PRIORITY: Timeframe[] = ['1Y', '6M', '3M', 'YTD', '5Y', '1M', 'MAX'];
+const DAILY_TIMEFRAME_PRIORITY: Timeframe[] = [
+  'DAY',
+  '1Y',
+  '6M',
+  '3M',
+  'YTD',
+  'WEEK',
+  '5Y',
+  '1M',
+  'MONTH',
+  'MAX',
+];
 
 export function readCachedCandlesBatch(
   stockIds: string[],

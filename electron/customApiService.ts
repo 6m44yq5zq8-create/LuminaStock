@@ -457,6 +457,42 @@ export function timeframeToSpec(timeframe: Timeframe): {
         polygonSpan: 'day',
         genericInterval: '1d',
       };
+    case 'DAY':
+      return {
+        isIntraday: false,
+        tdInterval: '1day',
+        tdOutputSize: 1260,
+        finnhubResolution: 'D',
+        lookbackDays: 365 * 5,
+        avFunction: 'TIME_SERIES_DAILY',
+        polygonMult: 1,
+        polygonSpan: 'day',
+        genericInterval: '1d',
+      };
+    case 'WEEK':
+      return {
+        isIntraday: false,
+        tdInterval: '1week',
+        tdOutputSize: 520,
+        finnhubResolution: 'W',
+        lookbackDays: 365 * 10,
+        avFunction: 'TIME_SERIES_WEEKLY',
+        polygonMult: 1,
+        polygonSpan: 'week',
+        genericInterval: '1wk',
+      };
+    case 'MONTH':
+      return {
+        isIntraday: false,
+        tdInterval: '1month',
+        tdOutputSize: 360,
+        finnhubResolution: 'M',
+        lookbackDays: 365 * 20,
+        avFunction: 'TIME_SERIES_MONTHLY',
+        polygonMult: 1,
+        polygonSpan: 'month',
+        genericInterval: '1mo',
+      };
     case '5Y':
       return {
         isIntraday: false,
@@ -1113,14 +1149,20 @@ async function fetchAlphaVantageChart(
     return fetchJsonSafe<any>(`${base}/query?${params.toString()}`, {}, apiKey);
   };
 
+  const wantsFull =
+    timeframe === 'DAY' ||
+    timeframe === 'WEEK' ||
+    timeframe === 'MONTH' ||
+    timeframe === '1Y' ||
+    timeframe === 'MAX';
   let data = await runQuery(
     spec.avFunction,
-    timeframe === '1Y' || timeframe === 'MAX' ? 'full' : 'compact',
+    wantsFull ? 'full' : 'compact',
     spec.avInterval
   );
   let errText: string | undefined = data?.['Error Message'] || data?.Note || data?.Information;
 
-  if (errText && (timeframe === '1Y' || timeframe === 'MAX') && isEntitlementRestrictionError(errText)) {
+  if (errText && wantsFull && isEntitlementRestrictionError(errText)) {
     data = await runQuery(spec.avFunction, 'compact', spec.avInterval);
     errText = data?.['Error Message'] || data?.Note || data?.Information;
   }

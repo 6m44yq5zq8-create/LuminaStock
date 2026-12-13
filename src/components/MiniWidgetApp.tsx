@@ -37,7 +37,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   dataSource: 'auto',
   refreshIntervalSec: 30,
   defaultChartStyle: 'candlestick',
-  defaultTimeframe: '3M',
+  defaultTimeframe: 'DAY',
   closeToTray: true,
   launchAtLogin: false,
   startMinimized: false,

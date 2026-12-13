@@ -80,11 +80,12 @@ export type ChartStyle =
   | 'step-line'
   | 'histogram';
 
+export type ChartPeriod = '1D' | '5D' | '15m' | '1H' | 'DAY' | 'WEEK' | 'MONTH';
+
+export type ChartViewportPreset = '3M' | '1Y' | 'ALL';
+
 export type Timeframe =
-  | '1D'
-  | '5D'
-  | '15m'
-  | '1H'
+  | ChartPeriod
   | '1M'
   | '3M'
   | '6M'
@@ -267,11 +268,30 @@ export interface JournalEntry {
 export interface CustomPriceLine {
   id: string;
   stockId: string;
+  type?: 'horizontal';
   price: number;
   label?: string;
   color: string;
   createdAt: number;
 }
+
+export interface TrendlinePoint {
+  time: number;
+  price: number;
+}
+
+export interface TrendlineDrawing {
+  id: string;
+  stockId: string;
+  type: 'trendline';
+  start: TrendlinePoint;
+  end: TrendlinePoint;
+  color: string;
+  label?: string;
+  createdAt: number;
+}
+
+export type ChartDrawing = CustomPriceLine | TrendlineDrawing;
 
 export interface WindowBoundsState {
   x?: number;
@@ -592,8 +612,8 @@ export interface ElectronStockAPI {
   saveAlerts: (alerts: PriceAlert[]) => Promise<void>;
   getPositions: () => Promise<Record<string, StockPosition>>;
   savePositions: (positions: Record<string, StockPosition>) => Promise<void>;
-  getDrawings: () => Promise<Record<string, CustomPriceLine[]>>;
-  saveDrawings: (drawings: Record<string, CustomPriceLine[]>) => Promise<void>;
+  getDrawings: () => Promise<Record<string, ChartDrawing[]>>;
+  saveDrawings: (drawings: Record<string, ChartDrawing[]>) => Promise<void>;
   getJournal: () => Promise<JournalEntry[]>;
   saveJournal: (entries: JournalEntry[]) => Promise<void>;
   getRecentStocks: () => Promise<StockIdentifier[]>;

@@ -5,7 +5,7 @@ import type {
   AiStockDiagnosisInput,
   AppSettings,
   BrokerConnectionInput,
-  CustomPriceLine,
+  ChartDrawing,
   CustomStockApiConfigInput,
   DataSourceMode,
   ElectronStockAPI,
@@ -52,7 +52,7 @@ const stockAPI: ElectronStockAPI = {
   savePositions: (positions: Record<string, StockPosition>) =>
     ipcRenderer.invoke('store:savePositions', positions),
   getDrawings: () => ipcRenderer.invoke('store:getDrawings'),
-  saveDrawings: (drawings: Record<string, CustomPriceLine[]>) =>
+  saveDrawings: (drawings: Record<string, ChartDrawing[]>) =>
     ipcRenderer.invoke('store:saveDrawings', drawings),
   getJournal: () => ipcRenderer.invoke('store:getJournal'),
   saveJournal: (entries: JournalEntry[]) => ipcRenderer.invoke('store:saveJournal', entries),

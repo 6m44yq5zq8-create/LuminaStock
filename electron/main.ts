@@ -20,7 +20,7 @@ import type {
   AiStockDiagnosisInput,
   AppSettings,
   BrokerConnectionInput,
-  CustomPriceLine,
+  ChartDrawing,
   CustomStockApiConfigInput,
   DataSourceMode,
   FavoriteStock,
@@ -902,7 +902,7 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('store:getDrawings', async () => readDrawings());
-  ipcMain.handle('store:saveDrawings', async (_e, drawings: Record<string, CustomPriceLine[]>) => {
+  ipcMain.handle('store:saveDrawings', async (_e, drawings: Record<string, ChartDrawing[]>) => {
     writeDrawings(drawings);
   });
 
