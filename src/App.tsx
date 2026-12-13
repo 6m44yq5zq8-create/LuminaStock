@@ -5,10 +5,10 @@ import type {
   AppSettings,
   BackupPayload,
   CandlePoint,
+  ChartDrawing,
   ChartStyle,
   ColorScheme,
   CompareSeriesData,
-  CustomPriceLine,
   FavoriteStock,
   GlassMaterial,
   GlassTheme,
@@ -26,6 +26,7 @@ import type {
   StockQuote,
   StorageLocationInfo,
   Timeframe,
+  TrendlinePoint,
   UpdateStatus,
   WatchlistGroup,
   WorkspaceViewMode,
@@ -35,6 +36,8 @@ import {
   isCryptoAsset,
   parseCryptoPair,
 } from '../shared/cryptoUtils';
+import { normalizeDrawingsMap } from '../shared/drawingUtils';
+import { normalizeChartPeriod } from '../shared/timeframeUtils';
 import {
   evaluatePriceAlert,
   formatAlertConditionSummary,
@@ -92,7 +95,7 @@ const FALLBACK_SETTINGS: AppSettings = {
   dataSource: 'auto',
   refreshIntervalSec: 30,
   defaultChartStyle: 'candlestick',
-  defaultTimeframe: '3M',
+  defaultTimeframe: 'DAY',
   closeToTray: true,
   launchAtLogin: false,
   startMinimized: false,
@@ -148,7 +151,7 @@ export const App: React.FC = () => {
   const [groups, setGroups] = useState<WatchlistGroup[]>([]);
   const [alerts, setAlerts] = useState<PriceAlert[]>([]);
   const [positions, setPositions] = useState<Record<string, StockPosition>>({});
-  const [drawings, setDrawings] = useState<Record<string, CustomPriceLine[]>>({});
+  const [drawings, setDrawings] = useState<Record<string, ChartDrawing[]>>({});
   const [journal, setJournal] = useState<JournalEntry[]>([]);
   const [recentStocks, setRecentStocks] = useState<StockIdentifier[]>([]);
   const [fxRates, setFxRates] = useState<Record<string, number>>({ USD: 1 });
@@ -166,10 +169,10 @@ export const App: React.FC = () => {
 
   // Multi-Chart Split Workspace state (2-Split & 4-Grid)
   const [splitPanes, setSplitPanes] = useState<SplitPaneConfig[]>([
-    { stock: FALLBACK_STOCK, timeframe: '3M', style: 'candlestick' },
-    { stock: FALLBACK_STOCK, timeframe: '1M', style: 'area' },
-    { stock: FALLBACK_STOCK, timeframe: '3M', style: 'candlestick' },
-    { stock: FALLBACK_STOCK, timeframe: '1Y', style: 'heikin-ashi' },
+    { stock: FALLBACK_STOCK, timeframe: 'DAY', style: 'candlestick' },
+    { stock: FALLBACK_STOCK, timeframe: 'WEEK', style: 'area' },
+    { stock: FALLBACK_STOCK, timeframe: 'DAY', style: 'candlestick' },
+    { stock: FALLBACK_STOCK, timeframe: 'MONTH', style: 'heikin-ashi' },
   ]);
   const [activeSplitIdx, setActiveSplitIdx] = useState(0);
 
@@ -183,7 +186,7 @@ export const App: React.FC = () => {
   const [newsLoading, setNewsLoading] = useState(false);
 
   const [chartStyle, setChartStyle] = useState<ChartStyle>('candlestick');
-  const [timeframe, setTimeframe] = useState<Timeframe>('3M');
+  const [timeframe, setTimeframe] = useState<Timeframe>('DAY');
   const [viewMode, setViewMode] = useState<WorkspaceViewMode>('chart');
   const [isChartExpanded, setIsChartExpanded] = useState(false);
 
@@ -201,7 +204,7 @@ export const App: React.FC = () => {
   const [storageInfo, setStorageInfo] = useState<StorageLocationInfo | null>(null);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({
     stage: 'idle',
-    currentVersion: '1.4.3',
+    currentVersion: '1.4.4',
   });
   const [activeCustomFormula, setActiveCustomFormula] = useState<string | null>(null);
   const [backtestTrades, setBacktestTrades] = useState<BacktestTrade[]>([]);
@@ -380,12 +383,12 @@ export const App: React.FC = () => {
           setOnboardingOpen(true);
         }
         setChartStyle(loadedSettings.defaultChartStyle || 'candlestick');
-        setTimeframe(loadedSettings.defaultTimeframe || '3M');
+        setTimeframe(normalizeChartPeriod(loadedSettings.defaultTimeframe).period);
         setFavorites(loadedFavs);
         setGroups(loadedGroups);
         setAlerts(loadedAlerts);
         setPositions(loadedPositions);
-        setDrawings(loadedDrawings);
+        setDrawings(normalizeDrawingsMap(loadedDrawings));
         setJournal(loadedJournal);
         setRecentStocks(loadedRecent);
         setPopularStocks(loadedPopular);
@@ -400,16 +403,16 @@ export const App: React.FC = () => {
         const fallbackPanes: SplitPaneConfig[] =
           seedPool.length > 0
             ? [
-                { stock: seedPool[0], timeframe: '3M', style: 'candlestick' },
-                { stock: seedPool[1] || seedPool[0], timeframe: '3M', style: 'candlestick' },
-                { stock: seedPool[2] || seedPool[0], timeframe: '3M', style: 'area' },
-                { stock: seedPool[3] || seedPool[0], timeframe: '3M', style: 'heikin-ashi' },
+                { stock: seedPool[0], timeframe: 'DAY', style: 'candlestick' },
+                { stock: seedPool[1] || seedPool[0], timeframe: 'DAY', style: 'candlestick' },
+                { stock: seedPool[2] || seedPool[0], timeframe: 'DAY', style: 'area' },
+                { stock: seedPool[3] || seedPool[0], timeframe: 'DAY', style: 'heikin-ashi' },
               ]
             : [
-                { stock: FALLBACK_STOCK, timeframe: '3M', style: 'candlestick' },
-                { stock: FALLBACK_STOCK, timeframe: '1M', style: 'area' },
-                { stock: FALLBACK_STOCK, timeframe: '3M', style: 'candlestick' },
-                { stock: FALLBACK_STOCK, timeframe: '1Y', style: 'heikin-ashi' },
+                { stock: FALLBACK_STOCK, timeframe: 'DAY', style: 'candlestick' },
+                { stock: FALLBACK_STOCK, timeframe: 'WEEK', style: 'area' },
+                { stock: FALLBACK_STOCK, timeframe: 'DAY', style: 'candlestick' },
+                { stock: FALLBACK_STOCK, timeframe: 'MONTH', style: 'heikin-ashi' },
               ];
         const savedPanes = loadedSettings.splitPanes;
         if (
@@ -417,9 +420,13 @@ export const App: React.FC = () => {
           savedPanes.length >= 2 &&
           savedPanes.every((p) => p && p.stock && p.stock.id && p.timeframe && p.style)
         ) {
-          const hydrated: SplitPaneConfig[] = [0, 1, 2, 3].map(
-            (idx) => savedPanes[idx] ?? fallbackPanes[idx]
-          );
+          const hydrated: SplitPaneConfig[] = [0, 1, 2, 3].map((idx) => {
+            const rawPane = savedPanes[idx] ?? fallbackPanes[idx];
+            return {
+              ...rawPane,
+              timeframe: normalizeChartPeriod(rawPane.timeframe).period,
+            };
+          });
           setSplitPanes(hydrated);
         } else {
           setSplitPanes(fallbackPanes);
@@ -934,22 +941,65 @@ export const App: React.FC = () => {
     [viewMode, activeSplitIdx, layout.isCompactScreen, updateSplitPanes]
   );
 
-  // Custom chart line drawings CRUD
+  // Custom chart drawings CRUD (horizontal levels + trendlines)
   const handleAddCustomLine = useCallback(
     (price: number) => {
       setDrawings((prev) => {
         const list = prev[selectedStock.id] || [];
-        const nextList: CustomPriceLine[] = [
+        const nextList: ChartDrawing[] = [
           ...list,
           {
             id: `ln_${Date.now()}`,
             stockId: selectedStock.id,
+            type: 'horizontal',
             price,
             color: '#8b5cf6',
             createdAt: Date.now(),
           },
         ];
         const next = { ...prev, [selectedStock.id]: nextList };
+        api.saveDrawings(next).catch(() => {});
+        return next;
+      });
+    },
+    [selectedStock.id]
+  );
+
+  const handleAddTrendline = useCallback(
+    (start: TrendlinePoint, end: TrendlinePoint) => {
+      setDrawings((prev) => {
+        const list = prev[selectedStock.id] || [];
+        const nextList: ChartDrawing[] = [
+          ...list,
+          {
+            id: `tl_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+            stockId: selectedStock.id,
+            type: 'trendline',
+            start,
+            end,
+            color: '#0ea5e9',
+            createdAt: Date.now(),
+          },
+        ];
+        const next = { ...prev, [selectedStock.id]: nextList };
+        api.saveDrawings(next).catch(() => {});
+        return next;
+      });
+    },
+    [selectedStock.id]
+  );
+
+  const handleDeleteDrawing = useCallback(
+    (drawingId: string) => {
+      setDrawings((prev) => {
+        const list = prev[selectedStock.id] || [];
+        const nextList = list.filter((d) => d.id !== drawingId);
+        const next = { ...prev };
+        if (nextList.length > 0) {
+          next[selectedStock.id] = nextList;
+        } else {
+          delete next[selectedStock.id];
+        }
         api.saveDrawings(next).catch(() => {});
         return next;
       });
@@ -1692,9 +1742,11 @@ export const App: React.FC = () => {
                 onToggleQuant={() => setRightPanel((p) => (p === 'quant' ? 'none' : 'quant'))}
                 showPivots={showPivots}
                 pivots={quantReport?.pivots}
-                customLines={drawings[selectedStock.id] || []}
+                drawings={drawings[selectedStock.id] || []}
                 onAddCustomLine={handleAddCustomLine}
-                onClearCustomLines={handleClearCustomLines}
+                onAddTrendline={handleAddTrendline}
+                onDeleteDrawing={handleDeleteDrawing}
+                onClearDrawings={handleClearCustomLines}
                 onSwitchViewMode={(m) => setViewMode(m)}
                 onRetry={() => fetchSelectedChart(false, true)}
                 onExportPng={handleExportPng}

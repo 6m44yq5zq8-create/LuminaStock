@@ -23,6 +23,7 @@ import type {
   StockQuote,
   Timeframe,
 } from '../../shared/types';
+import { SPLIT_PANE_PERIODS, computeInitialLogicalRange } from '../../shared/timeframeUtils';
 import type { FullTranslationDict } from '../i18n/extra';
 import { getThemeAccent } from '../theme/themes';
 import { formatPlainPrice, formatSigned, getTrendPalette } from '../utils/format';
@@ -37,7 +38,7 @@ import { ChartStyleIcon } from './ChartStyleIcon';
 import { ChartStyleMenuBody } from './ChartStylePicker';
 import { GlassCard, GlassPill } from './LiquidGlass';
 
-const QUICK_TFS: Timeframe[] = ['1D', '5D', '1M', '3M', '1Y'];
+const QUICK_TFS: Timeframe[] = SPLIT_PANE_PERIODS;
 
 export type { SplitPaneConfig };
 
@@ -278,7 +279,14 @@ const SplitChartPane: React.FC<SingleSplitPaneProps> = ({
         chart.timeScale().fitContent();
       }
     } else {
-      chart.timeScale().fitContent();
+      const initRange = computeInitialLogicalRange(snap.candles.length, config.timeframe, 3);
+      if (initRange) {
+        const logicalRange = initRange as LogicalRange;
+        chart.timeScale().setVisibleLogicalRange(logicalRange);
+        savedLogicalRangeRef.current = logicalRange;
+      } else {
+        chart.timeScale().fitContent();
+      }
     }
     justCreatedRef.current = true;
 

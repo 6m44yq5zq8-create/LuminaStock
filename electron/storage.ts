@@ -7,7 +7,7 @@ import {
   type AiCopilotConfigSummary,
   type AppSettings,
   type BrokerConnectionSummary,
-  type CustomPriceLine,
+  type ChartDrawing,
   type CustomStockApiCollection,
   type CustomStockApiConfigSummary,
   type CustomStockApiProvider,
@@ -24,6 +24,7 @@ import {
   type WatchlistGroup,
   type WindowBoundsState,
 } from '../shared/types';
+import { normalizeDrawingsMap } from '../shared/drawingUtils';
 import { POPULAR_STOCKS } from './catalog';
 
 const USER_DATA_FILES = [
@@ -233,7 +234,7 @@ export function getDefaultSettings(): AppSettings {
     dataSource: 'auto',
     refreshIntervalSec: 30,
     defaultChartStyle: 'candlestick',
-    defaultTimeframe: '3M',
+    defaultTimeframe: 'DAY',
     closeToTray: true,
     launchAtLogin: false,
     startMinimized: false,
@@ -302,13 +303,13 @@ export function writePositions(positions: Record<string, StockPosition>): void {
   writeJsonFile('positions.json', positions);
 }
 
-export function readDrawings(): Record<string, CustomPriceLine[]> {
-  const data = readJsonFile<Record<string, CustomPriceLine[]>>('drawings.json', () => ({}));
-  return data && typeof data === 'object' ? data : {};
+export function readDrawings(): Record<string, ChartDrawing[]> {
+  const data = readJsonFile<unknown>('drawings.json', () => ({}));
+  return normalizeDrawingsMap(data);
 }
 
-export function writeDrawings(drawings: Record<string, CustomPriceLine[]>): void {
-  writeJsonFile('drawings.json', drawings);
+export function writeDrawings(drawings: Record<string, ChartDrawing[]>): void {
+  writeJsonFile('drawings.json', normalizeDrawingsMap(drawings));
 }
 
 export function readWindowState(): WindowBoundsState | null {

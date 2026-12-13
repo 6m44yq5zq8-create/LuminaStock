@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.4.4 (2026-12-13)
+
+### Independent K-Line Periods & Chart Drawing Tools
+- **Independent K-Line Periods & Viewport History Browsing (`shared/timeframeUtils.ts`, `electron/stockService.ts`, `electron/cryptoService.ts`, `electron/customApiService.ts`, `src/components/StockChart.tsx`, `src/components/MultiChartWorkspace.tsx`)**: Decoupled bar interval (`1D`, `5D`, `15m`, `1H`, `DAY` / 日K, `WEEK` / 周K, `MONTH` / 月K) from visible window span. `DAY` fetches up to 3–5 years of daily bars (and `WEEK` / `MONTH` 10y / full available monthly history), defaults the viewport to the latest ~110 readable candles so users can drag and zoom freely through history without switching periods, and adds viewport-only quick range presets (`3M`, `1Y`, `All`) while normalizing legacy saved `3M`/`1Y`/`5Y`/`MAX` preferences cleanly.
+- **Range Measurement & Trendline Drawing Tools (`shared/drawingUtils.ts`, `shared/types.ts`, `electron/storage.ts`, `src/components/StockChart.tsx`, `src/App.tsx`)**: Extended the chart toolbar with click/drag **Range Measure (区间统计)** displaying shaded bounds and a floating stats card (start/end time, bar count, adaptive-precision price change & %, high/low, amplitude %, total volume) and two-point **Trendline (趋势线)** with live cursor preview, click-to-select & delete, and single-item / clear-all management persisted alongside legacy `drawings.json` horizontal lines with full 10-locale translations.
+
 ## v1.4.3 (2026-12-09)
 
 ### Comprehensive Crypto Support

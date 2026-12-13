@@ -611,7 +611,7 @@ async function getEastmoneyQuote(
   };
 }
 
-function getYahooRangeAndInterval(timeframe: Timeframe): {
+export function getYahooRangeAndInterval(timeframe: Timeframe): {
   range: string;
   interval: string;
   isIntraday: boolean;
@@ -625,6 +625,12 @@ function getYahooRangeAndInterval(timeframe: Timeframe): {
       return { range: '5d', interval: '15m', isIntraday: true };
     case '1H':
       return { range: '1mo', interval: '60m', isIntraday: true };
+    case 'DAY':
+      return { range: '5y', interval: '1d', isIntraday: false };
+    case 'WEEK':
+      return { range: '10y', interval: '1wk', isIntraday: false };
+    case 'MONTH':
+      return { range: 'max', interval: '1mo', isIntraday: false };
     case '1M':
       return { range: '1mo', interval: '1d', isIntraday: false };
     case '3M':
@@ -826,6 +832,73 @@ function parseYahooResult(
   };
 }
 
+export function getEastmoneyKlineParams(timeframe: Timeframe): {
+  klt: string;
+  lmt: number;
+  isIntraday: boolean;
+} {
+  let klt = '101'; // daily
+  let lmt = 120;
+  let isIntraday = false;
+
+  switch (timeframe) {
+    case '15m':
+      klt = '15';
+      lmt = 180;
+      isIntraday = true;
+      break;
+    case '1H':
+      klt = '60';
+      lmt = 180;
+      isIntraday = true;
+      break;
+    case 'DAY':
+      klt = '101';
+      lmt = 1250;
+      break;
+    case 'WEEK':
+      klt = '102'; // weekly
+      lmt = 520;
+      break;
+    case 'MONTH':
+      klt = '103'; // monthly
+      lmt = 600;
+      break;
+    case '1M':
+      klt = '101';
+      lmt = 25;
+      break;
+    case '3M':
+      klt = '101';
+      lmt = 66;
+      break;
+    case '6M':
+      klt = '101';
+      lmt = 132;
+      break;
+    case 'YTD': {
+      klt = '101';
+      const now = new Date();
+      const start = new Date(now.getFullYear(), 0, 1);
+      lmt = Math.max(15, Math.ceil((now.getTime() - start.getTime()) / (86400 * 1000)));
+      break;
+    }
+    case '1Y':
+      klt = '101';
+      lmt = 252;
+      break;
+    case '5Y':
+      klt = '102'; // weekly
+      lmt = 265;
+      break;
+    case 'MAX':
+      klt = '103'; // monthly
+      lmt = 400;
+      break;
+  }
+  return { klt, lmt, isIntraday };
+}
+
 async function getEastmoneyChart(
   stock: StockIdentifier,
   timeframe: Timeframe
@@ -886,53 +959,7 @@ async function getEastmoneyChart(
   }
 
   // Historical K-line via HTTPS
-  let klt = '101'; // daily
-  let lmt = 120;
-  let isIntraday = false;
-
-  switch (timeframe) {
-    case '15m':
-      klt = '15';
-      lmt = 180;
-      isIntraday = true;
-      break;
-    case '1H':
-      klt = '60';
-      lmt = 180;
-      isIntraday = true;
-      break;
-    case '1M':
-      klt = '101';
-      lmt = 25;
-      break;
-    case '3M':
-      klt = '101';
-      lmt = 66;
-      break;
-    case '6M':
-      klt = '101';
-      lmt = 132;
-      break;
-    case 'YTD': {
-      klt = '101';
-      const now = new Date();
-      const start = new Date(now.getFullYear(), 0, 1);
-      lmt = Math.max(15, Math.ceil((now.getTime() - start.getTime()) / (86400 * 1000)));
-      break;
-    }
-    case '1Y':
-      klt = '101';
-      lmt = 252;
-      break;
-    case '5Y':
-      klt = '102'; // weekly
-      lmt = 265;
-      break;
-    case 'MAX':
-      klt = '103'; // monthly
-      lmt = 400;
-      break;
-  }
+  const { klt, lmt, isIntraday } = getEastmoneyKlineParams(timeframe);
 
   const [res, quote] = await Promise.all([
     fetchEastmoneyJson<any>(
@@ -1175,6 +1202,42 @@ async function getTencentBatchQuotes(
   return quotes;
 }
 
+export function getTencentKlineParams(timeframe: Timeframe): {
+  unit: 'day' | 'week' | 'month';
+  lmt: number;
+} {
+  let unit: 'day' | 'week' | 'month' = 'day';
+  let lmt = 120;
+  if (timeframe === '5D' || timeframe === '15m' || timeframe === '1H') {
+    unit = 'day';
+    lmt = 20;
+  } else if (timeframe === 'DAY') {
+    unit = 'day';
+    lmt = 1250;
+  } else if (timeframe === 'WEEK') {
+    unit = 'week';
+    lmt = 520;
+  } else if (timeframe === 'MONTH') {
+    unit = 'month';
+    lmt = 400;
+  } else if (timeframe === '1M') {
+    lmt = 25;
+  } else if (timeframe === '3M') {
+    lmt = 66;
+  } else if (timeframe === '6M') {
+    lmt = 132;
+  } else if (timeframe === 'YTD' || timeframe === '1Y') {
+    lmt = 252;
+  } else if (timeframe === '5Y') {
+    unit = 'week';
+    lmt = 265;
+  } else if (timeframe === 'MAX') {
+    unit = 'month';
+    lmt = 360;
+  }
+  return { unit, lmt };
+}
+
 async function getTencentChart(
   stock: StockIdentifier,
   timeframe: Timeframe
@@ -1186,26 +1249,7 @@ async function getTencentChart(
   if (timeframe === '1D') {
     url = `https://web.ifzq.gtimg.cn/appstock/app/minute/query?code=${encodeURIComponent(sym)}`;
   } else {
-    let unit = 'day';
-    let lmt = 120;
-    if (timeframe === '5D' || timeframe === '15m' || timeframe === '1H') {
-      unit = 'day';
-      lmt = 20;
-    } else if (timeframe === '1M') {
-      lmt = 25;
-    } else if (timeframe === '3M') {
-      lmt = 66;
-    } else if (timeframe === '6M') {
-      lmt = 132;
-    } else if (timeframe === 'YTD' || timeframe === '1Y') {
-      lmt = 252;
-    } else if (timeframe === '5Y') {
-      unit = 'week';
-      lmt = 265;
-    } else if (timeframe === 'MAX') {
-      unit = 'month';
-      lmt = 360;
-    }
+    const { unit, lmt } = getTencentKlineParams(timeframe);
     url = `https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=${encodeURIComponent(
       `${sym},${unit},,,${lmt},qfq`
     )}`;
