@@ -2,6 +2,7 @@ import type {
   CandlePoint,
   ChartPeriod,
   ChartViewportPreset,
+  IntradayDepth,
   Timeframe,
 } from './types';
 
@@ -24,6 +25,41 @@ export const SPLIT_PANE_PERIODS: ChartPeriod[] = [
 ];
 
 export const VIEWPORT_PRESETS: ChartViewportPreset[] = ['3M', '1Y', 'ALL'];
+
+export const INTRADAY_DEPTHS: IntradayDepth[] = ['standard', 'extended', 'max'];
+
+export function normalizeIntradayDepth(depth?: unknown): IntradayDepth {
+  return depth === 'extended' || depth === 'max' ? depth : 'standard';
+}
+
+export function isDepthScopedIntradayTimeframe(tf: Timeframe | string): boolean {
+  return tf === '15m' || tf === '1H';
+}
+
+export function isMultiDayIntradayTimeframe(tf: Timeframe | string): boolean {
+  return tf === '5D' || tf === '15m' || tf === '1H';
+}
+
+/**
+ * Formats time-scale tick marks for multi-day intraday charts (5D / 15m / 1H).
+ * Matches lightweight-charts TickMarkType enum values:
+ *   0 = Year, 1 = Month, 2 = DayOfMonth, 3 = Time, 4 = TimeWithSeconds
+ * Uses UTC getters because LuminaStock shifts candle timestamps to exchange local wall-clock (or UTC for crypto).
+ */
+export function formatMultiDayIntradayTickMark(
+  timeSec: number,
+  tickMarkType: number
+): string {
+  const d = new Date(timeSec * 1000);
+  const y = d.getUTCFullYear();
+  const mo = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  const hh = String(d.getUTCHours()).padStart(2, '0');
+  const mm = String(d.getUTCMinutes()).padStart(2, '0');
+  if (tickMarkType === 0) return `${y}/${mo}`;
+  if (tickMarkType === 1 || tickMarkType === 2) return `${mo}/${day}`;
+  return `${hh}:${mm}`;
+}
 
 export function isHistoricalKlinePeriod(tf: Timeframe | string): boolean {
   return tf === 'DAY' || tf === 'WEEK' || tf === 'MONTH';
@@ -69,6 +105,8 @@ export function computeInitialLogicalRange(
   if (timeframe === 'DAY') defaultBars = 110;
   else if (timeframe === 'WEEK') defaultBars = 104;
   else if (timeframe === 'MONTH') defaultBars = 84;
+  else if (timeframe === '15m') defaultBars = 140;
+  else if (timeframe === '1H') defaultBars = 120;
 
   if (defaultBars === null || candlesLength <= defaultBars) {
     return null;

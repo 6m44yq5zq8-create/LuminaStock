@@ -104,6 +104,7 @@ const FALLBACK_SETTINGS: AppSettings = {
   privacyMode: false,
   autoCheckUpdates: true,
   onboardingCompleted: true,
+  intradayDepth: 'standard',
 };
 
 const FALLBACK_STOCK: StockIdentifier = {
@@ -630,6 +631,9 @@ export const App: React.FC = () => {
     [t.alertHitTitle, showToast]
   );
 
+  const activeIntradayDepth =
+    timeframe === '15m' || timeframe === '1H' ? settings.intradayDepth ?? 'standard' : 'standard';
+
   const fetchSelectedChart = useCallback(
     async (silent = false, forceRefresh = false) => {
       const reqId = ++chartReqIdRef.current;
@@ -669,7 +673,7 @@ export const App: React.FC = () => {
         }
       }
     },
-    [selectedStock, timeframe, settings.dataSource, evaluateAlerts]
+    [selectedStock, timeframe, settings.dataSource, activeIntradayDepth, evaluateAlerts]
   );
 
   useEffect(() => {
@@ -709,7 +713,7 @@ export const App: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [settingsReady, compareStocks, timeframe, settings.dataSource]);
+  }, [settingsReady, compareStocks, timeframe, settings.dataSource, activeIntradayDepth]);
 
   const fetchNews = useCallback(async () => {
     setNewsLoading(true);
@@ -1599,6 +1603,7 @@ export const App: React.FC = () => {
             panes={splitPanes}
             activePaneIdx={activeSplitIdx}
             dataSource={settings.dataSource}
+            intradayDepth={settings.intradayDepth}
             refreshIntervalSec={settings.refreshIntervalSec}
             liveQuotes={watchlistQuotes}
             colorScheme={settings.colorScheme}
@@ -1732,6 +1737,7 @@ export const App: React.FC = () => {
                 resolvedMode={resolvedMode}
                 language={settings.language}
                 dataSource={settings.dataSource}
+                intradayDepth={settings.intradayDepth}
                 privacyMode={settings.privacyMode}
                 t={t}
                 isExpanded={isChartExpanded}

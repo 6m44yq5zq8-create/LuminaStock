@@ -84,6 +84,8 @@ export type ChartPeriod = '1D' | '5D' | '15m' | '1H' | 'DAY' | 'WEEK' | 'MONTH';
 
 export type ChartViewportPreset = '3M' | '1Y' | 'ALL';
 
+export type IntradayDepth = 'standard' | 'extended' | 'max';
+
 export type Timeframe =
   | ChartPeriod
   | '1M'
@@ -342,6 +344,7 @@ export interface AppSettings {
   historyCacheTtlHours?: number;
   historyCacheIntradayMin?: number;
   historyCacheMaxMb?: number;
+  intradayDepth?: IntradayDepth;
   // v1.2.3 Resizable left-sidebar / chart ratio (0..1 of workspace width)
   sidebarRatio?: number;
   splitPanes?: SplitPaneConfig[];

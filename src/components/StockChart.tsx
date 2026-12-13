@@ -16,6 +16,7 @@ import {
   type LogicalRange,
   type SeriesMarker,
   type SeriesType,
+  type TickMarkType,
   type Time,
   type UTCTimestamp,
 } from 'lightweight-charts';
@@ -56,6 +57,7 @@ import type {
   DataSourceMode,
   FavoriteStock,
   GlassTheme,
+  IntradayDepth,
   LanguageCode,
   OverlayIndicator,
   PriceAlert,
@@ -81,7 +83,9 @@ import {
   VIEWPORT_PRESETS,
   computeInitialLogicalRange,
   computeViewportLogicalRangeForPreset,
+  formatMultiDayIntradayTickMark,
   isHistoricalKlinePeriod,
+  isMultiDayIntradayTimeframe,
 } from '../../shared/timeframeUtils';
 import {
   formatAlertConditionSummary,
@@ -143,6 +147,7 @@ interface StockChartProps {
   resolvedMode: ResolvedAppearance;
   language: LanguageCode;
   dataSource: DataSourceMode;
+  intradayDepth?: IntradayDepth;
   privacyMode: boolean;
   t: FullTranslationDict;
   isExpanded: boolean;
@@ -203,6 +208,7 @@ export const StockChart: React.FC<StockChartProps> = ({
   resolvedMode,
   language,
   dataSource,
+  intradayDepth: _intradayDepth = 'standard',
   privacyMode,
   t,
   isExpanded,
@@ -574,6 +580,7 @@ export const StockChart: React.FC<StockChartProps> = ({
   const savedLogicalRangeRef = useRef<LogicalRange | null>(null);
   const lastContextSigRef = useRef('');
   const justCreatedRef = useRef(false);
+  const prevSeriesSpanRef = useRef<{ firstTime: number; length: number } | null>(null);
 
   const latestDataRef = useRef<{
     visibleCandles: CandlePoint[];
@@ -1102,6 +1109,13 @@ export const StockChart: React.FC<StockChartProps> = ({
         rightOffset: 6,
         barSpacing:
           snap.visibleCandles.length > 180 ? 5 : snap.visibleCandles.length > 80 ? 8 : 11,
+        tickMarkFormatter:
+          isIntraday && isMultiDayIntradayTimeframe(timeframe)
+            ? (time: Time, tickMarkType: TickMarkType) =>
+                typeof time === 'number'
+                  ? formatMultiDayIntradayTickMark(time, tickMarkType)
+                  : null
+            : undefined,
       },
       handleScale: {
         axisPressedMouseMove: true,
@@ -1457,6 +1471,10 @@ export const StockChart: React.FC<StockChartProps> = ({
         chart.timeScale().fitContent();
       }
     }
+    prevSeriesSpanRef.current = {
+      firstTime: snap.visibleCandles[0].time,
+      length: snap.visibleCandles.length,
+    };
     justCreatedRef.current = true;
     scheduleOverlaySyncRef.current();
 
@@ -1597,6 +1615,18 @@ export const StockChart: React.FC<StockChartProps> = ({
     const bundle = seriesBundleRef.current;
     if (!chart || !bundle || visibleCandles.length === 0) return;
 
+    const prevSpan = prevSeriesSpanRef.current;
+    const nextFirstTime = visibleCandles[0].time;
+    const historyDepthChanged =
+      !replayActive &&
+      Boolean(prevSpan) &&
+      prevSpan!.firstTime !== nextFirstTime &&
+      Math.abs(visibleCandles.length - prevSpan!.length) > 5;
+    prevSeriesSpanRef.current = {
+      firstTime: nextFirstTime,
+      length: visibleCandles.length,
+    };
+
     const prevRange = chart.timeScale().getVisibleLogicalRange();
     const wasAtRightEdge = replayActive && chart.timeScale().scrollPosition() >= 0;
 
@@ -1604,6 +1634,16 @@ export const StockChart: React.FC<StockChartProps> = ({
 
     if (wasAtRightEdge) {
       chart.timeScale().scrollToRealTime();
+    } else if (historyDepthChanged) {
+      const initRange = computeInitialLogicalRange(visibleCandles.length, timeframe);
+      if (initRange) {
+        const logicalRange = initRange as LogicalRange;
+        chart.timeScale().setVisibleLogicalRange(logicalRange);
+        savedLogicalRangeRef.current = logicalRange;
+      } else {
+        savedLogicalRangeRef.current = null;
+        chart.timeScale().fitContent();
+      }
     } else if (prevRange) {
       try {
         chart.timeScale().setVisibleLogicalRange(prevRange);

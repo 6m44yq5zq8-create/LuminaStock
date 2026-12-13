@@ -8,11 +8,13 @@ import {
 } from '../shared/cryptoUtils';
 import type {
   CandlePoint,
+  IntradayDepth,
   StockChartResponse,
   StockIdentifier,
   StockQuote,
   Timeframe,
 } from '../shared/types';
+import { normalizeIntradayDepth } from '../shared/timeframeUtils';
 
 const BINANCE_HOSTS = [
   'https://data-api.binance.vision',
@@ -74,20 +76,36 @@ function getDayOfYearUtc(now = new Date()): number {
   return Math.max(1, Math.floor((now.getTime() - start) / 86_400_000) + 1);
 }
 
-export function mapTimeframeToBinance(tf: Timeframe): {
+export function mapTimeframeToBinance(
+  tf: Timeframe,
+  intradayDepth: IntradayDepth = 'standard'
+): {
   interval: string;
   limit: number;
   isIntraday: boolean;
   targetBars?: number;
 } {
+  const depth = normalizeIntradayDepth(intradayDepth);
   switch (tf) {
     case '1D':
       return { interval: '5m', limit: 288, isIntraday: true };
     case '5D':
       return { interval: '30m', limit: 240, isIntraday: true };
     case '15m':
+      if (depth === 'max') {
+        return { interval: '15m', limit: 1000, isIntraday: true, targetBars: 2000 };
+      }
+      if (depth === 'extended') {
+        return { interval: '15m', limit: 1000, isIntraday: true };
+      }
       return { interval: '15m', limit: 288, isIntraday: true };
     case '1H':
+      if (depth === 'max') {
+        return { interval: '1h', limit: 1000, isIntraday: true };
+      }
+      if (depth === 'extended') {
+        return { interval: '1h', limit: 720, isIntraday: true };
+      }
       return { interval: '1h', limit: 336, isIntraday: true };
     case 'DAY':
       return { interval: '1d', limit: 1000, isIntraday: false, targetBars: 1825 };
@@ -112,20 +130,36 @@ export function mapTimeframeToBinance(tf: Timeframe): {
   }
 }
 
-export function mapTimeframeToOkx(tf: Timeframe): {
+export function mapTimeframeToOkx(
+  tf: Timeframe,
+  intradayDepth: IntradayDepth = 'standard'
+): {
   bar: string;
   limit: number;
   isIntraday: boolean;
   needsHistoryExtra?: number;
 } {
+  const depth = normalizeIntradayDepth(intradayDepth);
   switch (tf) {
     case '1D':
       return { bar: '5m', limit: 288, isIntraday: true };
     case '5D':
       return { bar: '30m', limit: 240, isIntraday: true };
     case '15m':
+      if (depth === 'max') {
+        return { bar: '15m', limit: 300, isIntraday: true, needsHistoryExtra: 1700 };
+      }
+      if (depth === 'extended') {
+        return { bar: '15m', limit: 300, isIntraday: true, needsHistoryExtra: 700 };
+      }
       return { bar: '15m', limit: 288, isIntraday: true };
     case '1H':
+      if (depth === 'max') {
+        return { bar: '1H', limit: 300, isIntraday: true, needsHistoryExtra: 700 };
+      }
+      if (depth === 'extended') {
+        return { bar: '1H', limit: 300, isIntraday: true, needsHistoryExtra: 420 };
+      }
       return { bar: '1H', limit: 300, isIntraday: true };
     case 'DAY':
       return { bar: '1Dutc', limit: 300, isIntraday: false, needsHistoryExtra: 800 };
@@ -437,17 +471,19 @@ export async function fetchBinanceBatchQuotes(
 
 export async function fetchBinanceChart(
   stock: StockIdentifier,
-  timeframe: Timeframe
+  timeframe: Timeframe,
+  intradayDepth: IntradayDepth = 'standard'
 ): Promise<StockChartResponse> {
   const sym = toBinanceSymbol(stock);
   if (!sym) throw new Error(`Binance does not support ${stock.symbol}`);
-  const spec = mapTimeframeToBinance(timeframe);
+  const spec = mapTimeframeToBinance(timeframe, intradayDepth);
+  const primaryLimit = Math.min(1000, Math.max(1, spec.limit));
 
   const [klineRes, tickerRes] = await Promise.allSettled([
     fetchBinanceJson<any[]>(
       `/api/v3/klines?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(
         spec.interval
-      )}&limit=${spec.limit}`,
+      )}&limit=${primaryLimit}`,
       6500
     ),
     fetchBinanceJson<any>(`/api/v3/ticker/24hr?symbol=${encodeURIComponent(sym)}`, 5000),
@@ -459,21 +495,23 @@ export async function fetchBinanceChart(
   let rawKlines: any[] = Array.isArray(klineRes.value) ? klineRes.value : [];
   if (
     spec.targetBars &&
-    spec.targetBars > spec.limit &&
-    rawKlines.length >= spec.limit - 5
+    spec.targetBars > primaryLimit &&
+    rawKlines.length >= primaryLimit - 5
   ) {
     const oldestOpenTimeMs = Number(rawKlines[0]?.[0]);
     if (Number.isFinite(oldestOpenTimeMs) && oldestOpenTimeMs > 0) {
       try {
         const extraLimit = Math.min(1000, spec.targetBars - rawKlines.length);
-        const olderRows = await fetchBinanceJson<any[]>(
-          `/api/v3/klines?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(
-            spec.interval
-          )}&endTime=${oldestOpenTimeMs - 1}&limit=${extraLimit}`,
-          5000
-        );
-        if (Array.isArray(olderRows) && olderRows.length > 0) {
-          rawKlines = [...olderRows, ...rawKlines];
+        if (extraLimit > 0) {
+          const olderRows = await fetchBinanceJson<any[]>(
+            `/api/v3/klines?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(
+              spec.interval
+            )}&endTime=${oldestOpenTimeMs - 1}&limit=${extraLimit}`,
+            5000
+          );
+          if (Array.isArray(olderRows) && olderRows.length > 0) {
+            rawKlines = [...olderRows, ...rawKlines];
+          }
         }
       } catch {
         // Retain primary 1000 bars if second historical page fails
@@ -570,17 +608,19 @@ export async function fetchOkxBatchQuotes(
 
 export async function fetchOkxChart(
   stock: StockIdentifier,
-  timeframe: Timeframe
+  timeframe: Timeframe,
+  intradayDepth: IntradayDepth = 'standard'
 ): Promise<StockChartResponse> {
   const instId = toOkxInstId(stock);
   if (!instId) throw new Error(`OKX does not support ${stock.symbol}`);
-  const spec = mapTimeframeToOkx(timeframe);
+  const spec = mapTimeframeToOkx(timeframe, intradayDepth);
+  const primaryLimit = Math.min(300, Math.max(1, spec.limit));
 
   const [candlesRes, tickerRes] = await Promise.allSettled([
     cryptoFetchJson<any>(
       `${OKX_HOST}/api/v5/market/candles?instId=${encodeURIComponent(
         instId
-      )}&bar=${encodeURIComponent(spec.bar)}&limit=${spec.limit}`,
+      )}&bar=${encodeURIComponent(spec.bar)}&limit=${primaryLimit}`,
       6500
     ),
     cryptoFetchJson<any>(
@@ -603,7 +643,7 @@ export async function fetchOkxChart(
     let pages = 0;
     let cursorTs = Number(rawRows[rawRows.length - 1]?.[0]);
 
-    while (remaining > 0 && pages < 8 && Number.isFinite(cursorTs) && cursorTs > 0) {
+    while (remaining > 0 && pages < 17 && Number.isFinite(cursorTs) && cursorTs > 0) {
       const batch = Math.min(100, remaining);
       try {
         const extraPayload = await cryptoFetchJson<any>(
