@@ -80,7 +80,6 @@ In v1.4.0:
 - Custom Stock API: add up to 3 of your own (Twelve Data, Finnhub, Alpha Vantage, Polygon.io, or a custom REST URL) under Settings → Custom Stock API. Keys are encrypted. If a plan only provides live quotes (such as Finnhub free), history is filled from built-in feeds.
 - Local history cache under `<dataDir>/market-cache/` with separate expiry times for daily/weekly/monthly and intraday data. `Ctrl + R` skips the cache.
 - Price alerts: trigger on target price or daily `%` change, fire once or repeat daily (quiet until the next day), and send desktop notifications when running in the tray.
-- Mentions spike (optional, off by default): under Settings → Mentions spike, add a key from the AssetFeed API. Once a day, watchlist US stocks and crypto are checked, and a desktop notification appears when the last full UTC day has at least 20 mentions and at least 2x the average of the 7 days before. Days without data count as unknown, not zero. The main window does not change. A manual `Check now` button is also available.
 
 ### Desktop features
 - First-launch guided tour (replay anytime from Preferences or `Ctrl + K`).
@@ -96,7 +95,6 @@ In v1.4.0:
 - No LuminaStock server. Quotes and headlines are fetched directly from your device (through Electron's `net.fetch`, so system proxies and VPNs apply). The main window and the mini-widget run with Chromium `sandbox: true` and `contextIsolation: true`.
 - API keys and broker tokens are encrypted with Electron `safeStorage` (Windows DPAPI, macOS Keychain, Linux keyring) and hidden in the UI. On Linux setups without a secret service, a `.luminastock-keystore` file with `0600` permissions is kept inside `userData` and is not copied when you move your data folder.
 - Remote custom API and AI endpoints must use `https://`. Plain `http://` is only accepted for `localhost`, `127.0.0.1` and `::1`.
-- The optional Mentions spike check is the one feature that talks to a fixed host (`api.assetfeed.com`, HTTPS only). It sends your own key and the ticker symbol, nothing else, at most once a day.
 - Broker connections are read-only. The app never stores trading passwords or places orders.
 - The updater downloads only from GitHub Releases over HTTPS and verifies the SHA-512 in `latest*.yml` before installing. Releases also include `SHA256SUMS.txt` for manual checks.
 
