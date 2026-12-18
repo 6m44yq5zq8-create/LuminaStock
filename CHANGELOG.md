@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Optional Mentions spike alert (`electron/mentionSpikeService.ts`, `electron/storage.ts`, `electron/main.ts`, `src/components/SettingsModal.tsx`, `src/i18n/mentionSpike.ts`)**: Off by default. When enabled with a key from the AssetFeed API, checks the watchlist (US stocks, crypto) at most once per UTC day, plus a manual `Check now`, and shows a desktop notification once per ticker per day when the last complete day has at least 20 mentions and at least 2x the average of the previous 7 days. Missing or null days are treated as unknown, never as 0. The key is sealed with the existing `safeStorage` helpers, requests are HTTPS only and carry only the ticker. Adds 10-locale strings and unit tests.
+
 ## v1.4.4 (2026-12-13)
 
 ### Independent K-Line Periods & Chart Drawing Tools
