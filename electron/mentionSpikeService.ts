@@ -6,7 +6,7 @@ import type {
   MentionSpikeHit,
   StockIdentifier,
 } from '../shared/types';
-import { isCryptoAsset, parseCryptoPair } from '../shared/cryptoUtils';
+import { CRYPTO_CATALOG_MAP, isCryptoAsset, parseCryptoPair } from '../shared/cryptoUtils';
 import { sanitizeSecretError } from './customApiService';
 import { logInfo, logWarn } from './logger';
 import {
@@ -27,16 +27,26 @@ import {
 export const MENTION_SPIKE_MIN_MENTIONS = 20;
 /** ...and at least this multiple of the average of the previous complete days. */
 export const MENTION_SPIKE_RATIO = 2;
-/** Number of complete days before the latest one that form the baseline. */
+/** The baseline is the known (not null) complete days before the latest one, nearest first, up to this many. */
 export const MENTION_SPIKE_BASELINE_DAYS = 7;
-/** Days without data (null) are skipped; with fewer known days than this the result is "unknown". */
-export const MENTION_SPIKE_MIN_BASELINE_POINTS = 4;
-/** History windows the API accepts (a subset of what it documents). */
-export const MENTION_SPIKE_ALLOWED_HISTORY_DAYS: readonly number[] = [7, 30, 90, 365];
-/** Preferred window: latest day + 7 baseline days fit with room to spare. */
+/** With fewer known baseline days than this the result is "unknown" (no alert, no error). */
+export const MENTION_SPIKE_MIN_BASELINE_POINTS = 2;
+/** History windows this module will ever put in a request (a subset of what the API accepts). */
+export const MENTION_SPIKE_ALLOWED_HISTORY_DAYS: readonly number[] = [3, 7, 30, 90, 365];
+/** Preferred window. */
 export const MENTION_SPIKE_HISTORY_DAYS = 30;
-/** Used once if the account refuses the preferred window; remembered afterwards. */
+/** Next window when the key's tier does not allow the longer one. */
 export const MENTION_SPIKE_FALLBACK_HISTORY_DAYS = 7;
+/** Shortest window, the last step of the chain. */
+export const MENTION_SPIKE_SHORTEST_HISTORY_DAYS = 3;
+/** Windows tried in this order when the API answers 403 tier_restricted. */
+export const MENTION_SPIKE_HISTORY_CHAIN: readonly number[] = [
+  MENTION_SPIKE_HISTORY_DAYS,
+  MENTION_SPIKE_FALLBACK_HISTORY_DAYS,
+  MENTION_SPIKE_SHORTEST_HISTORY_DAYS,
+];
+/** A shorter window that worked is remembered this long, so a change of tier is noticed. */
+export const MENTION_SPIKE_WINDOW_MEMORY_DAYS = 7;
 /** Upper bound of tickers checked (one request each) in one run; the first ones in watchlist order. */
 export const MENTION_SPIKE_MAX_TICKERS = 10;
 /** A run stops after this many failed requests in a row (network down, server errors). */
@@ -47,10 +57,8 @@ export const MENTION_SPIKE_NOTIFIED_RETENTION_DAYS = 14;
 export const MENTION_SPIKE_API_URL = 'https://api.assetfeed.com/api/v2/get_chart_data';
 
 /**
- * For crypto the API wants a coin slug, not a ticker. Keys are base tickers of this app's own
- * crypto catalog (shared/cryptoUtils.ts); a ticker without an entry is skipped as unknown.
- * BNB, XRP, TON, AVAX, NEAR, HBAR, WIF and BONK are left out on purpose: their slug differs
- * between data providers, so add them once the exact slug is confirmed.
+ * For crypto the API accepts a coin slug or the ticker. When a base ticker of this app's own
+ * crypto catalog (shared/cryptoUtils.ts) has a slug here, the slug is sent; otherwise the ticker is.
  */
 export const MENTION_SPIKE_CRYPTO_SLUGS: Readonly<Record<string, string>> = {
   BTC: 'bitcoin',
@@ -114,9 +122,10 @@ export interface MentionSpikeRunOptions {
 
 type SeriesOutcome =
   | { kind: 'ok'; series: MentionPoint[] }
-  | { kind: 'auth' }
-  | { kind: 'quota' }
-  | { kind: 'rejected' }
+  | { kind: 'auth' } // 401: the key is not accepted
+  | { kind: 'quota' } // 429
+  | { kind: 'tier' } // 403 tier_restricted: window longer than the key's tier allows
+  | { kind: 'rejected' } // other 4xx: this ticker cannot be read, nothing to report
   | { kind: 'failed' };
 
 // ---------------------------------------------------------------------------
@@ -133,16 +142,16 @@ export function addUtcDays(day: string, delta: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-/** Maps a watchlist entry to what the API expects (ticker or coin slug), or null if it is not covered. */
+/** Maps a watchlist entry to what is sent to the API (ticker or coin slug), or null if it is not covered. */
 export function resolveMentionTarget(stock: StockIdentifier): MentionTarget | null {
   if (isCryptoAsset(stock)) {
     const parsed = parseCryptoPair(stock.symbol || stock.yahooSymbol || '', { allowBareCatalog: true });
     if (!parsed) return null;
+    if (!CRYPTO_CATALOG_MAP.has(parsed.base)) return null; // not a coin this app knows
     const slug = Object.prototype.hasOwnProperty.call(MENTION_SPIKE_CRYPTO_SLUGS, parsed.base)
       ? MENTION_SPIKE_CRYPTO_SLUGS[parsed.base]
       : undefined;
-    if (!slug) return null; // no known slug: unknown, not an error
-    return { stockId: stock.id, symbol: parsed.base, identifier: slug, assetClass: 'crypto' };
+    return { stockId: stock.id, symbol: parsed.base, identifier: slug ?? parsed.base, assetClass: 'crypto' };
   }
   if (stock.market === 'US' && (!stock.assetType || stock.assetType === 'EQUITY')) {
     const symbol = (stock.symbol || '').trim().toUpperCase();
@@ -208,8 +217,9 @@ export function parseMentionSeries(payload: unknown): MentionPoint[] | null {
 }
 
 /**
- * Compares the last complete UTC day (yesterday) with the average of the 7 days before it.
- * A missing or null latest day, or too few known baseline days, is "unknown" and never an alert.
+ * Compares the last complete UTC day (yesterday) with the average of the known complete days before
+ * it (nearest first, up to 7). A missing or null latest day, or too few known baseline days, is
+ * "unknown" and never an alert. Null days are skipped, never counted as 0.
  */
 export function evaluateMentionSpike(series: MentionPoint[], nowMs: number): MentionSpikeEvaluation {
   const day = addUtcDays(utcDay(nowMs), -1);
@@ -220,8 +230,9 @@ export function evaluateMentionSpike(series: MentionPoint[], nowMs: number): Men
   if (typeof latest !== 'number') return { status: 'unknown', day };
 
   const baseline: number[] = [];
-  for (let i = 1; i <= MENTION_SPIKE_BASELINE_DAYS; i++) {
-    const value = byDate.get(addUtcDays(day, -i));
+  const earlier = [...byDate.entries()].filter(([date]) => date < day).sort((a, b) => (a[0] < b[0] ? 1 : -1));
+  for (const [, value] of earlier) {
+    if (baseline.length >= MENTION_SPIKE_BASELINE_DAYS) break;
     if (typeof value === 'number') baseline.push(value);
   }
   if (baseline.length < MENTION_SPIKE_MIN_BASELINE_POINTS) return { status: 'unknown', day };
@@ -248,6 +259,7 @@ export function saveMentionSpikeConfig(input: MentionSpikeConfigInput): MentionS
     next.maskedApiKey = '';
     next.hasApiKey = false;
     next.historyDays = undefined;
+    next.historyDaysAt = undefined;
   } else if (input.apiKey !== undefined && input.apiKey.trim() !== '') {
     const cleanKey = input.apiKey.trim();
     if (!API_KEY_RE.test(cleanKey)) {
@@ -258,6 +270,7 @@ export function saveMentionSpikeConfig(input: MentionSpikeConfigInput): MentionS
     next.maskedApiKey = maskSecretTail(cleanKey);
     next.hasApiKey = true;
     next.historyDays = undefined;
+    next.historyDaysAt = undefined;
   }
 
   logInfo('mentionSpike', `Saved mention spike settings (enabled=${next.enabled})`);
@@ -280,6 +293,27 @@ async function platformFetch(url: string, init: RequestInit): Promise<Response> 
   return fetch(url, init);
 }
 
+async function readErrorCode(res: Response): Promise<string> {
+  try {
+    const code = ((await res.json()) as { error?: { code?: unknown } } | null)?.error?.code;
+    return typeof code === 'string' ? code : '';
+  } catch {
+    return '';
+  }
+}
+
+/** The shorter window that was remembered, if it is still fresh. */
+function rememberedWindow(record: StoredMentionSpikeRecord, now: number): number | undefined {
+  const { historyDays, historyDaysAt } = record;
+  if (historyDays === undefined || historyDaysAt === undefined) return undefined;
+  if (historyDays === MENTION_SPIKE_HISTORY_DAYS || !MENTION_SPIKE_HISTORY_CHAIN.includes(historyDays)) {
+    return undefined;
+  }
+  const age = now - historyDaysAt;
+  if (age < 0 || age >= MENTION_SPIKE_WINDOW_MEMORY_DAYS * 24 * 60 * 60 * 1000) return undefined;
+  return historyDays;
+}
+
 async function requestSeries(target: MentionTarget, apiKey: string, days: number): Promise<SeriesOutcome> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), MENTION_SPIKE_REQUEST_TIMEOUT_MS);
@@ -289,7 +323,11 @@ async function requestSeries(target: MentionTarget, apiKey: string, days: number
       headers: { 'X-Api-Token': apiKey, Accept: 'application/json' },
       signal: controller.signal,
     });
-    if (res.status === 401 || res.status === 403) return { kind: 'auth' };
+    if (res.status === 401) return { kind: 'auth' };
+    if (res.status === 403) {
+      // A tier limit is not a bad key and must not stop the run.
+      return (await readErrorCode(res)) === 'tier_restricted' ? { kind: 'tier' } : { kind: 'rejected' };
+    }
     if (res.status === 429) return { kind: 'quota' };
     if (res.status === 400 || res.status === 404 || res.status === 422) return { kind: 'rejected' };
     if (!res.ok) return { kind: 'failed' };
@@ -336,12 +374,10 @@ export async function runMentionSpikeCheck(opts: MentionSpikeRunOptions): Promis
     // Count the attempt before the first request, so a crash cannot cause a second check today.
     writeMentionSpikeRecord(state);
 
-    // Only two windows are ever requested: the preferred one, or the fallback once it has been needed.
-    let days =
-      record.historyDays === MENTION_SPIKE_FALLBACK_HISTORY_DAYS
-        ? MENTION_SPIKE_FALLBACK_HISTORY_DAYS
-        : MENTION_SPIKE_HISTORY_DAYS;
-    let fallbackTried = false;
+    // Windows come from the chain 30, 7, 3 only: the preferred one, or a shorter one remembered for a week.
+    const remembered = rememberedWindow(record, now);
+    let days = remembered ?? MENTION_SPIKE_HISTORY_DAYS;
+    let workedDays: number | undefined;
     let consecutiveFailures = 0;
     let okCount = 0;
     let failedCount = 0;
@@ -351,15 +387,15 @@ export async function runMentionSpikeCheck(opts: MentionSpikeRunOptions): Promis
     for (const target of targets) {
       let outcome = await requestSeries(target, apiKey, days);
 
-      // The account may not allow the preferred window: try the short one once per run.
-      if (outcome.kind === 'rejected' && days > MENTION_SPIKE_FALLBACK_HISTORY_DAYS && !fallbackTried) {
-        fallbackTried = true;
-        const retry = await requestSeries(target, apiKey, MENTION_SPIKE_FALLBACK_HISTORY_DAYS);
-        if (retry.kind === 'ok') {
-          days = MENTION_SPIKE_FALLBACK_HISTORY_DAYS;
-          state.historyDays = days;
+      // The tier of this key may not allow the window: step down 30 -> 7 -> 3 and keep going.
+      while (outcome.kind === 'tier') {
+        const shorter = MENTION_SPIKE_HISTORY_CHAIN.find((d) => d < days);
+        if (shorter === undefined) {
+          outcome = { kind: 'rejected' };
+          break;
         }
-        outcome = retry;
+        days = shorter;
+        outcome = await requestSeries(target, apiKey, days);
       }
 
       if (outcome.kind === 'auth') {
@@ -379,6 +415,7 @@ export async function runMentionSpikeCheck(opts: MentionSpikeRunOptions): Promis
       if (outcome.kind === 'rejected') continue; // unsupported ticker: nothing to report
 
       okCount++;
+      workedDays = days;
       const evaluation = evaluateMentionSpike(outcome.series, now);
       if (evaluation.status === 'spike') {
         hits.push({
@@ -392,6 +429,15 @@ export async function runMentionSpikeCheck(opts: MentionSpikeRunOptions): Promis
     }
 
     if (status === 'ok' && okCount === 0 && failedCount > 0) status = 'error';
+
+    // Remember a shorter window that worked (for a week from when it was found); forget it once 30 works.
+    if (workedDays === MENTION_SPIKE_HISTORY_DAYS) {
+      state.historyDays = undefined;
+      state.historyDaysAt = undefined;
+    } else if (workedDays !== undefined && workedDays !== remembered) {
+      state.historyDays = workedDays;
+      state.historyDaysAt = now;
+    }
 
     // Once per ticker per data day.
     const notified: Record<string, string> = {};

@@ -953,6 +953,7 @@ export interface StoredMentionSpikeRecord {
   maskedApiKey: string;
   encryptedApiKeyBase64?: string;
   historyDays?: number;
+  historyDaysAt?: number;
   lastCheckDay?: string;
   lastCheckAt?: number;
   lastSpikeCount?: number;
@@ -997,6 +998,10 @@ export function readMentionSpikeRecord(): StoredMentionSpikeRecord {
     historyDays:
       typeof parsed.historyDays === 'number' && Number.isFinite(parsed.historyDays)
         ? parsed.historyDays
+        : undefined,
+    historyDaysAt:
+      typeof parsed.historyDaysAt === 'number' && Number.isFinite(parsed.historyDaysAt)
+        ? parsed.historyDaysAt
         : undefined,
     lastCheckDay:
       typeof parsed.lastCheckDay === 'string' && UTC_DAY_RE.test(parsed.lastCheckDay)

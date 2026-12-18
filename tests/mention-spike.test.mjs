@@ -70,6 +70,15 @@ function series({ latest, baseline, today, shift = 0 }) {
   return points;
 }
 
+/** What an N-day window returns: the last N days up to and including the latest complete day. */
+function inWindow(points, days) {
+  const first = spike.addUtcDays(LATEST_DAY, -(days - 1));
+  return points.filter((p) => p.date >= first);
+}
+
+const TIER = { status: 403, body: { success: false, error: { code: 'tier_restricted', message: 'window too long' } } };
+const DAY = 24 * 60 * 60 * 1000;
+
 /** Installs a fake network. `respond(target)` returns { status, series? }. */
 function installFetch(respond) {
   const calls = [];
@@ -221,7 +230,7 @@ test('mention spike: spike is detected, request is HTTPS and carries only the ti
   }
 });
 
-test('mention spike: crypto is sent as a coin slug, unmapped tickers send no request and are not an error', async () => {
+test('mention spike: crypto goes out as a slug when known, else as the ticker; unknown coins are skipped', async () => {
   resetState();
   enable();
   const net = installFetch(() => ({ series: series({ latest: 90, baseline: flat(10) }) }));
@@ -229,12 +238,20 @@ test('mention spike: crypto is sent as a coin slug, unmapped tickers send no req
     const BNB = cryptoUtils.buildCryptoIdentifier('BNB', 'USD'); // in the catalog, no slug in the map
     const NOT_IN_CATALOG = cryptoUtils.buildCryptoIdentifier('ZZZ', 'USD');
 
-    // Only unmapped tickers: nothing to check, no request, no error
-    const none = await spike.runMentionSpikeCheck({ trigger: 'manual', favorites: [BNB, NOT_IN_CATALOG], now: NOW });
+    // Only a coin the app does not know: nothing to check, no request, no error
+    const none = await spike.runMentionSpikeCheck({ trigger: 'manual', favorites: [NOT_IN_CATALOG], now: NOW });
     assert.equal(none.status, 'no-tickers');
     assert.equal(net.calls.length, 0);
 
-    // Mixed: only the mapped one goes out, as "bitcoin" (BTC-EUR resolves to the same slug: one request)
+    // A coin without a slug is still checked, by its ticker
+    const only = await spike.runMentionSpikeCheck({ trigger: 'manual', favorites: [BNB], now: NOW });
+    assert.equal(only.status, 'ok');
+    assert.equal(net.calls.length, 1);
+    assert.equal(net.calls[0].assetClass, 'crypto');
+    assert.equal(net.calls[0].identifier, 'BNB');
+
+    // Mixed: slug for BTC (BTC-EUR is the same coin: one request), ticker for BNB, ZZZ skipped
+    net.calls.length = 0;
     const BTC_EUR = cryptoUtils.buildCryptoIdentifier('BTC', 'EUR');
     const announced = [];
     const res = await spike.runMentionSpikeCheck({
@@ -244,14 +261,13 @@ test('mention spike: crypto is sent as a coin slug, unmapped tickers send no req
       onSpikes: (h) => announced.push(...h),
     });
     assert.equal(res.status, 'ok');
-    assert.equal(res.tickers, 1);
-    assert.equal(net.calls.length, 1);
-    assert.equal(net.calls[0].assetClass, 'crypto');
-    assert.equal(net.calls[0].identifier, 'bitcoin');
-    assert.equal(net.calls[0].url.includes('BTC'), false);
-    // The user still sees the ticker, not the slug
-    assert.equal(res.spikes[0].symbol, 'BTC');
-    assert.equal(announced[0].symbol, 'BTC');
+    assert.equal(res.tickers, 2);
+    assert.deepEqual(net.calls.map((c) => c.identifier), ['BNB', 'bitcoin']);
+    assert.equal(net.calls[1].url.includes('BTC'), false);
+    // The user still sees tickers, not slugs
+    assert.deepEqual(res.spikes.map((h) => h.symbol), ['BNB', 'BTC']);
+    // BNB was already announced by the previous run today, so only BTC is new
+    assert.deepEqual(announced.map((h) => h.symbol), ['BTC']);
   } finally {
     net.restore();
   }
@@ -272,6 +288,7 @@ test('mention spike: thresholds (>= 20 mentions and >= 2x the 7-day average) and
   assert.equal(spike.MENTION_SPIKE_MIN_MENTIONS, 20);
   assert.equal(spike.MENTION_SPIKE_RATIO, 2);
   assert.equal(spike.MENTION_SPIKE_BASELINE_DAYS, 7);
+  assert.equal(spike.MENTION_SPIKE_MIN_BASELINE_POINTS, 2);
 
   assert.equal(at(20, flat(10)).status, 'spike'); // both limits are inclusive
   assert.equal(at(19, flat(2)).status, 'none'); // big ratio, but below the minimum count
@@ -292,8 +309,17 @@ test('mention spike: null days are unknown, never zero; missing latest day is ne
   // Counting the nulls as 0 would give an average of ~17 and a false alert.
   assert.equal(at(50, [30, 30, 30, 30, null, null, null]).status, 'none');
   assert.equal(at(60, [30, 30, 30, 30, null, null, null]).status, 'spike');
-  // too few known baseline days -> unknown
-  assert.equal(at(500, [5, 5, 5, null, null, null, null]).status, 'unknown');
+  // fewer than 2 known baseline days -> unknown; 2 known days are enough
+  assert.equal(at(500, [null, null, null, null, null, null, 5]).status, 'unknown');
+  assert.equal(at(500, [null, null, null, null, null, null, null]).status, 'unknown');
+  assert.equal(at(500, [null, null, null, null, null, 5, 5]).status, 'spike');
+  assert.equal(at(30, [null, null, null, null, null, 20, 20]).status, 'none'); // 30 < 2 x 20
+  // the baseline is the known days before the latest one, nearest first, at most 7:
+  // null days are skipped (older known days fill in) and days beyond the 7th known day are ignored
+  const longSeries = (values) =>
+    values.map((value, i) => ({ date: spike.addUtcDays(LATEST_DAY, -(values.length - i)), value })).concat([{ date: LATEST_DAY, value: 60 }]);
+  assert.equal(spike.evaluateMentionSpike(longSeries([1000, 1000, 10, 10, 10, 10, 10, 10, 10]), NOW).status, 'spike');
+  assert.equal(spike.evaluateMentionSpike(longSeries([10, 10, 10, null, null, 10, 10, 10, 10]), NOW).average, 10);
   // today's partial value is ignored
   assert.equal(at(undefined, flat(5), { today: 999 }).status, 'unknown');
   // unusable values are parsed as null
@@ -372,10 +398,11 @@ test('mention spike: at most one automatic check per day, one alert per ticker p
   }
 });
 
-test('mention spike: at most 10 tickers per run, and only the 30-day and 7-day windows are ever requested', async () => {
+test('mention spike: at most 10 tickers per run, and only windows from the 30, 7, 3 chain are requested', async () => {
   assert.equal(spike.MENTION_SPIKE_MAX_TICKERS, 10);
   assert.equal(spike.MENTION_SPIKE_HISTORY_DAYS, 30);
   assert.equal(spike.MENTION_SPIKE_FALLBACK_HISTORY_DAYS, 7);
+  assert.equal(spike.MENTION_SPIKE_SHORTEST_HISTORY_DAYS, 3);
 
   resetState();
   enable();
@@ -390,14 +417,18 @@ test('mention spike: at most 10 tickers per run, and only the 30-day and 7-day w
     assert.deepEqual(net.calls.map((c) => c.identifier), twelve.slice(0, 10).map((s) => s.symbol));
     assert.deepEqual([...new Set(net.calls.map((c) => c.days))], [30]);
 
-    // A stored window other than the fallback (e.g. edited by hand) is ignored: still 30 days
+    // A stored window outside the chain (e.g. edited by hand) is ignored; 7 and 3 are used while fresh
     const file = JSON.parse(fs.readFileSync(stateFile(), 'utf-8'));
-    for (const odd of [365, 90, 14, 3]) {
-      fs.writeFileSync(stateFile(), JSON.stringify({ ...file, historyDays: odd, lastCheckDay: undefined }));
+    const tryStored = async (historyDays, historyDaysAt) => {
+      fs.writeFileSync(stateFile(), JSON.stringify({ ...file, historyDays, historyDaysAt, lastCheckDay: undefined }));
       net.calls.length = 0;
       await spike.runMentionSpikeCheck({ trigger: 'manual', favorites: [AAPL], now: NOW });
-      assert.deepEqual(net.calls.map((c) => c.days), [30], `stored window ${odd}`);
-    }
+      return net.calls.map((c) => c.days);
+    };
+    for (const odd of [365, 90, 14, 180]) assert.deepEqual(await tryStored(odd, NOW), [30], `stored ${odd}`);
+    assert.deepEqual(await tryStored(7, NOW - HOUR), [7]);
+    assert.deepEqual(await tryStored(3, NOW - HOUR), [3]);
+    assert.deepEqual(await tryStored(7, undefined), [30]); // no timestamp: forgotten
   } finally {
     net.restore();
   }
@@ -413,13 +444,15 @@ test('mention spike: HTTPS only, allowed history windows only', () => {
   assert.throws(() => spike.buildChartDataUrl(target, 30, 'http://api.assetfeed.com/api/v2/get_chart_data'), /https/i);
   assert.throws(() => spike.buildChartDataUrl(target, 30, 'http://127.0.0.1:8080/get_chart_data'), /https/i);
   assert.throws(() => spike.buildChartDataUrl(target, 14), /window/i);
-  assert.deepEqual([...spike.MENTION_SPIKE_ALLOWED_HISTORY_DAYS], [7, 30, 90, 365]);
+  assert.deepEqual([...spike.MENTION_SPIKE_ALLOWED_HISTORY_DAYS], [3, 7, 30, 90, 365]);
+  assert.deepEqual([...spike.MENTION_SPIKE_HISTORY_CHAIN], [30, 7, 3]);
+  assert.equal(spike.MENTION_SPIKE_WINDOW_MEMORY_DAYS, 7);
   for (const days of spike.MENTION_SPIKE_ALLOWED_HISTORY_DAYS) {
     assert.equal(new URL(spike.buildChartDataUrl(target, days)).searchParams.get('days'), String(days));
   }
 });
 
-test('mention spike: bad key, spent quota and network failures stop the run; 7-day window fallback is remembered', async () => {
+test('mention spike: bad key, spent quota and network failures stop the run', async () => {
   // Rejected key -> stop on the first request
   resetState();
   enable();
@@ -461,22 +494,158 @@ test('mention spike: bad key, spent quota and network failures stop the run; 7-d
     net.restore();
   }
 
-  // Account refuses the 30-day window: retry once with 7 days and remember it
+});
+
+test('mention spike: a key limited to 3 days gets 403 for 30 and 7, works for 3, and the window is remembered for a week', async () => {
   resetState();
   enable();
-  net = installFetch((call) =>
-    call.days === 30 ? { status: 422, body: { success: false } } : { series: series({ latest: 50, baseline: flat(10) }) }
+  const net = installFetch((call) =>
+    call.days > 3 ? TIER : { series: inWindow(series({ latest: 50, baseline: flat(10) }), call.days) }
   );
+  try {
+    const run = (now, favorites = [AAPL, BTC]) => spike.runMentionSpikeCheck({ trigger: 'auto', favorites, now });
+    const daysOf = () => net.calls.map((c) => c.days);
+
+    const first = await run(NOW);
+    assert.equal(first.status, 'ok'); // a tier limit is never reported as a bad key
+    assert.equal(first.spikes.length, 2); // the 3-day window still has the latest day and 2 baseline days
+    assert.deepEqual(daysOf(), [30, 7, 3, 3]); // steps down once, then the second ticker goes straight to 3
+    const stored = JSON.parse(fs.readFileSync(stateFile(), 'utf-8'));
+    assert.equal(stored.historyDays, 3);
+    assert.equal(stored.historyDaysAt, NOW);
+
+    net.calls.length = 0;
+    await run(NOW + DAY, [AAPL]);
+    assert.deepEqual(daysOf(), [3]);
+
+    net.calls.length = 0;
+    await run(NOW + 6 * DAY, [AAPL]);
+    assert.deepEqual(daysOf(), [3]); // still remembered after 6 days
+
+    // After 7 days the memory is dropped, so a tier change is noticed
+    net.calls.length = 0;
+    await run(NOW + 7 * DAY, [AAPL]);
+    assert.deepEqual(daysOf(), [30, 7, 3]);
+  } finally {
+    net.restore();
+  }
+
+  // A key that has 7 days: 30 refused, 7 works, and 7 is remembered
+  resetState();
+  enable();
+  const net7 = installFetch((call) =>
+    call.days > 7 ? TIER : { series: inWindow(series({ latest: 50, baseline: flat(10) }), call.days) }
+  );
+  try {
+    await spike.runMentionSpikeCheck({ trigger: 'auto', favorites: [AAPL], now: NOW });
+    assert.deepEqual(net7.calls.map((c) => c.days), [30, 7]);
+    assert.equal(JSON.parse(fs.readFileSync(stateFile(), 'utf-8')).historyDays, 7);
+  } finally {
+    net7.restore();
+  }
+
+  // Not even 3 days allowed: the ticker is skipped, the run does not fail or report a bad key
+  resetState();
+  enable();
+  const netNone = installFetch(() => TIER);
+  try {
+    const res = await spike.runMentionSpikeCheck({ trigger: 'auto', favorites: [AAPL, BTC], now: NOW });
+    assert.equal(res.status, 'ok');
+    assert.equal(res.spikes.length, 0);
+    assert.deepEqual(netNone.calls.map((c) => c.days), [30, 7, 3, 3]);
+  } finally {
+    netNone.restore();
+  }
+});
+
+test('mention spike: a key that works for 30 days stays on 30 and clears an expired shorter window', async () => {
+  resetState();
+  enable();
+  const net = installFetch((call) => ({ series: inWindow(series({ latest: 50, baseline: flat(10) }), call.days) }));
   try {
     const res = await spike.runMentionSpikeCheck({ trigger: 'auto', favorites: [AAPL, BTC], now: NOW });
     assert.equal(res.status, 'ok');
     assert.equal(res.spikes.length, 2);
-    assert.deepEqual(net.calls.map((c) => c.days), [30, 7, 7]); // one fallback retry only
-    assert.equal(JSON.parse(fs.readFileSync(stateFile(), 'utf-8')).historyDays, 7);
+    assert.deepEqual(net.calls.map((c) => c.days), [30, 30]);
+    assert.equal('historyDays' in JSON.parse(fs.readFileSync(stateFile(), 'utf-8')), false);
 
+    // A 7-day window remembered 8 days ago has expired: 30 is tried again, works, and the memory is cleared
+    const file = JSON.parse(fs.readFileSync(stateFile(), 'utf-8'));
+    fs.writeFileSync(stateFile(), JSON.stringify({ ...file, historyDays: 7, historyDaysAt: NOW - 8 * DAY, lastCheckDay: undefined }));
     net.calls.length = 0;
-    await spike.runMentionSpikeCheck({ trigger: 'auto', favorites: [AAPL], now: NOW + 24 * HOUR });
-    assert.deepEqual(net.calls.map((c) => c.days), [7]);
+    await spike.runMentionSpikeCheck({ trigger: 'manual', favorites: [AAPL], now: NOW });
+    assert.deepEqual(net.calls.map((c) => c.days), [30]);
+    const after = JSON.parse(fs.readFileSync(stateFile(), 'utf-8'));
+    assert.equal(after.historyDays, undefined);
+    assert.equal(after.historyDaysAt, undefined);
+  } finally {
+    net.restore();
+  }
+});
+
+test('mention spike: a 403 with another code is not a bad key and does not stop the run; only 401 does', async () => {
+  resetState();
+  enable();
+  const forbidden = { status: 403, body: { success: false, error: { code: 'forbidden' } } };
+  let net = installFetch((call) =>
+    call.identifier === 'AAPL' ? forbidden : { series: series({ latest: 50, baseline: flat(10) }) }
+  );
+  try {
+    const res = await spike.runMentionSpikeCheck({ trigger: 'auto', favorites: [AAPL, BTC], now: NOW });
+    assert.equal(res.status, 'ok');
+    assert.deepEqual(res.spikes.map((h) => h.symbol), ['BTC']);
+    assert.deepEqual(net.calls.map((c) => c.days), [30, 30]); // no window step-down for an unrelated 403
+  } finally {
+    net.restore();
+  }
+
+  // 403 without a readable body is treated the same way
+  resetState();
+  enable();
+  net = installFetch(() => ({ status: 403, body: null }));
+  try {
+    const res = await spike.runMentionSpikeCheck({ trigger: 'auto', favorites: [AAPL, BTC], now: NOW });
+    assert.notEqual(res.status, 'invalid-key');
+    assert.equal(net.calls.length, 2);
+  } finally {
+    net.restore();
+  }
+
+  // 401 is the bad-key answer and stops the run on the first request
+  resetState();
+  enable();
+  net = installFetch(() => ({ status: 401, body: { success: false, error: { code: 'invalid_token' } } }));
+  try {
+    const res = await spike.runMentionSpikeCheck({ trigger: 'auto', favorites: [AAPL, BTC, cryptoUtils.buildCryptoIdentifier('BNB', 'USD')], now: NOW });
+    assert.equal(res.status, 'invalid-key');
+    assert.equal(net.calls.length, 1);
+  } finally {
+    net.restore();
+  }
+});
+
+test('mention spike: one known baseline day gives unknown (no alert, no error); two are enough', async () => {
+  resetState();
+  enable();
+  const oneDay = [{ date: '2026-12-16', value: 5 }, { date: LATEST_DAY, value: 500 }];
+  const twoDays = [{ date: '2026-12-15', value: 5 }, ...oneDay];
+  let points = oneDay;
+  const net = installFetch(() => ({ series: points }));
+  try {
+    const announced = [];
+    const run = (trigger) =>
+      spike.runMentionSpikeCheck({ trigger, favorites: [AAPL], now: NOW, onSpikes: (h) => announced.push(...h) });
+
+    const unknown = await run('manual');
+    assert.equal(unknown.status, 'ok');
+    assert.equal(unknown.spikes.length, 0);
+    assert.equal(announced.length, 0);
+
+    points = twoDays;
+    const known = await run('manual');
+    assert.equal(known.status, 'ok');
+    assert.equal(known.spikes.length, 1);
+    assert.equal(announced.length, 1);
   } finally {
     net.restore();
   }
