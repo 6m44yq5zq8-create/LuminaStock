@@ -520,6 +520,46 @@ export interface AiTestResult {
   message: string;
 }
 
+export interface MentionSpikeConfigSummary {
+  enabled: boolean;
+  hasApiKey: boolean;
+  maskedApiKey: string;
+  lastCheckAt?: number;
+  lastSpikeCount?: number;
+}
+
+export interface MentionSpikeConfigInput {
+  enabled: boolean;
+  apiKey?: string;
+  clearApiKey?: boolean;
+}
+
+export interface MentionSpikeHit {
+  stockId: string;
+  symbol: string;
+  day: string;
+  mentions: number;
+  average: number;
+}
+
+export type MentionSpikeCheckStatus =
+  | 'ok'
+  | 'disabled'
+  | 'no-key'
+  | 'already-checked'
+  | 'no-tickers'
+  | 'invalid-key'
+  | 'quota'
+  | 'error';
+
+export interface MentionSpikeCheckResult {
+  status: MentionSpikeCheckStatus;
+  trigger: 'auto' | 'manual';
+  checkedAt: number;
+  tickers: number;
+  spikes: MentionSpikeHit[];
+}
+
 export interface AiFormulaGenResult {
   overlayFormula: string;
   entryFormula: string;
@@ -675,6 +715,11 @@ export interface ElectronStockAPI {
     snapshot: AiPortfolioDiagnosisInput,
     language: LanguageCode
   ) => Promise<AiDiagnosisResult>;
+
+  // Optional daily mention-spike alert (disabled by default)
+  getMentionSpikeConfig: () => Promise<MentionSpikeConfigSummary>;
+  saveMentionSpikeConfig: (input: MentionSpikeConfigInput) => Promise<MentionSpikeConfigSummary>;
+  checkMentionSpikeNow: () => Promise<MentionSpikeCheckResult>;
 
   getSettings: () => Promise<AppSettings>;
   saveSettings: (settings: AppSettings) => Promise<void>;

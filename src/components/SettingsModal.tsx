@@ -48,6 +48,8 @@ import {
   type HistoryCacheStats,
   type IntradayDepth,
   type LanguageCode,
+  type MentionSpikeCheckResult,
+  type MentionSpikeConfigSummary,
   type PortfolioCurrency,
   type ResolvedAppearance,
   type StorageLocationInfo,
@@ -203,6 +205,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [testingAi, setTestingAi] = useState(false);
   const [aiTestResult, setAiTestResult] = useState<AiTestResult | null>(null);
 
+  // Optional mention-spike alert state
+  const [mentionSummary, setMentionSummary] = useState<MentionSpikeConfigSummary | null>(null);
+  const [mentionEnabled, setMentionEnabled] = useState(false);
+  const [mentionKeyInput, setMentionKeyInput] = useState('');
+  const [showMentionKey, setShowMentionKey] = useState(false);
+  const [savingMention, setSavingMention] = useState(false);
+  const [checkingMention, setCheckingMention] = useState(false);
+  const [mentionNote, setMentionNote] = useState<{ ok: boolean; message: string } | null>(null);
+
   const editingProfile = editingProfileId
     ? (apiProfiles.find((p) => p.id === editingProfileId) ?? null)
     : null;
@@ -317,6 +328,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setAiTestResult(null);
     setAiKeyInput('');
     refreshTelemetry(true);
+    setMentionNote(null);
+    setMentionKeyInput('');
+    api
+      .getMentionSpikeConfig?.()
+      .then((cfg) => {
+        if (cfg) {
+          setMentionSummary(cfg);
+          setMentionEnabled(Boolean(cfg.enabled));
+        }
+      })
+      .catch(() => {});
     api
       .getAiConfig?.()
       .then((ai) => {
@@ -393,6 +415,63 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       });
     } finally {
       setTestingAi(false);
+    }
+  };
+
+  const describeMentionResult = (res: MentionSpikeCheckResult): { ok: boolean; message: string } => {
+    switch (res.status) {
+      case 'ok':
+        return { ok: true, message: `${t.mentionSpikeResultOk} · ${t.mentionSpikeSpikes}: ${res.spikes.length}` };
+      case 'already-checked':
+        return { ok: true, message: t.mentionSpikeResultOk };
+      case 'no-key':
+        return { ok: false, message: t.mentionSpikeResultNoKey };
+      case 'disabled':
+        return { ok: false, message: t.mentionSpikeResultDisabled };
+      case 'no-tickers':
+        return { ok: false, message: t.mentionSpikeResultNoTickers };
+      case 'invalid-key':
+        return { ok: false, message: t.mentionSpikeResultInvalidKey };
+      case 'quota':
+        return { ok: false, message: t.mentionSpikeResultQuota };
+      default:
+        return { ok: false, message: t.mentionSpikeResultError };
+    }
+  };
+
+  const handleSaveMention = async (clearKey = false) => {
+    if (!api.saveMentionSpikeConfig) return;
+    setSavingMention(true);
+    try {
+      const saved = await api.saveMentionSpikeConfig({
+        enabled: mentionEnabled,
+        apiKey: clearKey ? undefined : mentionKeyInput.trim() || undefined,
+        clearApiKey: clearKey,
+      });
+      setMentionSummary(saved);
+      setMentionKeyInput('');
+      setMentionNote(null);
+      onToast?.(t.mentionSpikeSavedToast);
+    } catch (err: any) {
+      setMentionNote({ ok: false, message: err?.message || t.mentionSpikeResultError });
+    } finally {
+      setSavingMention(false);
+    }
+  };
+
+  const handleCheckMention = async () => {
+    if (!api.checkMentionSpikeNow) return;
+    setCheckingMention(true);
+    setMentionNote(null);
+    try {
+      const res = await api.checkMentionSpikeNow();
+      setMentionNote(describeMentionResult(res));
+      const cfg = await api.getMentionSpikeConfig?.();
+      if (cfg) setMentionSummary(cfg);
+    } catch {
+      setMentionNote({ ok: false, message: t.mentionSpikeResultError });
+    } finally {
+      setCheckingMention(false);
     }
   };
 
@@ -1603,6 +1682,120 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             )}
             <span className="break-words">{aiTestResult.message}</span>
           </div>
+        )}
+      </section>
+
+      {/* Optional mention-spike alert (off by default; fields only while enabled) */}
+      <section className="rounded-[18px] p-4 glass-tile flex flex-col gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
+            <Activity className="w-3.5 h-3.5 text-[var(--accent)]" />
+            <span>{t.mentionSpikeSection}</span>
+            {mentionSummary?.hasApiKey && (
+              <span className="font-num text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/12 text-emerald-500">
+                {mentionSummary.maskedApiKey}
+              </span>
+            )}
+          </div>
+          <GlassPill size="xs" active={mentionEnabled} onClick={() => setMentionEnabled((v) => !v)}>
+            <Power className="w-3 h-3" />
+            <span>{t.mentionSpikeEnable}</span>
+          </GlassPill>
+        </div>
+
+        <p className="text-[11px] text-[var(--text-muted)] m-0">{t.mentionSpikeDesc}</p>
+
+        {(mentionEnabled || mentionSummary?.enabled) && (
+          <>
+            {mentionEnabled && (
+              <div className="flex flex-col gap-1">
+                <div className="flex items-center justify-between">
+                  <label className="text-[10.5px] font-medium text-[var(--text-secondary)]">
+                    {t.mentionSpikeApiKey}
+                  </label>
+                  {mentionSummary?.hasApiKey && (
+                    <button
+                      type="button"
+                      onClick={() => handleSaveMention(true)}
+                      className="text-[10.5px] text-red-500 hover:underline cursor-pointer"
+                    >
+                      {t.mentionSpikeClearKey}
+                    </button>
+                  )}
+                </div>
+                <div className="relative flex items-center">
+                  <input
+                    type={showMentionKey ? 'text' : 'password'}
+                    value={mentionKeyInput}
+                    onChange={(e) => setMentionKeyInput(e.target.value)}
+                    placeholder={
+                      mentionSummary?.hasApiKey
+                        ? mentionSummary.maskedApiKey
+                        : t.mentionSpikeApiKeyPlaceholder
+                    }
+                    className="w-full pl-3 pr-9 py-1.5 rounded-xl glass-tile bg-transparent outline-none text-xs font-num text-[var(--text-primary)] focus:border-[var(--accent-border)]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowMentionKey((v) => !v)}
+                    className="absolute right-2.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    {showMentionKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+                <div className="flex items-center gap-1.5 text-[10.5px] text-[var(--text-muted)]">
+                  <Shield className="w-3 h-3 shrink-0" />
+                  <span>{t.mentionSpikeKeyHint}</span>
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-[10.5px] text-[var(--text-muted)]">
+                {mentionSummary?.lastCheckAt
+                  ? `${t.mentionSpikeLastCheck}: ${new Date(mentionSummary.lastCheckAt).toLocaleString()} · ${t.mentionSpikeSpikes}: ${mentionSummary.lastSpikeCount ?? 0}`
+                  : t.mentionSpikeNeverChecked}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <GlassPill
+                  size="xs"
+                  disabled={checkingMention || !mentionSummary?.enabled || !mentionSummary?.hasApiKey}
+                  onClick={handleCheckMention}
+                  className="px-3 py-1"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${checkingMention ? 'animate-spin text-[var(--accent)]' : ''}`} />
+                  <span>{checkingMention ? t.mentionSpikeChecking : t.mentionSpikeCheckNow}</span>
+                </GlassPill>
+                <button
+                  type="button"
+                  disabled={savingMention}
+                  onClick={() => handleSaveMention(false)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer transition-all hover:brightness-110 active:scale-95 disabled:opacity-50"
+                  style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                >
+                  <Check className="w-3 h-3" />
+                  <span>{t.mentionSpikeSave}</span>
+                </button>
+              </div>
+            </div>
+
+            {mentionNote && (
+              <div
+                className={`flex items-center gap-2 px-3 py-2 rounded-xl text-[11px] animate-fade-scale border ${
+                  mentionNote.ok
+                    ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-500'
+                    : 'bg-red-500/10 border-red-500/25 text-red-500'
+                }`}
+              >
+                {mentionNote.ok ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span className="break-words">{mentionNote.message}</span>
+              </div>
+            )}
+          </>
         )}
       </section>
 

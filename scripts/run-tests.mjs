@@ -50,6 +50,7 @@ const electronEntries = [
   'electron/updaterService.ts',
   'electron/platformUtils.ts',
   'electron/aiService.ts',
+  'electron/mentionSpikeService.ts',
 ];
 
 try {
@@ -84,6 +85,7 @@ try {
       path.join(ROOT, 'tests', 'financial-math.test.mjs'),
       path.join(ROOT, 'tests', 'security-and-routing.test.mjs'),
       path.join(ROOT, 'tests', 'layout-metrics.test.mjs'),
+      path.join(ROOT, 'tests', 'mention-spike.test.mjs'),
     ],
     {
       stdio: 'inherit',

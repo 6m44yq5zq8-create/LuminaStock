@@ -12,6 +12,7 @@ import type {
   FavoriteStock,
   JournalEntry,
   LanguageCode,
+  MentionSpikeConfigInput,
   PriceAlert,
   ResolvedAppearance,
   StockIdentifier,
@@ -102,6 +103,11 @@ const stockAPI: ElectronStockAPI = {
     ipcRenderer.invoke('ai:diagnoseStock', snapshot, language),
   aiDiagnosePortfolio: (snapshot: AiPortfolioDiagnosisInput, language: LanguageCode) =>
     ipcRenderer.invoke('ai:diagnosePortfolio', snapshot, language),
+
+  getMentionSpikeConfig: () => ipcRenderer.invoke('mention:getConfig'),
+  saveMentionSpikeConfig: (input: MentionSpikeConfigInput) =>
+    ipcRenderer.invoke('mention:saveConfig', input),
+  checkMentionSpikeNow: () => ipcRenderer.invoke('mention:checkNow'),
 
   getSettings: () => ipcRenderer.invoke('store:getSettings'),
   saveSettings: (settings: AppSettings) => ipcRenderer.invoke('store:saveSettings', settings),

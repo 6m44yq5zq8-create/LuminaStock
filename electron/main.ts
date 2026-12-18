@@ -26,6 +26,8 @@ import type {
   FavoriteStock,
   JournalEntry,
   LanguageCode,
+  MentionSpikeConfigInput,
+  MentionSpikeHit,
   PriceAlert,
   ResolvedAppearance,
   StockIdentifier,
@@ -53,6 +55,11 @@ import {
   saveAiConfig,
   testAiConfig,
 } from './aiService';
+import {
+  getMentionSpikeConfig,
+  runMentionSpikeCheck,
+  saveMentionSpikeConfig,
+} from './mentionSpikeService';
 import {
   deleteBrokerConnection,
   listBrokerConnections,
@@ -128,6 +135,7 @@ let isQuitting = false;
 let hasShownTrayHint = false;
 let bgMonitorTimer: NodeJS.Timeout | null = null;
 let bgMonitorRunning = false;
+let mentionSpikeTimer: NodeJS.Timeout | null = null;
 let latestQuotesCache: Record<string, StockQuote> = {};
 let notifiedUpdateVersion: string | null = null;
 
@@ -155,6 +163,7 @@ function resolveIconPath(forTray = false): string | undefined {
 }
 
 function getTrayLabels(lang: LanguageCode) {
+  const fmt1 = (n: number) => (Math.round(n * 10) / 10).toString();
   const isMac = process.platform === 'darwin';
   const bossKey = isMac ? '⌥⇧S' : 'Alt+Shift+S';
   const widgetKey = isMac ? '⌥⇧M' : 'Alt+Shift+M';
@@ -168,6 +177,9 @@ function getTrayLabels(lang: LanguageCode) {
       silentTitle: 'LuminaStock 已最小化到系统托盘',
       silentBody: '后台将继续静默监控您的价格预警与悬浮小窗行情。',
       alertTitle: '价格预警触发',
+      mentionTitle: '提及量激增',
+      mentionBody: (symbol: string, mentions: number, average: number, day: string) =>
+        `${symbol}：${day}（UTC）${mentions} 次提及，前 7 日均值 ${fmt1(average)}`,
     };
   }
   if (lang === 'zh-TW') {
@@ -179,6 +191,9 @@ function getTrayLabels(lang: LanguageCode) {
       silentTitle: 'LuminaStock 已縮小至系統匣',
       silentBody: '背景將持續靜默監控您的價格警示與懸浮小窗行情。',
       alertTitle: '價格警示觸發',
+      mentionTitle: '提及量激增',
+      mentionBody: (symbol: string, mentions: number, average: number, day: string) =>
+        `${symbol}：${day}（UTC）${mentions} 次提及，前 7 日均值 ${fmt1(average)}`,
     };
   }
   if (lang === 'ja') {
@@ -190,6 +205,9 @@ function getTrayLabels(lang: LanguageCode) {
       silentTitle: 'バックグラウンドで実行中',
       silentBody: 'トレイに常駐し、価格アラートの監視を継続します。',
       alertTitle: '価格アラート到達',
+      mentionTitle: 'メンション急増',
+      mentionBody: (symbol: string, mentions: number, average: number, day: string) =>
+        `${symbol}: ${day}（UTC）に ${mentions} 件、直近7日平均 ${fmt1(average)}`,
     };
   }
   return {
@@ -200,6 +218,9 @@ function getTrayLabels(lang: LanguageCode) {
     silentTitle: 'LuminaStock is running in background',
     silentBody: 'Price alerts and mini-widget continue updating silently in the system tray.',
     alertTitle: 'Price Alert Triggered',
+    mentionTitle: 'Mentions spike',
+    mentionBody: (symbol: string, mentions: number, average: number, day: string) =>
+      `${symbol}: ${mentions} mentions on ${day} UTC (previous 7-day average ${fmt1(average)})`,
   };
 }
 
@@ -657,6 +678,26 @@ function restartBackgroundMonitor(settings: AppSettings): void {
   bgMonitorTimer = setInterval(() => {
     runBackgroundMonitorTick();
   }, intervalSec * 1000);
+}
+
+function notifyMentionSpikes(hits: MentionSpikeHit[]): void {
+  const labels = getTrayLabels(readSettings().language);
+  const favorites = readFavorites();
+  for (const hit of hits) {
+    const stock = favorites.find((f) => f.id === hit.stockId);
+    showDesktopNotification(
+      labels.mentionTitle,
+      labels.mentionBody(hit.symbol, hit.mentions, hit.average, hit.day),
+      stock
+    );
+  }
+}
+
+// Cheap hourly tick; runMentionSpikeCheck itself enforces "disabled by default" and one automatic check per UTC day.
+function runAutoMentionSpikeCheck(): void {
+  runMentionSpikeCheck({ trigger: 'auto', favorites: readFavorites(), onSpikes: notifyMentionSpikes }).catch(
+    () => {}
+  );
 }
 
 function showDesktopNotification(title: string, body: string, stockToOpen?: StockIdentifier): void {
@@ -1165,6 +1206,14 @@ function registerIpcHandlers(): void {
     async (_e, snapshot: AiPortfolioDiagnosisInput, language: LanguageCode) =>
       diagnosePortfolioRisk(snapshot, language)
   );
+  // Optional mention-spike alert IPC (disabled by default)
+  ipcMain.handle('mention:getConfig', async () => getMentionSpikeConfig());
+  ipcMain.handle('mention:saveConfig', async (_e, input: MentionSpikeConfigInput) =>
+    saveMentionSpikeConfig(input)
+  );
+  ipcMain.handle('mention:checkNow', async () =>
+    runMentionSpikeCheck({ trigger: 'manual', favorites: readFavorites(), onSpikes: notifyMentionSpikes })
+  );
   ipcMain.handle('diagnostics:getInfo', async () => getDiagnosticLogInfo());
   ipcMain.handle('diagnostics:openDir', async () => {
     const info = getDiagnosticLogInfo();
@@ -1237,6 +1286,7 @@ app.on('before-quit', () => {
   isQuitting = true;
   globalShortcut.unregisterAll();
   if (bgMonitorTimer) clearInterval(bgMonitorTimer);
+  if (mentionSpikeTimer) clearInterval(mentionSpikeTimer);
 });
 
 process.on('uncaughtException', (err) => {
@@ -1282,6 +1332,10 @@ app.whenReady().then(() => {
         .catch(() => {});
     }
   }, 8000);
+
+  // Mention-spike check: first look shortly after launch, then hourly; at most one automatic check per UTC day.
+  setTimeout(runAutoMentionSpikeCheck, 60000);
+  mentionSpikeTimer = setInterval(runAutoMentionSpikeCheck, 60 * 60 * 1000);
 
   app.on('activate', () => {
     showMainWindow();
