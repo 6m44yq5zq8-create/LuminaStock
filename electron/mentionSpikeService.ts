@@ -46,6 +46,38 @@ export const MENTION_SPIKE_REQUEST_TIMEOUT_MS = 15000;
 export const MENTION_SPIKE_NOTIFIED_RETENTION_DAYS = 14;
 export const MENTION_SPIKE_API_URL = 'https://api.assetfeed.com/api/v2/get_chart_data';
 
+/**
+ * For crypto the API wants a coin slug, not a ticker. Keys are base tickers of this app's own
+ * crypto catalog (shared/cryptoUtils.ts); a ticker without an entry is skipped as unknown.
+ * BNB, XRP, TON, AVAX, NEAR, HBAR, WIF and BONK are left out on purpose: their slug differs
+ * between data providers, so add them once the exact slug is confirmed.
+ */
+export const MENTION_SPIKE_CRYPTO_SLUGS: Readonly<Record<string, string>> = {
+  BTC: 'bitcoin',
+  ETH: 'ethereum',
+  SOL: 'solana',
+  DOGE: 'dogecoin',
+  ADA: 'cardano',
+  LINK: 'chainlink',
+  SHIB: 'shiba-inu',
+  PEPE: 'pepe',
+  SUI: 'sui',
+  DOT: 'polkadot',
+  LTC: 'litecoin',
+  BCH: 'bitcoin-cash',
+  UNI: 'uniswap',
+  AAVE: 'aave',
+  ARB: 'arbitrum',
+  OP: 'optimism',
+  APT: 'aptos',
+  ATOM: 'cosmos',
+  TRX: 'tron',
+  XLM: 'stellar',
+  FIL: 'filecoin',
+  USDT: 'tether',
+  USDC: 'usd-coin',
+};
+
 const UTC_DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const US_TICKER_RE = /^[A-Z][A-Z0-9]{0,4}(?:[.-][A-Z])?$/;
 const API_KEY_RE = /^[\x21-\x7E]{8,256}$/;
@@ -56,7 +88,9 @@ const API_KEY_RE = /^[\x21-\x7E]{8,256}$/;
 
 export interface MentionTarget {
   stockId: string;
-  /** Ticker exactly as sent to the API (the only thing that leaves the machine). */
+  /** Ticker as shown to the user. */
+  symbol: string;
+  /** Exactly what is sent to the API: the ticker for stocks, the coin slug for crypto. */
   identifier: string;
   assetClass: 'stock' | 'crypto';
 }
@@ -99,17 +133,21 @@ export function addUtcDays(day: string, delta: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-/** Maps a watchlist entry to the ticker the API expects, or null if it is not covered. */
+/** Maps a watchlist entry to what the API expects (ticker or coin slug), or null if it is not covered. */
 export function resolveMentionTarget(stock: StockIdentifier): MentionTarget | null {
   if (isCryptoAsset(stock)) {
     const parsed = parseCryptoPair(stock.symbol || stock.yahooSymbol || '', { allowBareCatalog: true });
     if (!parsed) return null;
-    return { stockId: stock.id, identifier: parsed.base, assetClass: 'crypto' };
+    const slug = Object.prototype.hasOwnProperty.call(MENTION_SPIKE_CRYPTO_SLUGS, parsed.base)
+      ? MENTION_SPIKE_CRYPTO_SLUGS[parsed.base]
+      : undefined;
+    if (!slug) return null; // no known slug: unknown, not an error
+    return { stockId: stock.id, symbol: parsed.base, identifier: slug, assetClass: 'crypto' };
   }
   if (stock.market === 'US' && (!stock.assetType || stock.assetType === 'EQUITY')) {
     const symbol = (stock.symbol || '').trim().toUpperCase();
     if (!US_TICKER_RE.test(symbol)) return null;
-    return { stockId: stock.id, identifier: symbol, assetClass: 'stock' };
+    return { stockId: stock.id, symbol, identifier: symbol, assetClass: 'stock' };
   }
   return null;
 }
@@ -344,7 +382,7 @@ export async function runMentionSpikeCheck(opts: MentionSpikeRunOptions): Promis
       if (evaluation.status === 'spike') {
         hits.push({
           stockId: target.stockId,
-          symbol: target.identifier,
+          symbol: target.symbol,
           day: evaluation.day,
           mentions: evaluation.mentions,
           average: evaluation.average,

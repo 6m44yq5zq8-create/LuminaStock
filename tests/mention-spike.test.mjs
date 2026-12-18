@@ -215,10 +215,55 @@ test('mention spike: spike is detected, request is HTTPS and carries only the ti
       assert.equal(call.days, spike.MENTION_SPIKE_HISTORY_DAYS);
     }
     const byId = Object.fromEntries(net.calls.map((c) => [c.identifier, c.assetClass]));
-    assert.deepEqual(byId, { AAPL: 'stock', BTC: 'crypto' });
+    assert.deepEqual(byId, { AAPL: 'stock', bitcoin: 'crypto' }); // crypto goes out as a coin slug
   } finally {
     net.restore();
   }
+});
+
+test('mention spike: crypto is sent as a coin slug, unmapped tickers send no request and are not an error', async () => {
+  resetState();
+  enable();
+  const net = installFetch(() => ({ series: series({ latest: 90, baseline: flat(10) }) }));
+  try {
+    const BNB = cryptoUtils.buildCryptoIdentifier('BNB', 'USD'); // in the catalog, no slug in the map
+    const NOT_IN_CATALOG = cryptoUtils.buildCryptoIdentifier('ZZZ', 'USD');
+
+    // Only unmapped tickers: nothing to check, no request, no error
+    const none = await spike.runMentionSpikeCheck({ trigger: 'manual', favorites: [BNB, NOT_IN_CATALOG], now: NOW });
+    assert.equal(none.status, 'no-tickers');
+    assert.equal(net.calls.length, 0);
+
+    // Mixed: only the mapped one goes out, as "bitcoin" (BTC-EUR resolves to the same slug: one request)
+    const BTC_EUR = cryptoUtils.buildCryptoIdentifier('BTC', 'EUR');
+    const announced = [];
+    const res = await spike.runMentionSpikeCheck({
+      trigger: 'manual',
+      favorites: [BNB, BTC, BTC_EUR, NOT_IN_CATALOG],
+      now: NOW,
+      onSpikes: (h) => announced.push(...h),
+    });
+    assert.equal(res.status, 'ok');
+    assert.equal(res.tickers, 1);
+    assert.equal(net.calls.length, 1);
+    assert.equal(net.calls[0].assetClass, 'crypto');
+    assert.equal(net.calls[0].identifier, 'bitcoin');
+    assert.equal(net.calls[0].url.includes('BTC'), false);
+    // The user still sees the ticker, not the slug
+    assert.equal(res.spikes[0].symbol, 'BTC');
+    assert.equal(announced[0].symbol, 'BTC');
+  } finally {
+    net.restore();
+  }
+
+  // The map stays tied to the app's own crypto catalog
+  const catalogBases = new Set(cryptoUtils.CRYPTO_CATALOG.map((c) => c.base));
+  for (const [ticker, slug] of Object.entries(spike.MENTION_SPIKE_CRYPTO_SLUGS)) {
+    assert.ok(catalogBases.has(ticker), `${ticker} is not in the crypto catalog`);
+    assert.match(slug, /^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+  }
+  assert.equal(spike.MENTION_SPIKE_CRYPTO_SLUGS.BTC, 'bitcoin');
+  assert.equal(spike.MENTION_SPIKE_CRYPTO_SLUGS.BNB, undefined);
 });
 
 test('mention spike: thresholds (>= 20 mentions and >= 2x the 7-day average) and no spike cases', () => {
