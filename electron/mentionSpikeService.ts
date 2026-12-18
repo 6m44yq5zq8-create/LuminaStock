@@ -37,8 +37,8 @@ export const MENTION_SPIKE_ALLOWED_HISTORY_DAYS: readonly number[] = [7, 30, 90,
 export const MENTION_SPIKE_HISTORY_DAYS = 30;
 /** Used once if the account refuses the preferred window; remembered afterwards. */
 export const MENTION_SPIKE_FALLBACK_HISTORY_DAYS = 7;
-/** Upper bound of requests in one run. */
-export const MENTION_SPIKE_MAX_TICKERS = 50;
+/** Upper bound of tickers checked (one request each) in one run; the first ones in watchlist order. */
+export const MENTION_SPIKE_MAX_TICKERS = 10;
 /** A run stops after this many failed requests in a row (network down, server errors). */
 export const MENTION_SPIKE_MAX_CONSECUTIVE_FAILURES = 3;
 export const MENTION_SPIKE_REQUEST_TIMEOUT_MS = 15000;
@@ -336,9 +336,10 @@ export async function runMentionSpikeCheck(opts: MentionSpikeRunOptions): Promis
     // Count the attempt before the first request, so a crash cannot cause a second check today.
     writeMentionSpikeRecord(state);
 
+    // Only two windows are ever requested: the preferred one, or the fallback once it has been needed.
     let days =
-      record.historyDays && MENTION_SPIKE_ALLOWED_HISTORY_DAYS.includes(record.historyDays)
-        ? record.historyDays
+      record.historyDays === MENTION_SPIKE_FALLBACK_HISTORY_DAYS
+        ? MENTION_SPIKE_FALLBACK_HISTORY_DAYS
         : MENTION_SPIKE_HISTORY_DAYS;
     let fallbackTried = false;
     let consecutiveFailures = 0;

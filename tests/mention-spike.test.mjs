@@ -372,6 +372,37 @@ test('mention spike: at most one automatic check per day, one alert per ticker p
   }
 });
 
+test('mention spike: at most 10 tickers per run, and only the 30-day and 7-day windows are ever requested', async () => {
+  assert.equal(spike.MENTION_SPIKE_MAX_TICKERS, 10);
+  assert.equal(spike.MENTION_SPIKE_HISTORY_DAYS, 30);
+  assert.equal(spike.MENTION_SPIKE_FALLBACK_HISTORY_DAYS, 7);
+
+  resetState();
+  enable();
+  const twelve = Array.from({ length: 12 }, (_, i) => ({ ...AAPL, id: `US:T${i}`, symbol: `T${i}`, yahooSymbol: `T${i}` }));
+  const net = installFetch(() => ({ series: series({ latest: 5, baseline: flat(5) }) }));
+  try {
+    const res = await spike.runMentionSpikeCheck({ trigger: 'auto', favorites: twelve, now: NOW });
+    assert.equal(res.status, 'ok');
+    assert.equal(res.tickers, 10);
+    assert.equal(net.calls.length, 10);
+    // the first ten in watchlist order
+    assert.deepEqual(net.calls.map((c) => c.identifier), twelve.slice(0, 10).map((s) => s.symbol));
+    assert.deepEqual([...new Set(net.calls.map((c) => c.days))], [30]);
+
+    // A stored window other than the fallback (e.g. edited by hand) is ignored: still 30 days
+    const file = JSON.parse(fs.readFileSync(stateFile(), 'utf-8'));
+    for (const odd of [365, 90, 14, 3]) {
+      fs.writeFileSync(stateFile(), JSON.stringify({ ...file, historyDays: odd, lastCheckDay: undefined }));
+      net.calls.length = 0;
+      await spike.runMentionSpikeCheck({ trigger: 'manual', favorites: [AAPL], now: NOW });
+      assert.deepEqual(net.calls.map((c) => c.days), [30], `stored window ${odd}`);
+    }
+  } finally {
+    net.restore();
+  }
+});
+
 test('mention spike: HTTPS only, allowed history windows only', () => {
   const target = { stockId: 'US:AAPL', identifier: 'AAPL', assetClass: 'stock' };
 
