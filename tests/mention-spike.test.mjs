@@ -298,13 +298,14 @@ test('mention spike: thresholds (>= 20 mentions and >= 2x the 7-day average) and
   assert.equal(at(0, flat(0)).status, 'none');
 });
 
-test('mention spike: null days are unknown, never zero; missing latest day is neither alert nor error', async () => {
+test('mention spike: null days are unknown, never zero; a missing newest day is neither alert nor error', async () => {
   const at = (latest, baseline, extra = {}) => spike.evaluateMentionSpike(series({ latest, baseline, ...extra }), NOW);
 
   // null latest day -> unknown
   assert.equal(at(null, flat(5)).status, 'unknown');
-  // latest day not delivered yet (e.g. delayed data) -> unknown
-  assert.equal(at(undefined, flat(5)).status, 'unknown');
+  // yesterday not delivered (delayed data): the newest earlier day is the latest day, here 5 vs a flat 5 -> none
+  assert.equal(at(undefined, flat(5)).status, 'none');
+  assert.equal(at(undefined, flat(5)).day, '2026-12-16');
   // null baseline days are skipped, not averaged in as 0: avg(30,30,30,30)=30, so 50 is not 2x.
   // Counting the nulls as 0 would give an average of ~17 and a false alert.
   assert.equal(at(50, [30, 30, 30, 30, null, null, null]).status, 'none');
@@ -320,8 +321,9 @@ test('mention spike: null days are unknown, never zero; missing latest day is ne
     values.map((value, i) => ({ date: spike.addUtcDays(LATEST_DAY, -(values.length - i)), value })).concat([{ date: LATEST_DAY, value: 60 }]);
   assert.equal(spike.evaluateMentionSpike(longSeries([1000, 1000, 10, 10, 10, 10, 10, 10, 10]), NOW).status, 'spike');
   assert.equal(spike.evaluateMentionSpike(longSeries([10, 10, 10, null, null, 10, 10, 10, 10]), NOW).average, 10);
-  // today's partial value is ignored
-  assert.equal(at(undefined, flat(5), { today: 999 }).status, 'unknown');
+  // today's partial value is ignored, even a huge one
+  assert.equal(at(undefined, flat(5), { today: 999 }).status, 'none');
+  assert.equal(at(undefined, flat(5), { today: 999 }).day, '2026-12-16');
   // unusable values are parsed as null
   const parsed = spike.parseMentionSeries({
     success: true,
@@ -334,7 +336,7 @@ test('mention spike: null days are unknown, never zero; missing latest day is ne
   assert.equal(spike.parseMentionSeries({ success: false }), null);
   assert.equal(spike.parseMentionSeries({ success: true, data: { kind: 'index', series: [] } }), null);
 
-  // Through the runner: a missing latest day gives status ok, no spikes, nothing announced
+  // Through the runner: a series without a spike on its newest day gives status ok, no spikes, nothing announced
   resetState();
   enable();
   const net = installFetch(() => ({ series: series({ latest: undefined, baseline: flat(10) }) }));
@@ -646,6 +648,156 @@ test('mention spike: one known baseline day gives unknown (no alert, no error); 
     assert.equal(known.status, 'ok');
     assert.equal(known.spikes.length, 1);
     assert.equal(announced.length, 1);
+  } finally {
+    net.restore();
+  }
+});
+
+test('mention spike: latest day is the newest point before today, so a delayed key (newest point two days ago) is detected', async () => {
+  // Key with a 24-hour delay: the series ends two days ago (2026-12-16 at NOW = 2026-12-18)
+  const points = BASELINE_DAYS.slice(0, 6).map((date) => ({ date, value: 10 })).concat([{ date: '2026-12-16', value: 80 }]);
+
+  const direct = spike.evaluateMentionSpike(points, NOW);
+  assert.equal(direct.status, 'spike');
+  assert.equal(direct.day, '2026-12-16');
+  assert.equal(direct.mentions, 80);
+  assert.equal(direct.average, 10);
+
+  // Through the runner: the hit and the notification carry the date of that latest day, not "yesterday"
+  resetState();
+  enable();
+  const net = installFetch(() => ({ series: points }));
+  try {
+    const announced = [];
+    const res = await spike.runMentionSpikeCheck({
+      trigger: 'auto',
+      favorites: [AAPL],
+      now: NOW,
+      onSpikes: (h) => announced.push(...h),
+    });
+    assert.equal(res.status, 'ok');
+    assert.equal(res.spikes.length, 1);
+    assert.equal(res.spikes[0].day, '2026-12-16');
+    assert.equal(announced.length, 1);
+    assert.equal(announced[0].day, '2026-12-16');
+    assert.equal(announced[0].mentions, 80);
+  } finally {
+    net.restore();
+  }
+});
+
+test('mention spike: points dated today or later are ignored; yesterday is used when it is the newest earlier point', async () => {
+  // Key without delay: the last point is today, a partial day
+  const noDelay = (yesterday, partialToday) =>
+    series({ latest: yesterday, baseline: flat(10), today: partialToday }).concat([{ date: '2026-12-19', value: 5000 }]);
+
+  // A huge partial today does not turn an ordinary yesterday into a spike
+  const ordinary = spike.evaluateMentionSpike(noDelay(12, 5000), NOW);
+  assert.equal(ordinary.status, 'none');
+  assert.equal(ordinary.day, LATEST_DAY);
+
+  // A tiny partial today does not hide a real spike yesterday
+  const real = spike.evaluateMentionSpike(noDelay(60, 1), NOW);
+  assert.equal(real.status, 'spike');
+  assert.equal(real.day, LATEST_DAY);
+  assert.equal(real.mentions, 60);
+  assert.equal(real.average, 10);
+
+  // A series that only has today (and later) has no eligible point
+  const onlyToday = spike.evaluateMentionSpike([{ date: '2026-12-18', value: 500 }, { date: '2026-12-19', value: 500 }], NOW);
+  assert.equal(onlyToday.status, 'unknown');
+  assert.equal(onlyToday.day, null);
+  assert.equal(spike.evaluateMentionSpike([], NOW).status, 'unknown');
+
+  // The partial today point is not part of the baseline either: a spike yesterday is judged against older days
+  const base = spike.evaluateMentionSpike(noDelay(60, 900), NOW);
+  assert.equal(base.average, 10);
+
+  resetState();
+  enable();
+  const net = installFetch(() => ({ series: noDelay(60, 1) }));
+  try {
+    const announced = [];
+    const res = await spike.runMentionSpikeCheck({
+      trigger: 'auto',
+      favorites: [AAPL],
+      now: NOW,
+      onSpikes: (h) => announced.push(...h),
+    });
+    assert.equal(res.spikes.length, 1);
+    assert.equal(announced[0].day, LATEST_DAY);
+  } finally {
+    net.restore();
+  }
+});
+
+test('mention spike: a newest eligible point more than 3 days old is unknown (no alert, no error); 3 days is still fine', async () => {
+  assert.equal(spike.MENTION_SPIKE_MAX_AGE_DAYS, 3);
+  const spiky = (shift) => series({ latest: 80, baseline: flat(10), shift });
+
+  // shift -1: newest point 2026-12-16, 2 days old; shift -2: 2026-12-15, 3 days old -> still evaluated
+  assert.equal(spike.evaluateMentionSpike(spiky(-1), NOW).status, 'spike');
+  const threeDays = spike.evaluateMentionSpike(spiky(-2), NOW);
+  assert.equal(threeDays.status, 'spike');
+  assert.equal(threeDays.day, '2026-12-15');
+  // shift -3: newest point 2026-12-14, 4 days old -> unknown, but the date of that point is reported
+  const fourDays = spike.evaluateMentionSpike(spiky(-3), NOW);
+  assert.equal(fourDays.status, 'unknown');
+  assert.equal(fourDays.day, '2026-12-14');
+  assert.equal(spike.evaluateMentionSpike(spiky(-10), NOW).status, 'unknown');
+
+  resetState();
+  enable();
+  const net = installFetch(() => ({ series: spiky(-3) }));
+  try {
+    const announced = [];
+    const res = await spike.runMentionSpikeCheck({
+      trigger: 'auto',
+      favorites: [AAPL],
+      now: NOW,
+      onSpikes: (h) => announced.push(...h),
+    });
+    assert.equal(res.status, 'ok'); // not an error
+    assert.equal(res.spikes.length, 0);
+    assert.equal(announced.length, 0);
+  } finally {
+    net.restore();
+  }
+});
+
+test('mention spike: the same latest day is never announced twice, a new latest day is', async () => {
+  resetState();
+  enable();
+  // A delayed key: the newest point is always two days before the day of the check
+  let shift = -1;
+  const net = installFetch(() => ({ series: series({ latest: 80, baseline: flat(10), shift }) }));
+  try {
+    const announced = [];
+    const run = (trigger, now) =>
+      spike.runMentionSpikeCheck({ trigger, favorites: [AAPL], now, onSpikes: (h) => announced.push(...h) });
+
+    const first = await run('auto', NOW);
+    assert.equal(first.spikes.length, 1);
+    assert.equal(announced.length, 1);
+    assert.equal(announced[0].day, '2026-12-16');
+
+    // Next UTC day, the API has not moved on: the newest point is still 2026-12-16 -> reported, not announced again
+    const stale = await run('auto', NOW + 24 * HOUR);
+    assert.equal(stale.status, 'ok');
+    assert.equal(stale.spikes.length, 1);
+    assert.equal(announced.length, 1);
+
+    // Manual checks on the same data stay quiet too
+    await run('manual', NOW + 25 * HOUR);
+    assert.equal(announced.length, 1);
+
+    // The API moves on: a new latest day is announced once
+    shift = 0;
+    await run('auto', NOW + 48 * HOUR);
+    assert.equal(announced.length, 2);
+    assert.equal(announced[1].day, '2026-12-17');
+    await run('manual', NOW + 49 * HOUR);
+    assert.equal(announced.length, 2);
   } finally {
     net.restore();
   }

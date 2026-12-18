@@ -23,10 +23,12 @@ import {
 // Tunables
 // ---------------------------------------------------------------------------
 
-/** A spike needs at least this many mentions on the last complete UTC day... */
+/** A spike needs at least this many mentions on the latest complete UTC day... */
 export const MENTION_SPIKE_MIN_MENTIONS = 20;
 /** ...and at least this multiple of the average of the previous complete days. */
 export const MENTION_SPIKE_RATIO = 2;
+/** The latest day is the newest point dated before today (UTC). If it is older than this many days, the result is unknown. */
+export const MENTION_SPIKE_MAX_AGE_DAYS = 3;
 /** The baseline is the known (not null) complete days before the latest one, nearest first, up to this many. */
 export const MENTION_SPIKE_BASELINE_DAYS = 7;
 /** With fewer known baseline days than this the result is "unknown" (no alert, no error). */
@@ -110,7 +112,7 @@ export interface MentionPoint {
 
 export type MentionSpikeEvaluation =
   | { status: 'spike' | 'none'; day: string; mentions: number; average: number }
-  | { status: 'unknown'; day: string };
+  | { status: 'unknown'; day: string | null };
 
 export interface MentionSpikeRunOptions {
   trigger: 'auto' | 'manual';
@@ -217,14 +219,27 @@ export function parseMentionSeries(payload: unknown): MentionPoint[] | null {
 }
 
 /**
- * Compares the last complete UTC day (yesterday) with the average of the known complete days before
- * it (nearest first, up to 7). A missing or null latest day, or too few known baseline days, is
- * "unknown" and never an alert. Null days are skipped, never counted as 0.
+ * The latest day is the newest point dated before today (UTC): yesterday for most keys, two days ago
+ * for a key whose data is delayed by 24 hours. Points dated today or later are partial and ignored.
+ * It is compared with the average of the known days before it (nearest first, up to 7). A newest
+ * point older than MENTION_SPIKE_MAX_AGE_DAYS, a null latest value, or too few known baseline days
+ * is "unknown" and never an alert. Null days are skipped, never counted as 0.
  */
 export function evaluateMentionSpike(series: MentionPoint[], nowMs: number): MentionSpikeEvaluation {
-  const day = addUtcDays(utcDay(nowMs), -1);
+  const today = utcDay(nowMs);
   const byDate = new Map<string, number | null>();
-  for (const point of series) byDate.set(point.date, point.value);
+  for (const point of series) {
+    if (point.date < today) byDate.set(point.date, point.value);
+  }
+
+  let day: string | null = null;
+  for (const date of byDate.keys()) {
+    if (day === null || date > day) day = date;
+  }
+  if (day === null) return { status: 'unknown', day };
+
+  const ageDays = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${day}T00:00:00Z`)) / 86400000);
+  if (ageDays > MENTION_SPIKE_MAX_AGE_DAYS) return { status: 'unknown', day };
 
   const latest = byDate.get(day);
   if (typeof latest !== 'number') return { status: 'unknown', day };
@@ -439,13 +454,13 @@ export async function runMentionSpikeCheck(opts: MentionSpikeRunOptions): Promis
       state.historyDaysAt = now;
     }
 
-    // Once per ticker per data day.
+    // Once per ticker per latest data day: a day that was already announced (or an older one) is never announced again.
     const notified: Record<string, string> = {};
     const oldestKept = addUtcDays(today, -MENTION_SPIKE_NOTIFIED_RETENTION_DAYS);
     for (const [key, day] of Object.entries(record.notified ?? {})) {
       if (day >= oldestKept) notified[key] = day;
     }
-    const fresh = hits.filter((hit) => notified[hit.stockId] !== hit.day);
+    const fresh = hits.filter((hit) => !(notified[hit.stockId] >= hit.day));
     for (const hit of fresh) notified[hit.stockId] = hit.day;
 
     state.notified = notified;

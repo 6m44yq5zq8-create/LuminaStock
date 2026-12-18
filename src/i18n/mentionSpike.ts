@@ -28,7 +28,7 @@ export const MENTION_SPIKE_TRANSLATIONS: Record<LanguageCode, MentionSpikeTransl
   en: {
     mentionSpikeSection: 'Mentions spike',
     mentionSpikeDesc:
-      'Optional, off by default. Once a day, compares yesterday’s mentions of your watchlist tickers (US stocks, crypto) with the previous 7 days.',
+      'Optional, off by default. Once a day, compares the latest complete day’s mentions of your watchlist tickers (US stocks, crypto) with the 7 days before it.',
     mentionSpikeEnable: 'Enable',
     mentionSpikeApiKey: 'API key',
     mentionSpikeApiKeyPlaceholder: 'Key from the AssetFeed API',
@@ -52,7 +52,7 @@ export const MENTION_SPIKE_TRANSLATIONS: Record<LanguageCode, MentionSpikeTransl
   'zh-CN': {
     mentionSpikeSection: '提及量激增',
     mentionSpikeDesc:
-      '可选功能，默认关闭。每天一次，将自选股（美股、加密货币）昨日的提及量与前 7 天对比。',
+      '可选功能，默认关闭。每天一次，将自选股（美股、加密货币）最近一个完整日的提及量与此前 7 天对比。',
     mentionSpikeEnable: '启用',
     mentionSpikeApiKey: 'API Key',
     mentionSpikeApiKeyPlaceholder: '来自 AssetFeed API 的 Key',
@@ -76,7 +76,7 @@ export const MENTION_SPIKE_TRANSLATIONS: Record<LanguageCode, MentionSpikeTransl
   'zh-TW': {
     mentionSpikeSection: '提及量激增',
     mentionSpikeDesc:
-      '選用功能，預設關閉。每天一次，將自選股（美股、加密貨幣）昨日的提及量與前 7 天比較。',
+      '選用功能，預設關閉。每天一次，將自選股（美股、加密貨幣）最近一個完整日的提及量與先前 7 天比較。',
     mentionSpikeEnable: '啟用',
     mentionSpikeApiKey: 'API Key',
     mentionSpikeApiKeyPlaceholder: '來自 AssetFeed API 的 Key',
@@ -100,7 +100,7 @@ export const MENTION_SPIKE_TRANSLATIONS: Record<LanguageCode, MentionSpikeTransl
   ja: {
     mentionSpikeSection: 'メンション急増',
     mentionSpikeDesc:
-      '任意機能（初期設定はオフ）。ウォッチリストの銘柄（米国株・暗号資産）について、前日のメンション数を直近7日と1日1回比較します。',
+      '任意機能（初期設定はオフ）。ウォッチリストの銘柄（米国株・暗号資産）について、直近の確定日のメンション数をその前の7日と1日1回比較します。',
     mentionSpikeEnable: '有効にする',
     mentionSpikeApiKey: 'API キー',
     mentionSpikeApiKeyPlaceholder: 'AssetFeed API のキー',
@@ -124,7 +124,7 @@ export const MENTION_SPIKE_TRANSLATIONS: Record<LanguageCode, MentionSpikeTransl
   ko: {
     mentionSpikeSection: '언급량 급증',
     mentionSpikeDesc:
-      '선택 기능이며 기본값은 꺼짐입니다. 하루에 한 번, 관심 종목(미국 주식, 암호화폐)의 전날 언급량을 직전 7일과 비교합니다.',
+      '선택 기능이며 기본값은 꺼짐입니다. 하루에 한 번, 관심 종목(미국 주식, 암호화폐)의 가장 최근 마감일 언급량을 그 이전 7일과 비교합니다.',
     mentionSpikeEnable: '사용',
     mentionSpikeApiKey: 'API 키',
     mentionSpikeApiKeyPlaceholder: 'AssetFeed API 키',
@@ -148,7 +148,7 @@ export const MENTION_SPIKE_TRANSLATIONS: Record<LanguageCode, MentionSpikeTransl
   de: {
     mentionSpikeSection: 'Erwähnungs-Spitze',
     mentionSpikeDesc:
-      'Optional, standardmäßig aus. Einmal täglich werden die gestrigen Erwähnungen Ihrer Watchlist-Ticker (US-Aktien, Krypto) mit den vorherigen 7 Tagen verglichen.',
+      'Optional, standardmäßig aus. Einmal täglich werden die Erwähnungen des letzten vollständigen Tages Ihrer Watchlist-Ticker (US-Aktien, Krypto) mit den 7 Tagen davor verglichen.',
     mentionSpikeEnable: 'Aktivieren',
     mentionSpikeApiKey: 'API-Schlüssel',
     mentionSpikeApiKeyPlaceholder: 'Schlüssel der AssetFeed-API',
@@ -173,7 +173,7 @@ export const MENTION_SPIKE_TRANSLATIONS: Record<LanguageCode, MentionSpikeTransl
   fr: {
     mentionSpikeSection: 'Pic de mentions',
     mentionSpikeDesc:
-      'Facultatif, désactivé par défaut. Une fois par jour, compare les mentions d’hier de vos tickers suivis (actions US, crypto) aux 7 jours précédents.',
+      'Facultatif, désactivé par défaut. Une fois par jour, compare les mentions du dernier jour complet de vos tickers suivis (actions US, crypto) aux 7 jours précédents.',
     mentionSpikeEnable: 'Activer',
     mentionSpikeApiKey: 'Clé API',
     mentionSpikeApiKeyPlaceholder: 'Clé de l’API AssetFeed',
@@ -198,7 +198,7 @@ export const MENTION_SPIKE_TRANSLATIONS: Record<LanguageCode, MentionSpikeTransl
   es: {
     mentionSpikeSection: 'Pico de menciones',
     mentionSpikeDesc:
-      'Opcional y desactivado por defecto. Una vez al día compara las menciones de ayer de los tickers de tu lista (acciones de EE. UU., cripto) con los 7 días anteriores.',
+      'Opcional y desactivado por defecto. Una vez al día compara las menciones del último día completo de los tickers de tu lista (acciones de EE. UU., cripto) con los 7 días anteriores.',
     mentionSpikeEnable: 'Activar',
     mentionSpikeApiKey: 'Clave de API',
     mentionSpikeApiKeyPlaceholder: 'Clave de la API de AssetFeed',
@@ -223,7 +223,7 @@ export const MENTION_SPIKE_TRANSLATIONS: Record<LanguageCode, MentionSpikeTransl
   pt: {
     mentionSpikeSection: 'Pico de menções',
     mentionSpikeDesc:
-      'Opcional e desativado por padrão. Uma vez por dia, compara as menções de ontem dos tickers da sua lista (ações dos EUA, cripto) com os 7 dias anteriores.',
+      'Opcional e desativado por padrão. Uma vez por dia, compara as menções do último dia completo dos tickers da sua lista (ações dos EUA, cripto) com os 7 dias anteriores.',
     mentionSpikeEnable: 'Ativar',
     mentionSpikeApiKey: 'Chave de API',
     mentionSpikeApiKeyPlaceholder: 'Chave da API da AssetFeed',
@@ -248,7 +248,7 @@ export const MENTION_SPIKE_TRANSLATIONS: Record<LanguageCode, MentionSpikeTransl
   ru: {
     mentionSpikeSection: 'Всплеск упоминаний',
     mentionSpikeDesc:
-      'Необязательная функция, по умолчанию выключена. Раз в сутки сравнивает вчерашние упоминания тикеров из вашего списка (акции США, крипто) со средним за предыдущие 7 дней.',
+      'Необязательная функция, по умолчанию выключена. Раз в сутки сравнивает упоминания тикеров из вашего списка (акции США, крипто) за последний полный день со средним за предыдущие 7 дней.',
     mentionSpikeEnable: 'Включить',
     mentionSpikeApiKey: 'API-ключ',
     mentionSpikeApiKeyPlaceholder: 'Ключ API AssetFeed',
