@@ -15,6 +15,7 @@ import {
   type GlassTheme,
   type JournalEntry,
   type LanguageCode,
+  type MentionSpikeConfigSummary,
   type PortfolioCurrency,
   type PriceAlert,
   type StockIdentifier,
@@ -41,6 +42,7 @@ const USER_DATA_FILES = [
   'broker-connections.json',
   'custom-market-api.json',
   'ai-copilot.json',
+  'mention-spike.json',
 ];
 
 export function getDefaultStoreDir(): string {
@@ -178,7 +180,9 @@ function writeJsonFile<T>(filename: string, data: T): void {
   fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf-8');
   if (
     process.platform !== 'win32' &&
-    (filename === 'broker-connections.json' || filename === 'custom-market-api.json')
+    (filename === 'broker-connections.json' ||
+      filename === 'custom-market-api.json' ||
+      filename === 'mention-spike.json')
   ) {
     try {
       fs.chmodSync(filePath, 0o600);
@@ -937,4 +941,110 @@ export function writeAiConfigRecord(record: StoredAiCopilotRecord): AiCopilotCon
   };
   writeJsonFile(AI_COPILOT_FILE, cleanRecord);
   return toAiSummary(cleanRecord);
+}
+
+// ============================================================================
+// MENTION SPIKE ALERT (optional, off by default — API key sealed via safeStorage)
+// ============================================================================
+
+export interface StoredMentionSpikeRecord {
+  enabled: boolean;
+  hasApiKey: boolean;
+  maskedApiKey: string;
+  encryptedApiKeyBase64?: string;
+  historyDays?: number;
+  historyDaysAt?: number;
+  lastCheckDay?: string;
+  lastCheckAt?: number;
+  lastSpikeCount?: number;
+  notified?: Record<string, string>;
+}
+
+const MENTION_SPIKE_FILE = 'mention-spike.json';
+const UTC_DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+export function getDefaultMentionSpikeRecord(): StoredMentionSpikeRecord {
+  return { enabled: false, hasApiKey: false, maskedApiKey: '' };
+}
+
+export function readMentionSpikeRecord(): StoredMentionSpikeRecord {
+  // Read-only: an unused feature must not create any file on disk.
+  let parsed: Partial<StoredMentionSpikeRecord> = {};
+  try {
+    const filePath = path.join(getStoreDir(), MENTION_SPIKE_FILE);
+    if (fs.existsSync(filePath)) {
+      const raw = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+      if (raw && typeof raw === 'object') parsed = raw;
+    }
+  } catch {
+    parsed = {};
+  }
+
+  const notified: Record<string, string> = {};
+  if (parsed.notified && typeof parsed.notified === 'object') {
+    for (const [key, day] of Object.entries(parsed.notified)) {
+      if (typeof day === 'string' && UTC_DAY_RE.test(day)) notified[key] = day;
+    }
+  }
+
+  return {
+    enabled: Boolean(parsed.enabled),
+    hasApiKey: Boolean(parsed.hasApiKey && parsed.encryptedApiKeyBase64),
+    maskedApiKey: parsed.encryptedApiKeyBase64 ? String(parsed.maskedApiKey || '') : '',
+    encryptedApiKeyBase64:
+      typeof parsed.encryptedApiKeyBase64 === 'string' && parsed.encryptedApiKeyBase64
+        ? parsed.encryptedApiKeyBase64
+        : undefined,
+    historyDays:
+      typeof parsed.historyDays === 'number' && Number.isFinite(parsed.historyDays)
+        ? parsed.historyDays
+        : undefined,
+    historyDaysAt:
+      typeof parsed.historyDaysAt === 'number' && Number.isFinite(parsed.historyDaysAt)
+        ? parsed.historyDaysAt
+        : undefined,
+    lastCheckDay:
+      typeof parsed.lastCheckDay === 'string' && UTC_DAY_RE.test(parsed.lastCheckDay)
+        ? parsed.lastCheckDay
+        : undefined,
+    lastCheckAt:
+      typeof parsed.lastCheckAt === 'number' && Number.isFinite(parsed.lastCheckAt)
+        ? parsed.lastCheckAt
+        : undefined,
+    lastSpikeCount:
+      typeof parsed.lastSpikeCount === 'number' && Number.isFinite(parsed.lastSpikeCount)
+        ? parsed.lastSpikeCount
+        : undefined,
+    notified,
+  };
+}
+
+export function toMentionSpikeSummary(rec: StoredMentionSpikeRecord): MentionSpikeConfigSummary {
+  return {
+    enabled: rec.enabled,
+    hasApiKey: rec.hasApiKey,
+    maskedApiKey: rec.hasApiKey ? rec.maskedApiKey : '',
+    lastCheckAt: rec.lastCheckAt,
+    lastSpikeCount: rec.lastSpikeCount,
+  };
+}
+
+export function readMentionSpikeApiKey(rec: StoredMentionSpikeRecord): string {
+  if (!rec.encryptedApiKeyBase64) return '';
+  try {
+    return decryptApiKeyString(rec.encryptedApiKeyBase64);
+  } catch {
+    return '';
+  }
+}
+
+export function writeMentionSpikeRecord(record: StoredMentionSpikeRecord): MentionSpikeConfigSummary {
+  const clean: StoredMentionSpikeRecord = {
+    ...record,
+    enabled: Boolean(record.enabled),
+    hasApiKey: Boolean(record.hasApiKey && record.encryptedApiKeyBase64),
+    maskedApiKey: record.encryptedApiKeyBase64 ? record.maskedApiKey : '',
+  };
+  writeJsonFile(MENTION_SPIKE_FILE, clean);
+  return toMentionSpikeSummary(clean);
 }
