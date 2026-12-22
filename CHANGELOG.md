@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.4.5 (2026-12-22)
+
+- **Zero-Key News Deduplication, Story Grouping & Short-Ticker Filtering (`shared/newsUtils.ts`, `electron/stockService.ts`, `src/components/NewsPanel.tsx`)**: Enabled by default across A-share, HK, US, and crypto markets with no API key required. Cleans tracking parameters (`utm_*`, etc.) and common publisher suffixes, clusters duplicate English and Chinese coverage of the same event into one primary card (prioritizing recent authoritative outlets) with expandable related coverage counts/sources, and filters unrelated matches for 1–2 letter US tickers (such as `ON`, `C`, `F`) by prioritizing company names/aliases and verifying `relatedTickers`, cashtags, or company keywords.
+- **Optional Multi-Provider Third-Party News API (`electron/newsProviderService.ts`, `electron/storage.ts`, `src/components/SettingsModal.tsx`)**: Off by default (creates no file on disk when unused), encrypted locally in `news-provider.json` via Electron `safeStorage` (`0o600` on POSIX), HTTPS-only, and triggered solely on manual refresh with no background polling. Supports Finnhub, Marketaux, Alpha Vantage, AlphAI (`collapse=story`), and custom HTTPS URL templates (`{symbol}`), keeping the previous news list intact when encountering HTTP 429/401/timeouts or network errors.
+- **Intraday K-Line History Depth & Multi-Day Axis Ticks (since v1.4.4)**: Includes the 3-tier intraday lookback setting (`standard` / `extended` / `max`) with per-depth cache isolation and `MM/DD` axis ticks for `5D` / `15m` / `1H` charts.
+
 ## v1.4.4 (2026-12-13)
 
 ### Independent K-Line Periods & Chart Drawing Tools

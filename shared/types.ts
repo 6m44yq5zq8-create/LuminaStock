@@ -164,6 +164,13 @@ export interface StockChartResponse {
   cacheStale?: boolean;
 }
 
+export interface StockNewsRelatedItem {
+  title: string;
+  source: string;
+  url: string;
+  publishedAt: number;
+}
+
 export interface StockNewsItem {
   id: string;
   title: string;
@@ -171,6 +178,9 @@ export interface StockNewsItem {
   link: string;
   publishedAt: number;
   summary?: string;
+  relatedCount?: number;
+  relatedSources?: string[];
+  relatedItems?: StockNewsRelatedItem[];
 }
 
 export interface WatchlistGroup {
@@ -560,6 +570,44 @@ export interface MentionSpikeCheckResult {
   spikes: MentionSpikeHit[];
 }
 
+export type NewsApiProvider =
+  | 'finnhub'
+  | 'marketaux'
+  | 'alphavantage'
+  | 'alphai'
+  | 'custom-http';
+
+export interface NewsProviderConfigSummary {
+  enabled: boolean;
+  provider: NewsApiProvider;
+  hasApiKey: boolean;
+  maskedApiKey: string;
+  customUrlTemplate?: string;
+}
+
+export interface NewsProviderConfigInput {
+  enabled: boolean;
+  provider: NewsApiProvider;
+  apiKey?: string;
+  clearApiKey?: boolean;
+  customUrlTemplate?: string;
+}
+
+export type NewsFetchErrorCode =
+  | 'rate-limited'
+  | 'auth'
+  | 'timeout'
+  | 'network'
+  | 'invalid-config';
+
+export interface StockNewsFetchResult {
+  items: StockNewsItem[];
+  source: 'builtin' | NewsApiProvider;
+  errorCode?: NewsFetchErrorCode;
+  errorMessage?: string;
+  preservePrevious?: boolean;
+}
+
 export interface AiFormulaGenResult {
   overlayFormula: string;
   entryFormula: string;
@@ -720,6 +768,17 @@ export interface ElectronStockAPI {
   getMentionSpikeConfig: () => Promise<MentionSpikeConfigSummary>;
   saveMentionSpikeConfig: (input: MentionSpikeConfigInput) => Promise<MentionSpikeConfigSummary>;
   checkMentionSpikeNow: () => Promise<MentionSpikeCheckResult>;
+
+  // Built-in deduped news fetch + optional third-party news API (disabled by default)
+  fetchStockNews: (
+    stock: StockIdentifier,
+    lang: LanguageCode,
+    manualRefresh?: boolean
+  ) => Promise<StockNewsFetchResult>;
+  getNewsProviderConfig: () => Promise<NewsProviderConfigSummary>;
+  saveNewsProviderConfig: (
+    input: NewsProviderConfigInput
+  ) => Promise<NewsProviderConfigSummary>;
 
   getSettings: () => Promise<AppSettings>;
   saveSettings: (settings: AppSettings) => Promise<void>;

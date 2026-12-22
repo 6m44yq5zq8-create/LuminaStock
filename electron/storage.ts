@@ -16,6 +16,8 @@ import {
   type JournalEntry,
   type LanguageCode,
   type MentionSpikeConfigSummary,
+  type NewsApiProvider,
+  type NewsProviderConfigSummary,
   type PortfolioCurrency,
   type PriceAlert,
   type StockIdentifier,
@@ -43,6 +45,7 @@ const USER_DATA_FILES = [
   'custom-market-api.json',
   'ai-copilot.json',
   'mention-spike.json',
+  'news-provider.json',
 ];
 
 export function getDefaultStoreDir(): string {
@@ -182,7 +185,8 @@ function writeJsonFile<T>(filename: string, data: T): void {
     process.platform !== 'win32' &&
     (filename === 'broker-connections.json' ||
       filename === 'custom-market-api.json' ||
-      filename === 'mention-spike.json')
+      filename === 'mention-spike.json' ||
+      filename === 'news-provider.json')
   ) {
     try {
       fs.chmodSync(filePath, 0o600);
@@ -1047,4 +1051,115 @@ export function writeMentionSpikeRecord(record: StoredMentionSpikeRecord): Menti
   };
   writeJsonFile(MENTION_SPIKE_FILE, clean);
   return toMentionSpikeSummary(clean);
+}
+
+// ============================================================================
+// OPTIONAL THIRD-PARTY NEWS PROVIDER (off by default — sealed via safeStorage)
+// ============================================================================
+
+export interface StoredNewsProviderRecord {
+  enabled: boolean;
+  provider: NewsApiProvider;
+  hasApiKey: boolean;
+  maskedApiKey: string;
+  encryptedApiKeyBase64?: string;
+  customUrlTemplate?: string;
+}
+
+const NEWS_PROVIDER_FILE = 'news-provider.json';
+const NEWS_API_PROVIDERS: readonly NewsApiProvider[] = [
+  'finnhub',
+  'marketaux',
+  'alphavantage',
+  'alphai',
+  'custom-http',
+];
+
+export function getDefaultNewsProviderRecord(): StoredNewsProviderRecord {
+  return {
+    enabled: false,
+    provider: 'finnhub',
+    hasApiKey: false,
+    maskedApiKey: '',
+  };
+}
+
+export function newsProviderFileExists(): boolean {
+  try {
+    return fs.existsSync(path.join(getStoreDir(), NEWS_PROVIDER_FILE));
+  } catch {
+    return false;
+  }
+}
+
+export function readNewsProviderRecord(): StoredNewsProviderRecord {
+  // Read-only: an unused feature must not create any file on disk.
+  let parsed: Partial<StoredNewsProviderRecord> = {};
+  try {
+    const filePath = path.join(getStoreDir(), NEWS_PROVIDER_FILE);
+    if (fs.existsSync(filePath)) {
+      const raw = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+      if (raw && typeof raw === 'object') parsed = raw;
+    }
+  } catch {
+    parsed = {};
+  }
+
+  const provider: NewsApiProvider =
+    typeof parsed.provider === 'string' &&
+    NEWS_API_PROVIDERS.includes(parsed.provider as NewsApiProvider)
+      ? (parsed.provider as NewsApiProvider)
+      : 'finnhub';
+
+  const hasEncrypted =
+    typeof parsed.encryptedApiKeyBase64 === 'string' && parsed.encryptedApiKeyBase64.length > 0;
+
+  return {
+    enabled: Boolean(parsed.enabled),
+    provider,
+    hasApiKey: Boolean(parsed.hasApiKey && hasEncrypted),
+    maskedApiKey: hasEncrypted ? String(parsed.maskedApiKey || '') : '',
+    encryptedApiKeyBase64: hasEncrypted ? parsed.encryptedApiKeyBase64 : undefined,
+    customUrlTemplate:
+      typeof parsed.customUrlTemplate === 'string' && parsed.customUrlTemplate.trim()
+        ? parsed.customUrlTemplate.trim()
+        : undefined,
+  };
+}
+
+export function toNewsProviderSummary(rec: StoredNewsProviderRecord): NewsProviderConfigSummary {
+  return {
+    enabled: rec.enabled,
+    provider: rec.provider,
+    hasApiKey: rec.hasApiKey,
+    maskedApiKey: rec.hasApiKey ? rec.maskedApiKey : '',
+    customUrlTemplate: rec.customUrlTemplate,
+  };
+}
+
+export function readNewsProviderApiKey(rec: StoredNewsProviderRecord): string {
+  if (!rec.encryptedApiKeyBase64) return '';
+  try {
+    return decryptApiKeyString(rec.encryptedApiKeyBase64);
+  } catch {
+    return '';
+  }
+}
+
+export function writeNewsProviderRecord(
+  record: StoredNewsProviderRecord
+): NewsProviderConfigSummary {
+  const clean: StoredNewsProviderRecord = {
+    enabled: Boolean(record.enabled),
+    provider: NEWS_API_PROVIDERS.includes(record.provider) ? record.provider : 'finnhub',
+    hasApiKey: Boolean(record.hasApiKey && record.encryptedApiKeyBase64),
+    maskedApiKey: record.encryptedApiKeyBase64 ? record.maskedApiKey : '',
+    encryptedApiKeyBase64: record.encryptedApiKeyBase64 || undefined,
+    customUrlTemplate:
+      record.customUrlTemplate && record.customUrlTemplate.trim()
+        ? record.customUrlTemplate.trim()
+        : undefined,
+  };
+  writeJsonFile(NEWS_PROVIDER_FILE, clean);
+  return toNewsProviderSummary(clean);
 }
