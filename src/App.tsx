@@ -15,6 +15,8 @@ import type {
   JournalEntry,
   LanguageCode,
   MarketDataProviderId,
+  NewsApiProvider,
+  NewsProviderConfigSummary,
   PortfolioCurrency,
   PriceAdjustmentType,
   PriceAlert,
@@ -185,6 +187,11 @@ export const App: React.FC = () => {
   const [showPivots, setShowPivots] = useState(false);
   const [newsItems, setNewsItems] = useState<StockNewsItem[]>([]);
   const [newsLoading, setNewsLoading] = useState(false);
+  const [newsError, setNewsError] = useState<string | null>(null);
+  const [newsSource, setNewsSource] = useState<'builtin' | NewsApiProvider>('builtin');
+  const [newsProviderSummary, setNewsProviderSummary] = useState<NewsProviderConfigSummary | null>(
+    null
+  );
 
   const [chartStyle, setChartStyle] = useState<ChartStyle>('candlestick');
   const [timeframe, setTimeframe] = useState<Timeframe>('DAY');
@@ -205,7 +212,7 @@ export const App: React.FC = () => {
   const [storageInfo, setStorageInfo] = useState<StorageLocationInfo | null>(null);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({
     stage: 'idle',
-    currentVersion: '1.4.4',
+    currentVersion: '1.4.5',
   });
   const [activeCustomFormula, setActiveCustomFormula] = useState<string | null>(null);
   const [backtestTrades, setBacktestTrades] = useState<BacktestTrade[]>([]);
@@ -224,6 +231,8 @@ export const App: React.FC = () => {
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const chartReqIdRef = useRef(0);
+  const newsReqIdRef = useRef(0);
+  const newsStockIdRef = useRef('');
 
   const resolvedMode: ResolvedAppearance =
     settings.appearance === 'system' ? systemMode : settings.appearance;
@@ -357,6 +366,7 @@ export const App: React.FC = () => {
           widgetVisible,
           fx,
           loadedStorageInfo,
+          loadedNewsCfg,
         ] = await Promise.all([
           api.getSettings(),
           api.getFavorites(),
@@ -372,11 +382,13 @@ export const App: React.FC = () => {
           api.isMiniWidgetOpen(),
           api.getFxRatesToUSD(),
           api.getStorageLocation().catch(() => null),
+          api.getNewsProviderConfig?.().catch(() => null) ?? Promise.resolve(null),
         ]);
         if (!mounted) return;
         setSystemMode(sysMode);
         setSettings(loadedSettings);
         setStorageInfo(loadedStorageInfo);
+        if (loadedNewsCfg) setNewsProviderSummary(loadedNewsCfg);
         if (loadedSettings.onboardingCompleted === false) {
           setViewMode('chart');
           setIsChartExpanded(false);
@@ -715,21 +727,75 @@ export const App: React.FC = () => {
     };
   }, [settingsReady, compareStocks, timeframe, settings.dataSource, activeIntradayDepth]);
 
-  const fetchNews = useCallback(async () => {
-    setNewsLoading(true);
-    try {
-      const items = await api.getStockNews(selectedStock, settings.language);
-      setNewsItems(items);
-    } catch {
-      setNewsItems([]);
-    } finally {
-      setNewsLoading(false);
-    }
-  }, [selectedStock, settings.language]);
+  const fetchNews = useCallback(
+    async (manualRefresh = false) => {
+      const reqId = ++newsReqIdRef.current;
+      const sameStock = newsStockIdRef.current === selectedStock.id;
+      if (!sameStock) {
+        newsStockIdRef.current = selectedStock.id;
+        setNewsItems([]);
+        setNewsError(null);
+      }
+      setNewsLoading(true);
+      try {
+        if (api.fetchStockNews) {
+          const res = await api.fetchStockNews(selectedStock, settings.language, manualRefresh);
+          if (reqId !== newsReqIdRef.current) return;
+          setNewsSource(res.source);
+          if (res.errorCode) {
+            const errText =
+              res.errorCode === 'rate-limited'
+                ? t.newsErrRateLimited
+                : res.errorCode === 'auth'
+                ? t.newsErrAuth
+                : res.errorCode === 'timeout'
+                ? t.newsErrTimeout
+                : res.errorCode === 'invalid-config'
+                ? t.newsErrInvalidConfig
+                : t.newsErrNetwork;
+            setNewsError(errText);
+            if (res.items.length > 0) {
+              setNewsItems(res.items);
+            } else if (!res.preservePrevious || !sameStock) {
+              setNewsItems([]);
+            }
+          } else {
+            setNewsError(null);
+            setNewsItems(res.items);
+          }
+        } else {
+          const items = await api.getStockNews(selectedStock, settings.language);
+          if (reqId !== newsReqIdRef.current) return;
+          setNewsSource('builtin');
+          setNewsError(null);
+          setNewsItems(items);
+        }
+      } catch {
+        if (reqId !== newsReqIdRef.current) return;
+        setNewsError(t.newsErrNetwork);
+        if (!sameStock) {
+          setNewsItems([]);
+        }
+      } finally {
+        if (reqId === newsReqIdRef.current) {
+          setNewsLoading(false);
+        }
+      }
+    },
+    [
+      selectedStock,
+      settings.language,
+      t.newsErrRateLimited,
+      t.newsErrAuth,
+      t.newsErrTimeout,
+      t.newsErrInvalidConfig,
+      t.newsErrNetwork,
+    ]
+  );
 
   useEffect(() => {
     if (rightPanel !== 'news' || !settingsReady) return;
-    fetchNews();
+    fetchNews(false);
   }, [rightPanel, settingsReady, fetchNews]);
 
   const refreshWatchlistAndIndices = useCallback(
@@ -1793,8 +1859,13 @@ export const App: React.FC = () => {
                         stock={selectedStock}
                         items={newsItems}
                         loading={newsLoading}
+                        errorMessage={newsError}
+                        activeSource={newsSource}
+                        configuredProvider={
+                          newsProviderSummary?.enabled ? newsProviderSummary.provider : null
+                        }
                         t={t}
-                        onRefresh={fetchNews}
+                        onRefresh={() => fetchNews(true)}
                         onClose={() => setRightPanel('none')}
                       />
                     ) : (
@@ -1878,6 +1949,13 @@ export const App: React.FC = () => {
         onCustomApiSaved={() => {
           refreshWatchlistAndIndices();
           fetchSelectedChart(true, true);
+        }}
+        onNewsProviderSaved={(cfg) => {
+          setNewsProviderSummary(cfg);
+          if (!cfg.enabled) {
+            setNewsSource('builtin');
+            setNewsError(null);
+          }
         }}
         onToast={showToast}
         onOpenUpdater={() => {

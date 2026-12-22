@@ -28,6 +28,7 @@ import type {
   LanguageCode,
   MentionSpikeConfigInput,
   MentionSpikeHit,
+  NewsProviderConfigInput,
   PriceAlert,
   ResolvedAppearance,
   StockIdentifier,
@@ -60,6 +61,12 @@ import {
   runMentionSpikeCheck,
   saveMentionSpikeConfig,
 } from './mentionSpikeService';
+import {
+  fetchThirdPartyNews,
+  getCachedThirdPartyNews,
+  getNewsProviderConfig,
+  saveNewsProviderConfig,
+} from './newsProviderService';
 import {
   deleteBrokerConnection,
   listBrokerConnections,
@@ -1213,6 +1220,29 @@ function registerIpcHandlers(): void {
   );
   ipcMain.handle('mention:checkNow', async () =>
     runMentionSpikeCheck({ trigger: 'manual', favorites: readFavorites(), onSpikes: notifyMentionSpikes })
+  );
+
+  // Built-in deduped news + optional third-party news API (manual refresh only, off by default)
+  ipcMain.handle(
+    'news:fetch',
+    async (_e, stock: StockIdentifier, lang: LanguageCode, manualRefresh = false) => {
+      const cfg = getNewsProviderConfig();
+      if (cfg.enabled) {
+        if (manualRefresh) {
+          return fetchThirdPartyNews(stock, lang);
+        }
+        const cached = getCachedThirdPartyNews(stock.id);
+        if (cached) {
+          return { items: cached.items, source: cached.source };
+        }
+      }
+      const items = await getStockNews(stock, lang);
+      return { items, source: 'builtin' as const };
+    }
+  );
+  ipcMain.handle('news:getProviderConfig', async () => getNewsProviderConfig());
+  ipcMain.handle('news:saveProviderConfig', async (_e, input: NewsProviderConfigInput) =>
+    saveNewsProviderConfig(input)
   );
   ipcMain.handle('diagnostics:getInfo', async () => getDiagnosticLogInfo());
   ipcMain.handle('diagnostics:openDir', async () => {

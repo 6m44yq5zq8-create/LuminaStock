@@ -7,6 +7,7 @@ import { MARKET_API_TRANSLATIONS, type MarketApiTranslations } from './marketApi
 import { SCRIPT_LAB_TRANSLATIONS, type ScriptLabTranslations } from './scriptLab';
 import { V14_TRANSLATIONS, type V14Translations } from './v14';
 import { MENTION_SPIKE_TRANSLATIONS, type MentionSpikeTranslations } from './mentionSpike';
+import { NEWS_PROVIDER_TRANSLATIONS, type NewsProviderTranslations } from './newsProvider';
 
 export interface ExtraTranslations {
   alwaysOnTop: string;
@@ -96,7 +97,8 @@ export type FullTranslationDict = TranslationDict &
   MarketApiTranslations &
   ScriptLabTranslations &
   V14Translations &
-  MentionSpikeTranslations;
+  MentionSpikeTranslations &
+  NewsProviderTranslations;
 
 const EXTRA: Record<LanguageCode, ExtraTranslations> = {
   en: {
@@ -881,5 +883,6 @@ export function getTranslations(lang: LanguageCode): FullTranslationDict {
   const lab = SCRIPT_LAB_TRANSLATIONS[lang] ?? SCRIPT_LAB_TRANSLATIONS.en;
   const v14 = V14_TRANSLATIONS[lang] ?? V14_TRANSLATIONS.en;
   const spike = MENTION_SPIKE_TRANSLATIONS[lang] ?? MENTION_SPIKE_TRANSLATIONS.en;
-  return { ...base, ...ext, ...pro, ...port, ...upd, ...mkt, ...lab, ...v14, ...spike };
+  const news = NEWS_PROVIDER_TRANSLATIONS[lang] ?? NEWS_PROVIDER_TRANSLATIONS.en;
+  return { ...base, ...ext, ...pro, ...port, ...upd, ...mkt, ...lab, ...v14, ...spike, ...news };
 }

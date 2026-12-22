@@ -5,7 +5,7 @@
   <p>桌面端行情工具：无需注册、无需 API Key，自选股、K 线、量化指标、持仓分析都在本地运行。</p>
   <p>
     <a href="https://github.com/6m44yq5zq8-create/LuminaStock/releases/latest">
-      <img src="https://img.shields.io/badge/Version-v1.4.4-0A84FF.svg" alt="LuminaStock v1.4.4" />
+      <img src="https://img.shields.io/badge/Version-v1.4.5-0A84FF.svg" alt="LuminaStock v1.4.5" />
     </a>
     <a href="https://github.com/6m44yq5zq8-create/LuminaStock/releases/latest">
       <img src="https://img.shields.io/github/v/release/6m44yq5zq8-create/LuminaStock?display_name=tag&sort=semver" alt="GitHub Release" />
@@ -45,7 +45,7 @@ Markets covered: US, UK, Europe, Japan, Korea, Taiwan, Hong Kong, mainland China
 
 ### What's new
 
-v1.4.4 decouples K-line periods (`1D`/`5D`/`15m`/`1H`/`Day`/`Week`/`Month`) from the visible time span so users can browse multi-year daily, weekly, and monthly history freely via drag/zoom or `3M`/`1Y`/`All` viewport presets, and adds click/drag Range Measurement and Trendline chart drawing tools persisted in `drawings.json`. v1.4.3 adds full cryptocurrency support: zero-key Binance and OKX spot data feeds (with automatic `Binance -> OKX -> Yahoo` failover), Chinese/English coin alias search, stablecoin FX parity (`USDT`/`USDC`/`FDUSD`/`BUSD`/`DAI`), up to 8–10 decimal precision for sub-dollar tokens (`PEPE`, `SHIB`, `DOGE`), 24/7 UTC session status, 365-day quant annualization, fractional crypto holdings & rebalancing, a `Bitcoin` benchmark, and heatmap filters. v1.4.2 optimizes UI wording and hints. Full history is in [CHANGELOG.md](CHANGELOG.md).
+v1.4.5 adds zero-key news deduplication, story grouping, and short-ticker relevance filtering (e.g., `ON`, `C`, `F`) across all markets, plus an optional encrypted third-party news API section (off by default, manual refresh only, supporting Finnhub, Marketaux, Alpha Vantage, AlphAI, and custom HTTPS endpoints). v1.4.4 decouples K-line periods (`1D`/`5D`/`15m`/`1H`/`Day`/`Week`/`Month`) from the visible time span so users can browse multi-year daily, weekly, and monthly history freely via drag/zoom or `3M`/`1Y`/`All` viewport presets, and adds click/drag Range Measurement and Trendline chart drawing tools persisted in `drawings.json`. v1.4.3 adds full cryptocurrency support: zero-key Binance and OKX spot data feeds (with automatic `Binance -> OKX -> Yahoo` failover), Chinese/English coin alias search, stablecoin FX parity (`USDT`/`USDC`/`FDUSD`/`BUSD`/`DAI`), up to 8–10 decimal precision for sub-dollar tokens (`PEPE`, `SHIB`, `DOGE`), 24/7 UTC session status, 365-day quant annualization, fractional crypto holdings & rebalancing, a `Bitcoin` benchmark, and heatmap filters. v1.4.2 optimizes UI wording and hints. Full history is in [CHANGELOG.md](CHANGELOG.md).
 
 In v1.4.0:
 
@@ -176,8 +176,8 @@ npm run dist:linux   # Linux AppImage + DEB (run on Linux) -> release/LuminaStoc
 ### Releasing
 Pushing a `v*` tag runs [`.github/workflows/release.yml`](.github/workflows/release.yml). It syncs `package.json`, builds Windows, macOS (arm64 and x64) and Linux (x64 and arm64) packages, publishes the update manifests (`latest.yml`, `latest-mac.yml`, `latest-linux.yml`, `latest-linux-arm64.yml`) and generates `SHA256SUMS.txt`:
 ```bash
-git tag v1.4.4
-git push origin v1.4.4
+git tag v1.4.5
+git push origin v1.4.5
 ```
 
 ---

@@ -13,6 +13,7 @@ import type {
   JournalEntry,
   LanguageCode,
   MentionSpikeConfigInput,
+  NewsProviderConfigInput,
   PriceAlert,
   ResolvedAppearance,
   StockIdentifier,
@@ -108,6 +109,12 @@ const stockAPI: ElectronStockAPI = {
   saveMentionSpikeConfig: (input: MentionSpikeConfigInput) =>
     ipcRenderer.invoke('mention:saveConfig', input),
   checkMentionSpikeNow: () => ipcRenderer.invoke('mention:checkNow'),
+
+  fetchStockNews: (stock: StockIdentifier, lang: LanguageCode, manualRefresh?: boolean) =>
+    ipcRenderer.invoke('news:fetch', stock, lang, Boolean(manualRefresh)),
+  getNewsProviderConfig: () => ipcRenderer.invoke('news:getProviderConfig'),
+  saveNewsProviderConfig: (input: NewsProviderConfigInput) =>
+    ipcRenderer.invoke('news:saveProviderConfig', input),
 
   getSettings: () => ipcRenderer.invoke('store:getSettings'),
   saveSettings: (settings: AppSettings) => ipcRenderer.invoke('store:saveSettings', settings),

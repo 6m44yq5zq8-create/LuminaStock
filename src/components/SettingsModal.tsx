@@ -18,6 +18,7 @@ import {
   HardDrive,
   KeyRound,
   Keyboard,
+  Newspaper,
   Palette,
   Pause,
   Play,
@@ -50,6 +51,8 @@ import {
   type LanguageCode,
   type MentionSpikeCheckResult,
   type MentionSpikeConfigSummary,
+  type NewsApiProvider,
+  type NewsProviderConfigSummary,
   type PortfolioCurrency,
   type ResolvedAppearance,
   type StorageLocationInfo,
@@ -103,6 +106,7 @@ interface SettingsModalProps {
   t: FullTranslationDict;
   onUpdate: (patch: Partial<AppSettings>) => void;
   onCustomApiSaved?: () => void;
+  onNewsProviderSaved?: (cfg: NewsProviderConfigSummary) => void;
   onToast?: (msg: string) => void;
   onOpenUpdater?: () => void;
   onOpenStorageFolder?: () => void;
@@ -157,6 +161,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   t,
   onUpdate,
   onCustomApiSaved,
+  onNewsProviderSaved,
   onToast,
   onOpenUpdater,
   onOpenStorageFolder,
@@ -213,6 +218,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [savingMention, setSavingMention] = useState(false);
   const [checkingMention, setCheckingMention] = useState(false);
   const [mentionNote, setMentionNote] = useState<{ ok: boolean; message: string } | null>(null);
+
+  // Optional third-party news API state (off by default)
+  const [newsSummary, setNewsSummary] = useState<NewsProviderConfigSummary | null>(null);
+  const [newsEnabled, setNewsEnabled] = useState(false);
+  const [newsProvider, setNewsProvider] = useState<NewsApiProvider>('finnhub');
+  const [newsKeyInput, setNewsKeyInput] = useState('');
+  const [showNewsKey, setShowNewsKey] = useState(false);
+  const [newsUrlTemplate, setNewsUrlTemplate] = useState('');
+  const [savingNews, setSavingNews] = useState(false);
+  const [newsErrorMsg, setNewsErrorMsg] = useState<string | null>(null);
 
   const editingProfile = editingProfileId
     ? (apiProfiles.find((p) => p.id === editingProfileId) ?? null)
@@ -340,6 +355,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       })
       .catch(() => {});
     api
+      .getNewsProviderConfig?.()
+      .then((cfg) => {
+        if (cfg) {
+          setNewsSummary(cfg);
+          setNewsEnabled(Boolean(cfg.enabled));
+          setNewsProvider(cfg.provider || 'finnhub');
+          setNewsUrlTemplate(cfg.customUrlTemplate || '');
+        }
+      })
+      .catch(() => {});
+    api
       .getAiConfig?.()
       .then((ai) => {
         if (ai) {
@@ -364,6 +390,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       })
       .catch(() => {});
   }, [open]);
+
+  const handleSaveNewsProvider = async (clearKey = false) => {
+    if (!api.saveNewsProviderConfig) return;
+    setSavingNews(true);
+    setNewsErrorMsg(null);
+    try {
+      const saved = await api.saveNewsProviderConfig({
+        enabled: newsEnabled,
+        provider: newsProvider,
+        apiKey: clearKey ? undefined : newsKeyInput.trim() || undefined,
+        clearApiKey: clearKey,
+        customUrlTemplate: newsProvider === 'custom-http' ? newsUrlTemplate.trim() : undefined,
+      });
+      setNewsSummary(saved);
+      setNewsKeyInput('');
+      setNewsUrlTemplate(saved.customUrlTemplate || '');
+      onNewsProviderSaved?.(saved);
+      onToast?.(t.newsProviderSavedToast);
+    } catch (err: any) {
+      setNewsErrorMsg(err?.message || t.newsErrInvalidConfig);
+    } finally {
+      setSavingNews(false);
+    }
+  };
 
   const handleSaveAi = async (clearKey = false) => {
     if (!api.saveAiConfig) return;
@@ -1799,6 +1849,137 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         )}
       </section>
 
+      {/* Optional third-party news API (off by default; compact single row) */}
+      <section className="rounded-[18px] p-4 glass-tile flex flex-col gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
+            <Newspaper className="w-3.5 h-3.5 text-[var(--accent)]" />
+            <span>{t.newsProviderSection}</span>
+            {newsSummary?.hasApiKey && (
+              <span className="font-num text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/12 text-emerald-500">
+                {newsSummary.maskedApiKey}
+              </span>
+            )}
+          </div>
+          <GlassPill size="xs" active={newsEnabled} onClick={() => setNewsEnabled((v) => !v)}>
+            <Power className="w-3 h-3" />
+            <span>{t.newsProviderEnable}</span>
+          </GlassPill>
+        </div>
+
+        <p className="text-[11px] text-[var(--text-muted)] m-0">{t.newsProviderDesc}</p>
+
+        {(newsEnabled || newsSummary?.enabled) && (
+          <>
+            {newsEnabled && (
+              <div className="flex flex-col gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[10.5px] font-medium text-[var(--text-secondary)]">
+                      {t.newsProviderSelect}
+                    </label>
+                    <select
+                      value={newsProvider}
+                      onChange={(e) => {
+                        setNewsProvider(e.target.value as NewsApiProvider);
+                        setNewsErrorMsg(null);
+                      }}
+                      className="w-full px-3 py-1.5 rounded-xl glass-tile bg-transparent outline-none text-xs text-[var(--text-primary)] focus:border-[var(--accent-border)]"
+                    >
+                      <option value="finnhub">Finnhub</option>
+                      <option value="marketaux">Marketaux</option>
+                      <option value="alphavantage">Alpha Vantage</option>
+                      <option value="alphai">AlphAI</option>
+                      <option value="custom-http">{t.newsProviderCustomHttp}</option>
+                    </select>
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <div className="flex items-center justify-between">
+                      <label className="text-[10.5px] font-medium text-[var(--text-secondary)]">
+                        {t.newsProviderApiKey}
+                      </label>
+                      {newsSummary?.hasApiKey && (
+                        <button
+                          type="button"
+                          onClick={() => handleSaveNewsProvider(true)}
+                          className="text-[10.5px] text-red-500 hover:underline cursor-pointer"
+                        >
+                          {t.newsProviderClearKey}
+                        </button>
+                      )}
+                    </div>
+                    <div className="relative flex items-center">
+                      <input
+                        type={showNewsKey ? 'text' : 'password'}
+                        value={newsKeyInput}
+                        onChange={(e) => setNewsKeyInput(e.target.value)}
+                        placeholder={
+                          newsSummary?.hasApiKey
+                            ? newsSummary.maskedApiKey
+                            : t.newsProviderApiKeyPlaceholder
+                        }
+                        className="w-full pl-3 pr-9 py-1.5 rounded-xl glass-tile bg-transparent outline-none text-xs font-num text-[var(--text-primary)] focus:border-[var(--accent-border)]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowNewsKey((v) => !v)}
+                        className="absolute right-2.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                      >
+                        {showNewsKey ? (
+                          <EyeOff className="w-3.5 h-3.5" />
+                        ) : (
+                          <Eye className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {newsProvider === 'custom-http' && (
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[10.5px] font-medium text-[var(--text-secondary)]">
+                      {t.newsProviderUrlTemplate}
+                    </label>
+                    <input
+                      type="text"
+                      value={newsUrlTemplate}
+                      onChange={(e) => setNewsUrlTemplate(e.target.value)}
+                      placeholder={t.newsProviderUrlPlaceholder}
+                      className="w-full px-3 py-1.5 rounded-xl glass-tile bg-transparent outline-none text-xs font-num text-[var(--text-primary)] focus:border-[var(--accent-border)]"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-[10.5px] text-[var(--text-muted)]">
+                <Shield className="w-3 h-3 shrink-0" />
+                <span>{t.newsProviderKeyHint}</span>
+              </div>
+              <button
+                type="button"
+                disabled={savingNews}
+                onClick={() => handleSaveNewsProvider(false)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer transition-all hover:brightness-110 active:scale-95 disabled:opacity-50"
+                style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+              >
+                <Check className="w-3 h-3" />
+                <span>{t.newsProviderSave}</span>
+              </button>
+            </div>
+
+            {newsErrorMsg && (
+              <div className="flex items-center gap-2 px-3 py-2 rounded-xl text-[11px] animate-fade-scale border bg-red-500/10 border-red-500/25 text-red-500">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                <span className="break-words">{newsErrorMsg}</span>
+              </div>
+            )}
+          </>
+        )}
+      </section>
+
       {/* User Data Storage Location */}
       <section className="rounded-[18px] p-4 glass-tile flex flex-col gap-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1894,7 +2075,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <ArrowUpCircle className="w-3.5 h-3.5 text-[var(--accent)]" />
             <span>{t.softwareUpdates}</span>
             <span className="font-num text-[10px] px-2 py-0.5 rounded-full glass-tile text-[var(--text-muted)]">
-              v{updateStatus?.currentVersion || '1.4.4'}
+              v{updateStatus?.currentVersion || '1.4.5'}
             </span>
             {updateStatus?.stage === 'up-to-date' && (
               <span className="text-[10px] font-medium text-emerald-500 animate-fade-scale">

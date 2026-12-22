@@ -21,6 +21,12 @@ import type {
 } from '../shared/types';
 import { normalizeIntradayDepth } from '../shared/timeframeUtils';
 import {
+  buildYahooNewsQueries,
+  dedupeAndGroupNews,
+  filterRelevantNews,
+  type RawNewsCandidate,
+} from '../shared/newsUtils';
+import {
   fetchBinanceBatchQuotes,
   fetchBinanceChart,
   fetchBinanceQuote,
@@ -2383,7 +2389,7 @@ export async function getMarketIndices(source: DataSourceMode = 'auto'): Promise
   return MARKET_INDICES.map((idx) => map[idx.id]).filter((q): q is StockQuote => Boolean(q));
 }
 
-async function fetchYahooNews(query: string): Promise<StockNewsItem[]> {
+async function fetchYahooNews(query: string): Promise<RawNewsCandidate[]> {
   const url = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(
     query
   )}&quotesCount=1&newsCount=12`;
@@ -2398,6 +2404,9 @@ async function fetchYahooNews(query: string): Promise<StockNewsItem[]> {
       link: String(n.link).trim(),
       publishedAt:
         typeof n.providerPublishTime === 'number' ? n.providerPublishTime * 1000 : Date.now(),
+      relatedTickers: Array.isArray(n.relatedTickers)
+        ? n.relatedTickers.map((rt: unknown) => String(rt || '').trim()).filter(Boolean)
+        : undefined,
     }));
 }
 
@@ -2472,41 +2481,19 @@ export async function getStockNews(
   if (isCNStock || (preferChinese && stock.market === 'HK')) {
     try {
       const em = await fetchEastmoneyNews(stock.symbol);
-      if (em.length > 0) return em;
+      if (em.length > 0) return dedupeAndGroupNews(em);
     } catch {
       // fall through to Yahoo
     }
   }
 
-  // Try Yahoo News by clean ticker (without exchange suffix for non-US stocks) or company/coin name
-  const candidates: string[] = [];
-  if (isCrypto) {
-    const parsedCrypto = parseCryptoPair(stock.symbol || stock.yahooSymbol || '', {
-      allowBareCatalog: true,
-    });
-    const baseCoin = parsedCrypto?.base || stock.symbol.split('-')[0];
-    const entry = CRYPTO_CATALOG_MAP.get(baseCoin);
-    if (entry?.name) candidates.push(entry.name.replace(/\s+USD$/, ''));
-    if (baseCoin) candidates.push(baseCoin);
-  }
-  if (stock.market === 'US' && !stock.symbol.startsWith('^')) {
-    candidates.push(stock.symbol);
-  }
-  const cleanName = stock.name
-    .replace(/\b(Inc\.?|Corp\.?|Corporation|Ltd\.?|Limited|plc|SE|Holding|Holdings)\b/gi, '')
-    .trim();
-  if (cleanName && !candidates.includes(cleanName)) {
-    candidates.push(cleanName);
-  }
-  const baseTicker = stock.symbol.split('.')[0].replace(/^\^/, '');
-  if (baseTicker && !candidates.includes(baseTicker)) {
-    candidates.push(baseTicker);
-  }
-
+  // Try Yahoo News using prioritized company/alias queries for short US tickers (e.g. ON, C, F)
+  const candidates = buildYahooNewsQueries(stock);
   for (const q of candidates) {
     try {
       const news = await fetchYahooNews(q);
-      if (news.length > 0) return news;
+      const relevant = filterRelevantNews(news, stock);
+      if (relevant.length > 0) return dedupeAndGroupNews(relevant);
     } catch {
       // try next candidate
     }
@@ -2518,9 +2505,10 @@ export async function getStockNews(
       ? parseCryptoPair(stock.symbol || stock.yahooSymbol || '', { allowBareCatalog: true })
       : null;
     const cryptoZh = parsedCrypto ? CRYPTO_CATALOG_MAP.get(parsedCrypto.base)?.zhName : undefined;
+    const baseTicker = stock.symbol.split('.')[0].replace(/^\^/, '');
     const emKeyword = cryptoZh || parsedCrypto?.base || baseTicker || stock.name;
     try {
-      return await fetchEastmoneyNews(emKeyword);
+      return dedupeAndGroupNews(await fetchEastmoneyNews(emKeyword));
     } catch {
       return [];
     }

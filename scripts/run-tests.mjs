@@ -36,6 +36,7 @@ const utilEntries = [
   'shared/cryptoUtils.ts',
   'shared/timeframeUtils.ts',
   'shared/drawingUtils.ts',
+  'shared/newsUtils.ts',
 ];
 
 const electronEntries = [
@@ -51,6 +52,7 @@ const electronEntries = [
   'electron/platformUtils.ts',
   'electron/aiService.ts',
   'electron/mentionSpikeService.ts',
+  'electron/newsProviderService.ts',
 ];
 
 try {
@@ -86,6 +88,7 @@ try {
       path.join(ROOT, 'tests', 'security-and-routing.test.mjs'),
       path.join(ROOT, 'tests', 'layout-metrics.test.mjs'),
       path.join(ROOT, 'tests', 'mention-spike.test.mjs'),
+      path.join(ROOT, 'tests', 'news-dedup-and-providers.test.mjs'),
     ],
     {
       stdio: 'inherit',
