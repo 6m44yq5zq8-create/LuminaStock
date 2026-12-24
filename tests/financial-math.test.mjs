@@ -628,6 +628,13 @@ test('cryptoUtils: pair parsing, ambiguous stock non-collisions, catalog search,
   assert.equal(zhBtc[0]?.id, 'GLOBAL:BTC-USD');
   const zhDoge = cryptoUtils.searchCryptoCatalog('狗狗币', 5);
   assert.equal(zhDoge[0]?.id, 'GLOBAL:DOGE-USD');
+  const nano = cryptoUtils.searchCryptoCatalog('nano', 5);
+  assert.equal(nano[0]?.id, 'GLOBAL:XNO-USD');
+  assert.equal(cryptoUtils.searchCryptoCatalog('XNO', 5)[0]?.id, 'GLOBAL:XNO-USD');
+  assert.equal(cryptoUtils.parseCryptoPair('XNOUSDT')?.canonicalSymbol, 'XNO-USD');
+  assert.equal(cryptoUtils.toBinanceSymbol(nano[0]), 'XNOUSDT');
+  // XNO stays out of the bare-ticker set, like SOL: a bare XNO is not parsed as crypto
+  assert.equal(cryptoUtils.parseCryptoPair('XNO'), null);
   const altPair = cryptoUtils.searchCryptoCatalog('RENDERUSDT', 5);
   assert.equal(altPair[0]?.id, 'GLOBAL:RENDER-USD');
 

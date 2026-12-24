@@ -23,6 +23,7 @@ export const CRYPTO_CATALOG: CryptoCatalogEntry[] = [
   { base: 'TON', name: 'Toncoin USD', zhName: 'Toncoin 电报币', aliases: ['toncoin', 'telegram', '电报币'] },
   { base: 'DOT', name: 'Polkadot USD', zhName: '波卡币', aliases: ['polkadot', '波卡币', '波卡'] },
   { base: 'LTC', name: 'Litecoin USD', zhName: '莱特币', aliases: ['litecoin', '莱特币', '辣条'] },
+  { base: 'XNO', name: 'Nano USD', zhName: 'Nano', aliases: ['nano', 'xno', 'raiblocks'] },
   { base: 'BCH', name: 'Bitcoin Cash USD', zhName: '比特币现金', aliases: ['bitcoin cash', '比特币现金', '太子'] },
   { base: 'UNI', name: 'Uniswap USD', zhName: 'Uniswap', aliases: ['uniswap'] },
   { base: 'AAVE', name: 'Aave USD', zhName: 'Aave', aliases: ['aave'] },
